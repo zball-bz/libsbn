@@ -46,7 +46,7 @@ constexpr uint32_t int_cross[5][21] = {
 bool int_take(uint64_t n, int64_t pw, bool ctx, gamma_fn fn) noexcept {
     const bool psi = fn == gamma_fn::digamma;
     const uint32_t *t = int_cross[psi ? (ctx ? 3 : 4) : !ctx ? 1 : fn == gamma_fn::lgamma ? 2 : 0];
-    const uint64_t p = uint64_t(std::max<int64_t>(64, pw - 8));
+    const uint64_t p = uint64_t(sbn4::max<int64_t>(64, pw - 8));
     const unsigned b = unsigned(std::bit_width(p)) - 1;   // k = floor(2 log2(p / 64)): 2 (b - 6), + 1 past 2^b sqrt 2
     const int kf = int(2 * (b - 6)) + ((unsigned __int128)p * p >= ((unsigned __int128)1 << (2 * b + 1)) ? 1 : 0);
     int lo = 0, hi = 20;   // the rows' span
@@ -54,12 +54,12 @@ bool int_take(uint64_t n, int64_t pw, bool ctx, gamma_fn fn) noexcept {
         if (pw <= 64 * int64_t(series::gen::constant_table_limbs) + 3) hi = 13;   // (Euler's constant on 2^(-pw + 4))
         else lo = 14;
     }
-    const int a = std::max(lo, std::min(kf, hi - 1));
-    if (n <= std::min(t[a], t[a + 1])) return true;
-    if (n > std::max(t[a], t[a + 1]) && kf < hi) return false;   // (beyond the rows: extrapolated)
-    const double kk = std::max(2 * std::log2(double(p) / 64), double(lo));
+    const int a = sbn4::max(lo, sbn4::min(kf, hi - 1));
+    if (n <= sbn4::min(t[a], t[a + 1])) return true;
+    if (n > sbn4::max(t[a], t[a + 1]) && kf < hi) return false;   // (beyond the rows: extrapolated)
+    const double kk = sbn4::max(2 * std::log2(double(p) / 64), double(lo));
     const double l = std::log2(double(t[a])) + (kk - a) * (std::log2(double(t[a + 1])) - std::log2(double(t[a])));
-    return double(n) <= std::exp2(std::min(l, 40.0));
+    return double(n) <= std::exp2(sbn4::min(l, 40.0));
 }
 #endif
 int_shape int_shape_of(const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *ctx) noexcept {
@@ -73,13 +73,13 @@ int_shape int_shape_of(const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *
     c.n = v;
     c.lb = lf2(v - 1);
     if (fn == gamma_fn::digamma) {
-        c.pw = std::max<int64_t>(16, -leps + 8);
+        c.pw = sbn4::max<int64_t>(16, -leps + 8);
         if (ctx && ctx->p >= c.pw + 8 && ctx->eg.len) c.eg = ctx;   // (its constant within 2^-(p + 23) <= 2^(leps - 4))
         if (!int_take(v, c.pw, ctx && ctx->p >= c.pw + 8, fn)) return c;
     } else {
         const double lres = lres_of(fn, c.lb);
         if (lres + 2 < double(leps)) return c.use = true, c;   // (a zero result: the call answers 0)
-        c.pw = std::max<int64_t>(16, fn == gamma_fn::lgamma ? -leps + 8 : int64_t(std::ceil(lres - double(leps))) + 8);
+        c.pw = sbn4::max<int64_t>(16, fn == gamma_fn::lgamma ? -leps + 8 : int64_t(std::ceil(lres - double(leps))) + 8);
         if (!int_take(v, c.pw, ctx && ctx->p >= c.pw + 4, fn)) return c;
     }
     c.Lw = size_t((double(c.pw) + 128 + std::log2(c.lb + 2)) / 64) + 6;
@@ -94,14 +94,14 @@ struct int_plan {
     fshape f;
 };
 void int_shape_run(int_plan &q, const int_shape &c, int64_t leps, gamma_fn fn) noexcept {
-    if (fn == gamma_fn::digamma) tree_shape(q.t, 0, c.n - 1, std::max<int64_t>(16, -leps + 12));
+    if (fn == gamma_fn::digamma) tree_shape(q.t, 0, c.n - 1, sbn4::max<int64_t>(16, -leps + 12));
     else fact_shape(q.f, c.n - 1, c.pw + 64);
 }
 // Euler's constant within 2^lh from the catalog's table (its error below 2^-8192, the cut's below 2^(-64 k)), for
 // 1 - lh <= 8192
 inline constexpr int64_t gamma_table_bits = 64 * int64_t(series::gen::constant_table_limbs);
 fx euler_table(int64_t lh) noexcept {
-    const int64_t k = std::min<int64_t>((1 - lh + 63) / 64, series::gen::constant_table_limbs);
+    const int64_t k = sbn4::min<int64_t>((1 - lh + 63) / 64, series::gen::constant_table_limbs);
     return fx{series::gen::table_gamma.frac + (series::gen::constant_table_limbs - k), 0, uint64_t(k)};
 }
 
@@ -179,12 +179,12 @@ uint64_t int_frame(const int_shape &c, const int_plan &q, int64_t leps, gamma_fn
     if (!run_int(m, dummy, c, q, leps, fn, o, nullptr)) return UINT64_MAX / 4;
     // the tree or the factorial, the fp op (a division, log Gamma's log; none for Gamma itself), the constant: in turn
     const bool psi = fn == gamma_fn::digamma;
-    uint64_t extra = std::max(fn == gamma_fn::gamma ? 0 : sub_frame_one(int64_t(c.Lw) + 4, fn == gamma_fn::lgamma),
+    uint64_t extra = sbn4::max(fn == gamma_fn::gamma ? 0 : sub_frame_one(int64_t(c.Lw) + 4, fn == gamma_fn::lgamma),
                               psi ? q.t.frame : q.f.need);
     if (psi && !c.eg && 1 - (leps - 4) > gamma_table_bits) {
         series::constant_plan gp;
         if (series::constant_query(series::constant_id::gamma, leps - 4, series::series_limits{}, series::series_switches{}, gp).ok())
-            extra = std::max(extra, gp.frame_bytes);
+            extra = sbn4::max(extra, gp.frame_bytes);
     }
     return m.used ? m.used + extra : extra;
 }

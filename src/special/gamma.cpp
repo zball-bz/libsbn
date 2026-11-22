@@ -22,7 +22,7 @@
 #include "special/gen/rgamma_taylor.hpp"
 #include "core/u52/u52.hpp"
 #include "core/x86_64/gen/mulhigh_l0.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -48,7 +48,7 @@ double beta_of(int64_t, bool) noexcept { return SBN4_GAMMA_BETA; }
 double beta_of(int64_t p, bool once) noexcept { return once ? (p <= 65536 ? 0.35 : 0.6) : p <= 16384 ? 0.16 : 0.2; }
 #endif
 uint64_t zmin_of(int64_t p, bool once) noexcept {
-    return std::max<uint64_t>(16, uint64_t(std::ceil(beta_of(p, once) * double(p))));
+    return sbn4::max<uint64_t>(16, uint64_t(std::ceil(beta_of(p, once) * double(p))));
 }
 // log2 of an upper bound of |c_k| = |B_2k| / (2k (2k - 1)) = 2 (2k - 2)! zeta(2k) / (2 pi)^2k (zeta(2k) <= 1.65)
 double lc(uint64_t k) noexcept {
@@ -60,7 +60,7 @@ double lc(uint64_t k) noexcept {
 uint64_t n_for(int64_t p, double lz) noexcept {
     uint64_t N = 1;
     while (lc(N) - (2.0 * double(N) - 1) * lz > -double(p) - 8) ++N;
-    return std::max<uint64_t>(N, 2);
+    return sbn4::max<uint64_t>(N, 2);
 }
 // Horner's grid for step k (the error of acc_k, absolute): 2^(lk) = 2^-(p + 8) z^(2k - 1) / (4 N)
 double lk_of(uint64_t k, int64_t p, double lz, uint64_t N) noexcept {
@@ -146,7 +146,7 @@ double lres_psi_split(const tsplit &s) noexcept {
     const double lb = std::log2(std::log(double(s.r >= 0 ? s.r : -s.r) + 2) + 2);
     if (s.r > 0 || s.uzero) return lb + 0.01;
     // log2(b + 1/|u|) <= max(lb, -log2|u|) + 1 (no double overflow for tiny u)
-    return std::max(lb, -s.l2u) + 1.01;
+    return sbn4::max(lb, -s.l2u) + 1.01;
 }
 double lres_psi_fx(const fx &x) noexcept {
     if (x.e <= 1) return lres_psi_split(tsplit_of(x));
@@ -268,18 +268,18 @@ uint64_t sub_frame(int64_t k, unsigned threads, bool trig = false) noexcept {
     uint64_t m = 0;
     if (trig) {
         plan::fp_trig_plan pt;
-        if (plan::fp_trig_query(k, plan::fp_trig_fn::sin, ml, pt).ok()) m = std::max(m, pt.frame_bytes);
+        if (plan::fp_trig_query(k, plan::fp_trig_fn::sin, ml, pt).ok()) m = sbn4::max(m, pt.frame_bytes);
         plan::fp_trig_plan pc;
-        if (plan::fp_trig_query(k, plan::fp_trig_fn::cos, ml, pc).ok()) m = std::max(m, pc.frame_bytes);
+        if (plan::fp_trig_query(k, plan::fp_trig_fn::cos, ml, pc).ok()) m = sbn4::max(m, pc.frame_bytes);
     }
     plan::fp_plan pm;
-    if (plan::fp_mul_query(fp::mulshape{k, k, k, false}, false, ml, pm).ok()) m = std::max(m, pm.frame_bytes);
+    if (plan::fp_mul_query(fp::mulshape{k, k, k, false}, false, ml, pm).ok()) m = sbn4::max(m, pm.frame_bytes);
     plan::fp_plan pd;
-    if (plan::fp_div_query(k, k, ml, pd).ok()) m = std::max(m, pd.frame_bytes);
+    if (plan::fp_div_query(k, k, ml, pd).ok()) m = sbn4::max(m, pd.frame_bytes);
     plan::fp_log_plan pl;
-    if (plan::fp_log_query(k, false, ml, pl).ok()) m = std::max(m, pl.frame_bytes);
+    if (plan::fp_log_query(k, false, ml, pl).ok()) m = sbn4::max(m, pl.frame_bytes);
     plan::fp_exp_plan pe;
-    if (plan::fp_exp_query(k, false, ml, pe).ok()) m = std::max(m, pe.frame_bytes);
+    if (plan::fp_exp_query(k, false, ml, pe).ok()) m = sbn4::max(m, pe.frame_bytes);
     return m;
 }
 
@@ -364,7 +364,7 @@ refl refl_of(const fx &x) noexcept {
     for (int64_t i = n - 1, k = 0; i >= 0 && k < 2; --i, ++k) av += std::ldexp(double(x.d[i]), int(64 * (x.e - n + i)));
     r.ay = 1 + av;
     r.ly = lgam2(r.ay);
-    r.ls = r.lf > -30 ? std::log2(std::sin(3.14159265358979323846 * std::min(std::exp2(r.lf), 0.5))) : std::log2(3.14159265358979323846) + r.lf;
+    r.ls = r.lf > -30 ? std::log2(std::sin(3.14159265358979323846 * sbn4::min(std::exp2(r.lf), 0.5))) : std::log2(3.14159265358979323846) + r.lf;
     return r;
 }
 // the reflection's working bits and the inner call's leps (Gamma(1 + |x|), or its log for lgamma)
@@ -378,14 +378,14 @@ refl_plan refl_plan_of(const refl &r, int64_t leps, gamma_fn fn) noexcept {
     const double lg = std::log2(3.14159265358979323846) - r.ls - r.ly;   // log2 |Gamma(x)|
     const double lres = lres_of(fn, lg);
     if (fn == gamma_fn::digamma) {   // psi(x) = psi(1 + |x|) + s pi cot(pi f'): cot within 2^(leps - 4), |pi cot| <= 1/f'
-        q.pw = std::max<int64_t>(16, int64_t(std::ceil(std::max(0.0, -r.lf) - double(leps))) + 12);
+        q.pw = sbn4::max<int64_t>(16, int64_t(std::ceil(sbn4::max(0.0, -r.lf) - double(leps))) + 12);
         q.fy = gamma_fn::digamma;
         q.leps_y = leps - 4;
         q.L = size_t((double(q.pw) + 192 + std::fabs(r.ls) + std::log2(std::fabs(r.ly) + 2)) / 64) + 8;
         return q;
     }
     q.pw = fn == gamma_fn::lgamma ? -leps + 12 : int64_t(std::ceil(lres - double(leps))) + 12;
-    q.pw = std::max<int64_t>(q.pw, 16);
+    q.pw = sbn4::max<int64_t>(q.pw, 16);
     q.fy = fn == gamma_fn::lgamma ? gamma_fn::lgamma : gamma_fn::gamma;
     q.leps_y = fn == gamma_fn::lgamma ? leps - 4 : int64_t(std::floor(r.ly)) - q.pw - 6;
     // (relative values; x~'s fraction to |ls| bits below its top; log Gamma(y) has log2(ly) integer bits)
@@ -430,7 +430,7 @@ uint64_t positive_frame(const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx 
     uint64_t extra = 0, zmin = 0;
     gamma_ctx_plan cp{};
     if (!ctx || ctx->p < pw0) {
-        if (!ctx_query(std::max<int64_t>(pw0, 16), gamma_limits{}, cp, true).ok()) return UINT64_MAX / 4;
+        if (!ctx_query(sbn4::max<int64_t>(pw0, 16), gamma_limits{}, cp, true).ok()) return UINT64_MAX / 4;
         extra = cp.storage_bytes + 64 + cp.frame_bytes;
         zmin = cp.zmin;
     } else {
@@ -450,7 +450,7 @@ uint64_t positive_frame(const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx 
 // the reflection's own takes (1 + |x|, 1 - f, pi f', sin, the inner result, products, logs) and pi's plan when the
 // context does not hold pi to the bits needed
 uint64_t refl_takes(const refl &r, const refl_plan &q, const gamma_ctx *ctx, uint64_t *pi_frame) noexcept {
-    const size_t nx = size_t(std::max<int64_t>(1, int64_t(q.L))) + 4;
+    const size_t nx = size_t(sbn4::max<int64_t>(1, int64_t(q.L))) + 4;
     uint64_t t = 0;
     for (size_t k : {nx + 4, nx + 4, 2 * q.L + 8, 2 * q.L + 8, 2 * q.L + 8, 2 * q.L + 8, 2 * q.L + 8, 2 * q.L + 8, size_t(1),
                      q.L + 6, q.L + 6, 2 * q.L + 8, 2 * q.L + 8}) t += uint64_t(k + slack) * 8 + 63;
@@ -491,10 +491,10 @@ refl_frames refl_frames_of(const fx &x, int64_t leps, gamma_fn fn, const gamma_c
     const fx y{ad, 1, 2};
     const uint64_t sf = sub_frame(int64_t(q.L) + 4, 1, true);
     const uint64_t pf = positive_frame(y, q.leps_y, q.fy, ctx);
-    if (pf < no_route) f.fast = t + std::max<uint64_t>(pif, std::max<uint64_t>(pf, sf));
+    if (pf < no_route) f.fast = t + sbn4::max<uint64_t>(pif, sbn4::max<uint64_t>(pf, sf));
     if (want_low) {
         const uint64_t lf = low_frame(y, q.leps_y, q.fy);
-        if (lf < no_route) f.low = t + std::max<uint64_t>(pif, std::max<uint64_t>(lf, sf));
+        if (lf < no_route) f.low = t + sbn4::max<uint64_t>(pif, sbn4::max<uint64_t>(lf, sf));
     }
     return f;
 }
@@ -522,10 +522,10 @@ uint64_t gamma_frame_least(const fx &x, int64_t leps, gamma_fn fn, const gamma_c
     }
     const tab_shape ts = tab_shape_of(x, leps, fn, ctx);
     if (ts.pole) return 0;
-    if (ts.use) return std::min(fi, tab_frame(ts, x, leps, fn));
-    if (!(x.ns & fp::sign_bit)) return std::min({fi, positive_frame(x, leps, fn, ctx), low_frame(x, leps, fn)});
+    if (ts.use) return sbn4::min(fi, tab_frame(ts, x, leps, fn));
+    if (!(x.ns & fp::sign_bit)) return sbn4::min({fi, positive_frame(x, leps, fn, ctx), low_frame(x, leps, fn)});
     const refl_frames f = refl_frames_of(x, leps, fn, ctx, true);
-    return f.pole ? 0 : std::min({fi, f.fast, f.low});
+    return f.pole ? 0 : sbn4::min({fi, f.fast, f.low});
 }
 
 namespace {
@@ -542,7 +542,7 @@ status positive_call(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps
         gamma_ctx_plan cp;
         gamma_limits gl;
         gl.threads = e.team.width ? e.team.width : 1;
-        const status s = ctx_query(std::max<int64_t>(pw0, 16), gl, cp, true);
+        const status s = ctx_query(sbn4::max<int64_t>(pw0, 16), gl, cp, true);
         if (!s.ok()) return s;
         void *st = e.stack.take<uint8_t>(size_t(cp.storage_bytes) + 64);
         const status s2 = gamma_ctx_execute(cp, e, st, own);
@@ -613,7 +613,7 @@ status gamma_call(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, g
         if (fast <= room) return positive_call(e, out, z, x, leps, fn, ctx);
         const uint64_t low = low_frame(x, leps, fn);
         if (low <= room) return low_call(e, out, z, x, leps, fn);
-        return status{code::insufficient, subject::memory_bytes, 0, std::min(fast, low)};
+        return status{code::insufficient, subject::memory_bytes, 0, sbn4::min(fast, low)};
     }
     bool inner_low = false;
     uint64_t need = 0;
@@ -622,7 +622,7 @@ status gamma_call(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, g
         need = f.fast;
         if (!f.pole && f.fast > room) {
             const refl_frames g = refl_frames_of(x, leps, fn, ctx, true);
-            if (g.low > room) return status{code::insufficient, subject::memory_bytes, 0, std::min(f.fast, g.low)};
+            if (g.low > room) return status{code::insufficient, subject::memory_bytes, 0, sbn4::min(f.fast, g.low)};
             inner_low = true, need = g.low;
         }
     }
@@ -648,7 +648,7 @@ status gamma_call(const exec &e, fxr &out, limb *z, const fx &x, int64_t leps, g
     // x~ = x on the grid that keeps psi(x) dx within 2^-(pw + 8), relative (|psi(x)| <= 1/f' + ln(1 + |x|) + 2: pi cot(pi
     // f') <= 1/f'), or 2^(leps - 6) for log|Gamma|; its fraction rt.f within a relative 2^-(pw + 8) of f (the sizes and
     // the doubles stay x's)
-    const double lpsi = std::max(-r.lf, std::log2(std::log(r.ay) + 2)) + 1;
+    const double lpsi = sbn4::max(-r.lf, std::log2(std::log(r.ay) + 2)) + 1;
     const fx xt = trunc_view(x, (fn == gamma_fn::lgamma ? leps - 6 : -q.pw - 8) - int64_t(std::ceil(lpsi)) - 1);
     const refl rt = refl_of(xt);
     const int64_t nt = fp::len(xt.ns);

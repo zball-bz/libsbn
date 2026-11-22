@@ -58,7 +58,7 @@ double fork_cost(uint64_t n, uint64_t x, uint64_t y) noexcept {
 // the cut of [x, y) between halves of speeds s0 and s1: the least m in the clamp with cost(x, m) s1 >= cost(m, y) s0
 uint64_t fork_cut(uint64_t n, uint64_t x, uint64_t y, double s0, double s1) noexcept {
     const uint64_t len = y - x;
-    uint64_t lo = x + std::max<uint64_t>(1, uint64_t(0.35 * double(len))), hi = x + uint64_t(0.65 * double(len));
+    uint64_t lo = x + sbn4::max<uint64_t>(1, uint64_t(0.35 * double(len))), hi = x + uint64_t(0.65 * double(len));
     auto f = [&](uint64_t m) { return fork_cost(n, x, m) * s1 - fork_cost(n, m, y) * s0; };   // increasing in m
     if (f(lo) >= 0) return lo;
     if (f(hi) <= 0) return hi;
@@ -91,7 +91,7 @@ int fork_build(fork_plan &P, uint64_t n, uint64_t lcm, const double *speed, uint
 void fork_columns(fork_plan &P, unsigned i, double d0, double d1) noexcept {
     fork_node &N = P.node[i];
     const double dn = double(out_limbs(N.rooms)) / double(N.y - N.x);
-    (N.depth % 2 ? d1 : d0) = std::max(N.depth % 2 ? d1 : d0, dn);
+    (N.depth % 2 ? d1 : d0) = sbn4::max(N.depth % 2 ? d1 : d0, dn);
     N.out_off = P.region[N.depth % 2];   // its first leaf's column (filled below, left to right)
     if (N.child[0] < 0) {
         const double t = double(N.y - N.x);
@@ -123,7 +123,7 @@ void fork_accounts(fork_plan &P, const hctx &c, unsigned leaf, unsigned i) noexc
         }
         N.own = ac.peak + 64;
         N.work = round64(N.own);
-        P.stack = std::max({P.stack, ac.stack, part_stack});
+        P.stack = sbn4::max({P.stack, ac.stack, part_stack});
         return;
     }
     fork_accounts(P, c, leaf, unsigned(N.child[0]));
@@ -140,8 +140,8 @@ void fork_accounts(fork_plan &P, const hctx &c, unsigned leaf, unsigned i) noexc
     }
     merge_node(ac, N.x, N.mid, N.y, L, R, out, *u, ur);
     N.own = ac.peak + 64;
-    N.work = std::max(C0.work + C1.work, round64(N.own));
-    P.stack = std::max(P.stack, ac.stack);
+    N.work = sbn4::max(C0.work + C1.work, round64(N.own));
+    P.stack = sbn4::max(P.stack, ac.stack);
 }
 void fork_offsets(fork_plan &P, unsigned i, uint64_t off) noexcept {
     fork_node &N = P.node[i];

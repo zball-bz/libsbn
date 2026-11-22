@@ -3,13 +3,13 @@
 src/ 下每个源文件恰好属于 config/families.json 的一个家族；每个家族写明它按函数、按级有哪些实现，并点出同一函数的
 第二份实现（现在没有）。新文件不归类，构建就失败。
 
-21 个家族，356 个文件。
+21 个家族，357 个文件。
 
-## infrastructure（20 个文件）
+## infrastructure（21 个文件）
 
 Not a function family: status, frame, checks and plan shapes (common), the CPU check, the team runtime, the memory region, and the entry specification generated from spec/entries.json.
 
-`common/check.cpp`, `common/check.hpp`, `common/f64.hpp`, `common/frame.hpp`, `common/machine.hpp`, `common/overlap.hpp`, `common/plan_shape.hpp`, `common/query_count.cpp`, `common/query_count.hpp`, `common/status.hpp`, `common/x86_64/machine.hpp`, `cpu/cpu.hpp`, `cpu/x86_64/cpu.cpp`, `gen/entries.hpp`, `region/region.cpp`, `region/region.hpp`, `team/exec.hpp`, `team/team.cpp`, `team/team.hpp`, `team/x86_64/wait.inc`
+`common/algo.hpp`, `common/check.cpp`, `common/check.hpp`, `common/f64.hpp`, `common/frame.hpp`, `common/machine.hpp`, `common/overlap.hpp`, `common/plan_shape.hpp`, `common/query_count.cpp`, `common/query_count.hpp`, `common/status.hpp`, `common/x86_64/machine.hpp`, `cpu/cpu.hpp`, `cpu/x86_64/cpu.cpp`, `gen/entries.hpp`, `region/region.cpp`, `region/region.hpp`, `team/exec.hpp`, `team/team.cpp`, `team/team.hpp`, `team/x86_64/wait.inc`
 
 ## linear word kernels（9 个文件）
 

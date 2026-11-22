@@ -4,18 +4,17 @@
 #include "common/check.hpp"
 #include "series/engine.hpp"
 #include "series/ops.hpp"
-#include <algorithm>
-
+#include "common/algo.hpp"
 namespace sbn4::series {
 namespace {
 
 // the kept words at block i: the rule, at most the exact tail's length (truncation past it does nothing), N's by T's
 // room and D's by D's own (docs/proofs/series.md#limited: D cut to T's room when that was below the rule and D's)
 uint64_t words(const series_facts &F, const uint64_t *cut, unsigned m, double bits, unsigned i, bounds_memo *mm) noexcept {
-    return std::min(series_kept_words(F, bits, cut[i], m, mm), series_exact_room(F, part::t, cut[i], cut[m], mm));
+    return sbn4::min(series_kept_words(F, bits, cut[i], m, mm), series_exact_room(F, part::t, cut[i], cut[m], mm));
 }
 uint64_t words_d(const series_facts &F, const uint64_t *cut, unsigned m, double bits, unsigned i, bounds_memo *mm) noexcept {
-    return std::min(series_kept_words(F, bits, cut[i], m, mm), series_exact_room(F, part::d, cut[i], cut[m], mm));
+    return sbn4::min(series_kept_words(F, bits, cut[i], m, mm), series_exact_room(F, part::d, cut[i], cut[m], mm));
 }
 // the tail's N and D at block i (the chain from cut[i]) at most these limbs
 uint64_t tail_n(const series_facts &F, const uint64_t *cut, unsigned m, double bits, unsigned i, bounds_memo *mm) noexcept {
@@ -30,8 +29,8 @@ void rooms(const series_facts &F, const uint64_t *cut, unsigned m, double bits, 
            bounds_memo *mm) noexcept {
     nroom = series_exact_room(F, part::t, cut[m - 1], cut[m], mm), droom = series_exact_room(F, part::d, cut[m - 1], cut[m], mm);
     for (unsigned i = 0; i + 1 < m; ++i) {
-        nroom = std::max(nroom, words(F, cut, m, bits, i, mm) + 6);
-        droom = std::max(droom, words_d(F, cut, m, bits, i, mm));
+        nroom = sbn4::max(nroom, words(F, cut, m, bits, i, mm) + 6);
+        droom = sbn4::max(droom, words_d(F, cut, m, bits, i, mm));
     }
 }
 
@@ -51,7 +50,7 @@ bool tail_shape(const merge_program &p) noexcept {
 uint64_t series_chain_room(const series_facts &F, const uint64_t *cut, unsigned m, double bits, bounds_memo *mm) noexcept {
     uint64_t nroom, droom;
     rooms(F, cut, m, bits, nroom, droom, mm);
-    return std::max(nroom, droom);
+    return sbn4::max(nroom, droom);
 }
 
 void series_chain(const series_facts &F, const series_backend &B, const uint64_t *cut, unsigned m, double bits,
@@ -101,7 +100,7 @@ void series_chain(const series_facts &F, const series_backend &B, const uint64_t
         const series_handle second = two ? product(oN.prod[1]) : n;
         const series_meta a0 = B.meta(X, p0), a1 = B.meta(X, second);
         if (a0.n || a1.n) {
-            const int64_t top = std::max(a0.n ? a0.top : INT64_MIN, a1.n ? a1.top : INT64_MIN);
+            const int64_t top = sbn4::max(a0.n ? a0.top : INT64_MIN, a1.n ? a1.top : INT64_MIN);
             const int64_t cutbit = top - int64_t(64 * (w + 2));
             B.window(X, p0, cutbit), B.window(X, second, cutbit);
         }

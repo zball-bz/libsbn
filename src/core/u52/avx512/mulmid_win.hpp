@@ -110,7 +110,8 @@ __attribute__((noinline)) static void mulmid_win_dec(uint64_t *out, const uint64
     __m512i D[NV];
     unroll<NV>([&](auto v) {
         if constexpr (S == 2) lo[0][v] = _mm512_add_epi64(lo[0][v], lo[1][v]), hi[0][v] = _mm512_add_epi64(hi[0][v], hi[1][v]);
-        const __m512i below = v == 0 ? _mm512_setzero_si512() : hi[0][v - 1];
+        __m512i below = _mm512_setzero_si512();
+        if constexpr (v > 0) below = hi[0][v - 1];
         D[v] = _mm512_add_epi64(lo[0][v], _mm512_alignr_epi64(hi[0][v], below, 7));
     });
     u52_emit_regs<NV>(out, D, uint64_t(rn + 1), n, bit);

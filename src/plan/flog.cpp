@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // log and log1p above the S tier (plan/flog.hpp; docs/proofs/fp-log.md sections 10-16).
+#include "common/algo.hpp"
 #include "gen/entries.hpp"
 #include "common/query_count.hpp"
 #include "plan/flog.hpp"
@@ -91,8 +92,8 @@ status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mu
     uint64_t b = slot_bytes(S);
     status short_st = ok_status();   // (a division short of room: its quote counted, the other still asked)
     auto take = [&](status st, const fp_plan &f) {
-        if (st.ok()) b = std::max(b, f.frame_bytes);
-        else if (st.c == code::insufficient) b = std::max(b, st.needed), short_st = st, st = ok_status();
+        if (st.ok()) b = sbn4::max(b, f.frame_bytes);
+        else if (st.c == code::insufficient) b = sbn4::max(b, st.needed), short_st = st, st = ok_status();
         return st;
     };
     fp_plan d{};
@@ -103,7 +104,7 @@ status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mu
         if (!st.ok()) return st;
     }
     // (the chunks' plan on a team, section 17; fp-exp.md 27)
-    b = std::max(b, chunks_frame(g, tu, rule.threads, g.method == M_DIOPH ? g.Wd
+    b = sbn4::max(b, chunks_frame(g, tu, rule.threads, g.method == M_DIOPH ? g.Wd
                                                        : team_stop(burst_stop(g.Wd), g.Wd, rule.threads, LOG_TEAM_STOP)));
     bytes = b;
     return short_st;
@@ -163,7 +164,7 @@ int64_t depth_of(double mag, int64_t eb, int64_t Dmax) noexcept {
 status read_chunk(ctx &c, const val &U, const val &V, int64_t D, int64_t L, int64_t kq_plan, limb *ub, int64_t &un,
                   bool &neg) noexcept {
     const int64_t F = D + L + 2, m = F + 3;
-    const int64_t nu = std::min(U.n, m), nv = std::min(V.n, m);
+    const int64_t nu = sbn4::min(U.n, m), nv = sbn4::min(V.n, m);
     const fx a{U.p + (U.n - nu), U.e + U.n, uint64_t(nu)}, b{V.p + (V.n - nv), V.e + V.n, uint64_t(nv)};
     fxr rq;
     status st = fp_div_call(*c.e, rq, c.b.div, a, b, -64 * (F + 1) + 2, *c.tu);
@@ -241,7 +242,7 @@ int64_t atanh2(ctx &c, limb *a, const limb *t, int64_t nt, int64_t et) noexcept 
         hmul(c, hi, t, t, Wr);
         for (int64_t i = 0; i < Wr; ++i) u[i] = i + sh < Wr ? hi[i + sh] : 0;
         const int64_t mfit = (c.g.ws - 8) / (Wr + 3) - 3;
-        const int m = int(std::max<int64_t>(1, std::min<int64_t>(blocks_of(N), mfit)));
+        const int m = int(sbn4::max<int64_t>(1, sbn4::min<int64_t>(blocks_of(N), mfit)));
         xp::series_odd(u, Wr, int(Ru > 0x7fffffff ? 0x7fffffff : Ru), N, m, H, c.b.ws,
                        [&](limb *r, const limb *x, const limb *y, int64_t n) { hmul(c, r, x, y, n); });
     }
@@ -317,7 +318,7 @@ status log_general(ctx &c, limb *z, const fx &x, bool m1, int64_t top, int64_t L
                 y = fx{yb, -q + 1 - (Ly + 1) + m, uint64_t(m)};
             }
         }
-        const int64_t ny = fp::len(y.ns), nu = std::min(ny, c.cut);
+        const int64_t ny = fp::len(y.ns), nu = sbn4::min(ny, c.cut);
         std::memcpy(U.p, y.d + (ny - nu), size_t(nu) * 8);
         U.n = nu, U.e = y.e - nu;
     }
@@ -345,7 +346,7 @@ status log_general(ctx &c, limb *z, const fx &x, bool m1, int64_t top, int64_t L
         const double maxw = wfac(Wd) * 64.0 * double(Wd);
         bool rneg;
         if (bs) {
-            babai(*bs, tr, WT, std::min(maxw, double(fp_exp_basis_wcap)), cr);
+            babai(*bs, tr, WT, sbn4::min(maxw, double(fp_exp_basis_wcap)), cr);
             dot(rho, tr, WT, cr, src);
             rneg = negate_if(rho, WT);
         } else {
@@ -405,14 +406,14 @@ status log_general(ctx &c, limb *z, const fx &x, bool m1, int64_t top, int64_t L
                 nf = 0;
             }
         }
-        int64_t Dmax = std::max<int64_t>(D, 1);   // (the readings' last depth)
+        int64_t Dmax = sbn4::max<int64_t>(D, 1);   // (the readings' last depth)
         for (int j = jc + (D == 0); j < J && Dmax < Dend; ++j) Dmax *= 2;
         // P: the copies' limbs below their tops (cut P + 3 <= Wd + 3 = the run's cut: room in s and sh); the readings take
         // at most D + L + 5 <= Dmax + 5 of them, their error stays below B^-(Dmax + 6) (section 17)
-        const int64_t P = std::min<int64_t>(Wd, 2 * std::min(Dmax, Dend) + 8), saved = c.cut;
+        const int64_t P = sbn4::min<int64_t>(Wd, 2 * sbn4::min(Dmax, Dend) + 8), saved = c.cut;
         val UL{c.b.s, 0, 0}, VL{c.b.sh, 0, 0};
         auto low = [&](val &dst, const val &F) {
-            const int64_t m = std::min<int64_t>(F.n, P + 3);
+            const int64_t m = sbn4::min<int64_t>(F.n, P + 3);
             std::memcpy(dst.p, F.p + (F.n - m), size_t(m) * 8);
             dst.n = m, dst.e = F.e + (F.n - m);
         };

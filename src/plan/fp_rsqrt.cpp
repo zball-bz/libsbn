@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // fp rsqrt above the inline S range: the ladder of Newton and Halley levels (fp_method::newton, halley;
 // docs/proofs/fp-large.md §3, §6). The shared level steps: plan/fp_inv.cpp; the rest: plan/fp_parts.hpp.
+#include "common/algo.hpp"
 #include "plan/fp_parts.hpp"
 
 namespace sbn4::plan {
@@ -233,7 +234,7 @@ status fp_rsqrt_query_method(int64_t k, int64_t nx, fp_method m, const mul_limit
         const status r = rsqrt_level_quote(ty[i], ns[i - 1], ns[i], q.kb, rest, bytes, tu);
         if (r.c == code::insufficient) fit = false;
         else if (!r.ok()) return r;
-        else sub = std::max(sub, bytes);
+        else sub = sbn4::max(sub, bytes);
     }
     if (!fit) {
         uint64_t need = 0;
@@ -241,7 +242,7 @@ status fp_rsqrt_query_method(int64_t k, int64_t nx, fp_method m, const mul_limit
             uint64_t bytes = 0;
             const status r = rsqrt_level_quote(ty[i], ns[i - 1], ns[i], q.kb, mul_limits{1, lim.threads}, bytes, tu);
             if (!r.ok() && r.c != code::insufficient) return r;
-            need = std::max(need, bytes);
+            need = sbn4::max(need, bytes);
         }
         return insufficient(own + need, lim.memory_bytes);
     }
@@ -259,7 +260,7 @@ status fp_rsqrt_query(int64_t k, int64_t nx, const mul_limits &lim, fp_plan &p, 
 fxr fp_rsqrt_execute(const fp_plan &p, const exec &e, limb *z, const fx &x, const tuning &tu) noexcept {
     if (p.k <= 0) return {0, 0};
     if (fp_method(p.method) == fp_method::s_kernel) return sbn4_fp_rsqrt(z, &x, 64 * (((2 - x.e) >> 1) - p.k) + 2);
-    SBN4_REQUIRE(std::min<int64_t>(fp::len(x.ns), p.k + 3) == p.kb, "fp rsqrt: x of the plan's limbs");
+    SBN4_REQUIRE(sbn4::min<int64_t>(fp::len(x.ns), p.k + 3) == p.kb, "fp rsqrt: x of the plan's limbs");
     fxr out{};
     const status st = rsqrt_run(e, out, z, x, p.k, fp_method(p.method), tu);
     SBN4_INVARIANT(st.ok(), "fp rsqrt: the ladder within the plan's quote");

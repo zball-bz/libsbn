@@ -205,7 +205,7 @@ status sct_general(run_ctx &r, limb *z, const fx &x, int fn, int64_t L2, int64_t
         int64_t zf = 0, i = Wd - 1;
         while (i >= 0 && !v[i]) --i, zf += 64;
         if (i >= 0) zf += __builtin_clzll(v[i]);
-        const int64_t h = v[Wd] ? TRIG_HALVE + 1 : std::max<int64_t>(0, TRIG_HALVE - zf);
+        const int64_t h = v[Wd] ? TRIG_HALVE + 1 : sbn4::max<int64_t>(0, TRIG_HALVE - zf);
         if (h > 0 && i >= 0) return sct_halved(r, z, x, fn, L2, k, Wd, v, a, h, out);
     }
     c.cut = Wd + 3;

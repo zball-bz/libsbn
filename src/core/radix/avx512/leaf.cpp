@@ -5,6 +5,7 @@
 // one store. Parsing is maddubs [b,1] -> madd [b^2,1] -> mul_epu32 [b^4] with a
 // branch-free validity mask. Magics satisfy the exact Granlund-Montgomery
 // criterion and are re-verified by the leaf gate against the scalar reference.
+#include "common/algo.hpp"
 #include "core/radix/leaf.hpp"
 #include "core/radix/word_base.hpp"
 #include "core/radix/geometry.hpp"
@@ -256,7 +257,7 @@ template<unsigned N> void assemble_integer(uint64_t *out,size_t stride,const uin
     }
     const auto upper=N==2?value[N-1]:_mm512_maskz_set1_epi64(1,(long long)overflow);
     constexpr unsigned digits=N==2?16:9;
-    const unsigned first=unsigned(std::min<size_t>(8,stride));
+    const unsigned first=unsigned(sbn4::min<size_t>(8,stride));
     _mm512_mask_storeu_epi64(out,__mmask8((1u<<first)-1),pack_integer<0,digits>(value[0],upper));
     if(stride>8)_mm512_mask_storeu_epi64(out+8,__mmask8((1u<<(stride-8))-1),pack_integer<1,digits>(value[0],upper));
 }

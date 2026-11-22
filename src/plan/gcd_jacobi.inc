@@ -76,7 +76,7 @@ static status quote_jacobi(size_t na, size_t nn, gcd_method m, size_t leaf, size
 
 status jacobi_query(size_t na, size_t nn, const mul_limits &lim, gcd_plan &p, const tuning &tu) noexcept {
     SBN4_COUNT_QUERY(jacobi);
-    const bool small = std::max(na, nn) < gcd_hgcd_min || std::min(na, nn) <= 2;
+    const bool small = sbn4::max(na, nn) < gcd_hgcd_min || sbn4::min(na, nn) <= 2;
     return quote_jacobi(na, nn, small ? gcd_method::small : gcd_method::hgcd, gcd_leaf, gcd_finish, lim, p, tu,
                         gcd_dot_min, gcd_reduce_min);
 }
@@ -116,7 +116,7 @@ int jacobi_execute(const gcd_plan &p, const exec &e, const limb *a, const limb *
         sign ^= unsigned((s[0] & 3) == 3 && (n[0] & 3) == 3);
         num = n, numn = nn, den = s, denn = sn;
     }
-    const size_t PN = std::min(p.na, p.nb);
+    const size_t PN = sbn4::min(p.na, p.nb);
     limb *A = e.stack.take<limb>(PN + 2), *B = e.stack.take<limb>(PN + 2);
     std::memcpy(B, den, denn * sizeof(limb));
     if (numn > denn) {
@@ -132,7 +132,7 @@ int jacobi_execute(const gcd_plan &p, const exec &e, const limb *a, const limb *
     const engine eng(e, rule, p.leaf, PN, true, p.dot_min, p.reduce_min);
     size_t m = N;
     while (m > p.finish) {
-        if (std::min(norm(A, m), norm(B, m)) <= 2) break;
+        if (sbn4::min(norm(A, m), norm(B, m)) <= 2) break;
         const size_t pl = m / 2;
         const unsigned k = eng.outer_depth(m, pl);
         size_t nn2;
@@ -161,7 +161,7 @@ status jacobi_one(const exec &e, int &symbol, const limb *a, size_t na, bool a_n
     int j;
     if (!na) {
         j = nn == 1 && n[0] == 1;
-    } else if (std::max(na, nn) < gcd_hgcd_min || std::min(na, nn) <= 2) {
+    } else if (sbn4::max(na, nn) < gcd_hgcd_min || sbn4::min(na, nn) <= 2) {
         limb work[2 * ((((64 * gcd_hgcd_min + 51) / 52) + 7) & ~size_t(7))];
         j = core::gcd::jacobi(a, na, n, nn, work);
     } else {

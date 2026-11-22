@@ -2,7 +2,7 @@
 // The formula catalog's series (series/catalog.hpp).
 #include "series/catalog.hpp"
 #include "nt/factor.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <initializer_list>
 #include <utility>
 
@@ -45,7 +45,7 @@ void constants_of(product &x, std::initializer_list<std::pair<u128, uint32_t>> m
             else add(uint64_t(f[i].p), f[i].e * e, 0);
         }
     }
-    std::sort(all, all + n, [](const prime_power &l, const prime_power &r) { return l.p < r.p; });
+    sbn4::sort(all, all + n, [](const prime_power &l, const prime_power &r) { return l.p < r.p; });
     // pack from the largest: an entry merges into an unfactored one of its exponent while their product is a word
     while (!fail && n > max_constant_primes) {
         bool merged = false;

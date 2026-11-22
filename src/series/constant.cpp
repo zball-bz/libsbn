@@ -8,7 +8,7 @@
 #include "series/catalog.hpp"
 #include "series/gen/constant_tables.hpp"
 #include "series/logn.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -59,11 +59,11 @@ void times(value &v, int64_t c) noexcept {
 // The fp operations' frames at the shapes execution can meet (their quotes; inline k: none)
 uint64_t div_frame(int64_t k, int64_t nb, unsigned threads) noexcept {
     uint64_t f = 0;
-    for (int64_t kk = std::max<int64_t>(k - 2, 1); kk <= k; ++kk)
+    for (int64_t kk = sbn4::max<int64_t>(k - 2, 1); kk <= k; ++kk)
         for (int64_t b : {nb, kk + 2, (kk + 2) / 2, int64_t(3)}) {
             if (kk <= plan::fp_inline_max || b < 1) continue;
             plan::fp_plan q{};
-            if (plan::fp_div_query(kk, b, plan::mul_limits{0, threads}, q).ok()) f = std::max(f, q.frame_bytes);
+            if (plan::fp_div_query(kk, b, plan::mul_limits{0, threads}, q).ok()) f = sbn4::max(f, q.frame_bytes);
         }
     return f;
 }
@@ -102,7 +102,7 @@ int64_t rel_limbs(int64_t rel) noexcept { return (rel + 130 + 63) / 64; }
 int64_t mul_grid(const fx &a, const fx &b, int64_t k) noexcept { return 64 * (a.e + b.e - k) + 2; }
 int64_t div_grid(const fx &a, const fx &b, int64_t k) noexcept { return 64 * (a.e - b.e + 1 - k) + 2; }
 // a sum of two positive numbers to k limbs below its top: L1 = max(ea, eb) - k, relative 2^(65 - 64 k)
-int64_t add_grid(const fx &a, const fx &b, int64_t k) noexcept { return 64 * (std::max(a.e, b.e) - k) + 1; }
+int64_t add_grid(const fx &a, const fx &b, int64_t k) noexcept { return 64 * (sbn4::max(a.e, b.e) - k) + 1; }
 // log2 B >= log2 t_n = 2n log2 n - 2 log2 n!
 double gamma_lb(uint64_t n) noexcept {
     return 2 * double(n) * std::log2(double(n)) - 2 * log2_linear_sum(1, 0, 1, n + 1).hi - 1e-6 * double(n);
@@ -112,7 +112,7 @@ uint64_t mul_frame_k(int64_t k, unsigned threads) noexcept {
     uint64_t f = 0;
     for (const fp::mulshape s : {fp::mulshape{k, k, k, false}, fp::mulshape{k, k - 1, k, true},
                                  fp::mulshape{k, k, k - 1, true}, fp::mulshape{k, k - 1, k - 1, true}})
-        f = std::max(f, mul_frame(s, threads));
+        f = sbn4::max(f, mul_frame(s, threads));
     return f;
 }
 // output rooms: a product up to its full shape, a quotient k, a sum k + 1
@@ -147,7 +147,7 @@ status gamma_query(int64_t leps, const series_limits &lim, const series_switches
     if (leps > -64 || leps < -(int64_t(1) << 40)) return unsupported(constant_limit_precision);
     p.id = constant_id::gamma, p.kind = terminal::gamma, p.leps = leps;
     p.log2_value = log2_value[unsigned(constant_id::gamma)];
-    p.threads = std::max(lim.threads, 1u);
+    p.threads = sbn4::max(lim.threads, 1u);
     const double P = double(-leps);
     const uint64_t n = gamma_n_of(P, sw.gamma_n);
     if (!n || n >= (uint64_t(1) << 31)) return unsupported(harmonic_limit_n);
@@ -158,7 +158,7 @@ status gamma_query(int64_t leps, const series_limits &lim, const series_switches
     if (const status s = harmonic_query(n, harmonic_terms(n, P + 5), P + 10, sl, sw, p.h); !s.ok()) return s;
     // C = S_C / (4n), S_C in [1, 1.07]: S_C within 2^(leps - 6) 4n B^2
     const double lb = gamma_lb(n);
-    const double bits_c = std::max(64.0, P + 6 - std::log2(4.0 * double(n)) - 2 * lb);
+    const double bits_c = sbn4::max(64.0, P + 6 - std::log2(4.0 * double(n)) - 2 * lb);
     series_facts F{};
     if (const status s = series_analyze(bm_refinement(n), F); !s.ok()) return s;
     if (const status s = series_query(F, bits_c, sl, sw, p.comp[0]); !s.ok()) return s;
@@ -188,17 +188,17 @@ status gamma_query(int64_t leps, const series_limits &lim, const series_switches
         if (const status s = series_query(F, P + 8 + L + lc, sl, sw, p.comp[1 + i]); !s.ok()) return s;
         p.coeff[1 + i] = f.coeff[i];
         const int64_t et = int64_t(std::floor(lq / 64)) + 2;
-        etop = std::max(etop, et), kl = std::max(kl, et - gl + 2);
+        etop = sbn4::max(etop, et), kl = sbn4::max(kl, et - gl + 2);
     }
     // C / B^2 <= 1.07 / (4n B^2)
     const double lcb = std::log2(1.07 / (4.0 * double(n))) - 2 * lb;
-    p.rel_c = int32_t(std::max(64.0, std::ceil(lcb + P + 12)));
+    p.rel_c = int32_t(sbn4::max(64.0, std::ceil(lcb + P + 12)));
     const int64_t kx = rel_limbs(-leps + 16), kc = rel_limbs(p.rel_c);
     const int64_t kq = 2 - ((leps - 8) >> 6);   // a quotient below 2^5 at 2^(leps - 6): e_top <= 2
     const int64_t ks = etop + 2 - gl;           // ln n's sums: their top and a carry above the components' grid
-    p.room[0] = kx, p.room[1] = kc, p.room[2] = kq, p.room[3] = std::max(ks, kl);
+    p.room[0] = kx, p.room[1] = kc, p.room[2] = kq, p.room[3] = sbn4::max(ks, kl);
     p.op_leps[0] = leps - 1;
-    p.limbs = std::max(kq, p.room[3]) + 2;   // gamma = s1 - ln n at 2^(leps - 1)
+    p.limbs = sbn4::max(kq, p.room[3]) + 2;   // gamma = s1 - ln n at 2^(leps - 1)
     // the frame: ln n (two sums) and C kept; the series one at a time (their values and quotients); then A and B's
     // roots and the terminal's values
     uint64_t f1 = 0;
@@ -206,7 +206,7 @@ status gamma_query(int64_t leps, const series_limits &lim, const series_switches
         const series_plan &c = p.comp[i];
         const int64_t kd = i ? kl : kc;
         const uint64_t rooms = take_bytes(int64_t(c.n_room) + 3) + take_bytes(int64_t(c.d_room) + 3) + take_bytes(kd);
-        f1 = std::max(f1, rooms + std::max(c.frame_bytes, div_frame(kd, int64_t(c.d_room) + 2, p.threads)));
+        f1 = sbn4::max(f1, rooms + sbn4::max(c.frame_bytes, div_frame(kd, int64_t(c.d_room) + 2, p.threads)));
     }
     const uint64_t kept = 2 * take_bytes(p.room[3]) + take_bytes(kc);
     const uint64_t roots = take_bytes(int64_t(p.h.room[0]) + 1) + take_bytes(int64_t(p.h.room[1]) + 1) +
@@ -214,12 +214,12 @@ status gamma_query(int64_t leps, const series_limits &lim, const series_switches
     // dx tx ex (mx) d2 y zz q ib x cb s1
     const uint64_t temps = (p.h.lcm ? 4 : 3) * take_bytes(kx) + 2 * take_bytes(mul_room(kx)) + take_bytes(kx + 1) +
                            take_bytes(kq) + take_bytes(kc) + 2 * take_bytes(mul_room(kc)) + take_bytes(kq + 1);
-    const uint64_t ops = std::max({mul_frame_k(kx, p.threads), mul_frame_k(kc, p.threads),
+    const uint64_t ops = sbn4::max({mul_frame_k(kx, p.threads), mul_frame_k(kc, p.threads),
                                    div_frame(kq, kx, p.threads), div_frame(kq, kx - 1, p.threads),
                                    div_frame(kc, kx, p.threads), div_frame(kc, kx + 1, p.threads)});
-    p.frame_bytes = kept + std::max(f1, roots + std::max(p.h.frame_bytes, temps + ops)) + 256;
+    p.frame_bytes = kept + sbn4::max(f1, roots + sbn4::max(p.h.frame_bytes, temps + ops)) + 256;
     p.worker_stack_bytes = p.h.worker_stack_bytes;
-    for (unsigned i = 0; i < p.n; ++i) p.worker_stack_bytes = std::max(p.worker_stack_bytes, p.comp[i].worker_stack_bytes);
+    for (unsigned i = 0; i < p.n; ++i) p.worker_stack_bytes = sbn4::max(p.worker_stack_bytes, p.comp[i].worker_stack_bytes);
     if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
     return ok_status();
 }
@@ -380,7 +380,7 @@ bool table_query(constant_id id, int64_t leps, const series_limits &lim, const s
     reset_head(p);
     p.id = id, p.kind = terminal::table, p.leps = leps, p.n = 0;
     p.log2_value = log2_value[unsigned(id)];
-    p.threads = std::max(lim.threads, 1u);
+    p.threads = sbn4::max(lim.threads, 1u);
     const int64_t g = (leps - 1) >> 6;   // (floor: leps <= 0)
     p.op_leps[0] = g;
     p.room[0] = -g + (t->units ? 1 : 0);
@@ -414,8 +414,8 @@ status constant_query(const constant_formula &f, int64_t leps, const series_limi
     if (leps > 0 || leps < -(int64_t(1) << 40)) return unsupported(constant_limit_precision);
     p.kind = f.kind, p.n = f.n, p.leps = leps, p.divisor = f.divisor, p.offset = f.offset;
     p.log2_value = f.log2_value;
-    p.scale = f.scale, p.root = f.root, p.threads = std::max(lim.threads, 1u);
-    std::copy(f.coeff, f.coeff + constant_max_components, p.coeff);
+    p.scale = f.scale, p.root = f.root, p.threads = sbn4::max(lim.threads, 1u);
+    sbn4::copy(f.coeff, f.coeff + constant_max_components, p.coeff);
     series_limits sl = lim;
     sl.memory_bytes = 0;   // the whole quote is checked below
     uint64_t frame = 0, stack = 0;
@@ -439,12 +439,12 @@ status constant_query(const constant_formula &f, int64_t leps, const series_limi
             if (const status s = series_query(F, bits, sl, sw, p.comp[i]); !s.ok()) return s;
             const series_plan &c = p.comp[i];
             const int64_t et = int64_t(std::floor(lq / 64)) + 2, k = et - g;
-            etop = std::max(etop, et);
-            p.room[0] = std::max(p.room[0], k + 2);
+            etop = sbn4::max(etop, et);
+            p.room[0] = sbn4::max(p.room[0], k + 2);
             const uint64_t rooms = take_bytes(int64_t(c.n_room) + 3) + take_bytes(int64_t(c.d_room) + 3);
             const uint64_t div = take_bytes(k + 2) + div_frame(k, int64_t(c.d_room) + 2, p.threads);
-            comp_frame = std::max(comp_frame, rooms + std::max(c.frame_bytes, div));
-            stack = std::max(stack, c.worker_stack_bytes);
+            comp_frame = sbn4::max(comp_frame, rooms + sbn4::max(c.frame_bytes, div));
+            stack = sbn4::max(stack, c.worker_stack_bytes);
         }
         p.room[1] = etop + 2 - g;   // a sum: its top and a carry above the components' grid
         p.limbs = p.room[1] + 1;
@@ -456,8 +456,8 @@ status constant_query(const constant_formula &f, int64_t leps, const series_limi
         const double bits = double(-leps) + 2 + 2 * lv - (lc + lr);
         // y and q two limbs past r's grid besides: r = q y is then the high product (k limbs at its grid L2)
         p.op_leps[2] = leps - 2 - int64_t(std::ceil(lc + 2 * lr));                                // r (C R)
-        p.op_leps[0] = std::min(leps - 2 - int64_t(std::ceil(lv + lr)), p.op_leps[2] - 128);    // rsqrt
-        p.op_leps[1] = std::min(leps - 2 - int64_t(std::ceil(lc + lr)), p.op_leps[2] - 128);    // q
+        p.op_leps[0] = sbn4::min(leps - 2 - int64_t(std::ceil(lv + lr)), p.op_leps[2] - 128);    // rsqrt
+        p.op_leps[1] = sbn4::min(leps - 2 - int64_t(std::ceil(lc + lr)), p.op_leps[2] - 128);    // q
         series_facts F{};
         if (const status s = series_analyze(f.term[0], F); !s.ok()) return s;
         if (const status s = series_query(F, bits, sl, sw, p.comp[0]); !s.ok()) return s;
@@ -470,10 +470,10 @@ status constant_query(const constant_formula &f, int64_t leps, const series_limi
         const fp::mulshape ms = fp::mul_shape(qd, yd, p.op_leps[2]);
         const int64_t kr = ms.k <= 0 ? 1 : ms.full ? ms.ka + ms.kb : ms.k;
         p.room[0] = ky + 1, p.room[1] = kq + 2, p.room[2] = kr + 2;
-        p.limbs = std::max(p.room[1], p.room[2] + 1);
+        p.limbs = sbn4::max(p.room[1], p.room[2] + 1);
         const uint64_t rooms = take_bytes(int64_t(c.n_room) + 3) + take_bytes(int64_t(c.d_room) + 3);
-        const uint64_t series_part = rooms + std::max(c.frame_bytes, div_frame(kq, int64_t(c.n_room) + 2, p.threads));
-        frame = take_bytes(p.room[0]) + std::max({rsqrt_frame(ky, p.threads), series_part,
+        const uint64_t series_part = rooms + sbn4::max(c.frame_bytes, div_frame(kq, int64_t(c.n_room) + 2, p.threads));
+        frame = take_bytes(p.room[0]) + sbn4::max({rsqrt_frame(ky, p.threads), series_part,
                                                   take_bytes(p.room[2]) + mul_frame(ms, p.threads)});
         stack = c.worker_stack_bytes;
     }
@@ -597,7 +597,7 @@ constexpr int64_t digits_guard_bits = 66;
 plan::format_shape digits_shape(const digits_plan &d, int64_t g, int64_t j, int64_t top) noexcept {
     plan::format_shape s;
     s.base = 10, s.exponent = 64 * g + j, s.fraction_digits = d.digits, s.mode = plan::radix_mode::enclosed;
-    s.limbs = uint64_t(std::max<int64_t>((64 * top - s.exponent + 63) / 64, 1));
+    s.limbs = uint64_t(sbn4::max<int64_t>((64 * top - s.exponent + 63) / 64, 1));
     return s;
 }
 int64_t result_grid(const constant_plan &p) noexcept {
@@ -674,7 +674,7 @@ status constant_digits_query(const constant_formula &f, uint64_t digits, const s
 
 status digits_layout(digits_plan &d, const series_limits &lim) noexcept {
     const int64_t leps = d.value.leps;
-    const int64_t g = result_grid(d.value), top = result_top(d.value), t = std::max<int64_t>(0, leps - 64 * g);
+    const int64_t g = result_grid(d.value), top = result_top(d.value), t = sbn4::max<int64_t>(0, leps - 64 * g);
     d.layout = plan::format_layout_of(digits_shape(d, g, t + 1, top));
     d.fmt_on = 0, d.fmt_cut = 0;
     if (d.value.kind == terminal::table) {   // the value known now: its cut and that one shape's plan (the run's)
@@ -688,8 +688,8 @@ status digits_layout(digits_plan &d, const series_limits &lim) noexcept {
             !s.ok())
             return s;
         d.fmt_on = 1, d.fmt_cut = j;
-        const int64_t mlimbs = std::max<int64_t>(d.value.limbs, int64_t(digits_shape(d, g, t + 1, top).limbs)) + 2;
-        d.frame_bytes = take_bytes(mlimbs) + std::max(d.value.frame_bytes, d.fmt.frame_bytes) + 128;
+        const int64_t mlimbs = sbn4::max<int64_t>(d.value.limbs, int64_t(digits_shape(d, g, t + 1, top).limbs)) + 2;
+        d.frame_bytes = take_bytes(mlimbs) + sbn4::max(d.value.frame_bytes, d.fmt.frame_bytes) + 128;
         if (lim.memory_bytes && d.frame_bytes > lim.memory_bytes) return insufficient(d.frame_bytes, lim.memory_bytes);
         return ok_status();
     }
@@ -697,10 +697,10 @@ status digits_layout(digits_plan &d, const series_limits &lim) noexcept {
     for (int64_t j : {t + 1, t + 2, t + 8, t + 64, t + 128}) {
         plan::format_plan fp_{};
         if (plan::format_query(digits_shape(d, g, j, top), ascii_digits, plan::mul_limits{0, d.value.threads}, fp_).ok())
-            fmt = std::max(fmt, fp_.frame_bytes);
+            fmt = sbn4::max(fmt, fp_.frame_bytes);
     }
-    const int64_t mlimbs = std::max<int64_t>(d.value.limbs, int64_t(digits_shape(d, g, t + 1, top).limbs)) + 2;
-    d.frame_bytes = take_bytes(mlimbs) + std::max(d.value.frame_bytes, fmt) + 128;
+    const int64_t mlimbs = sbn4::max<int64_t>(d.value.limbs, int64_t(digits_shape(d, g, t + 1, top).limbs)) + 2;
+    d.frame_bytes = take_bytes(mlimbs) + sbn4::max(d.value.frame_bytes, fmt) + 128;
     if (lim.memory_bytes && d.frame_bytes > lim.memory_bytes) return insufficient(d.frame_bytes, lim.memory_bytes);
     return ok_status();
 }
@@ -708,12 +708,12 @@ status digits_layout(digits_plan &d, const series_limits &lim) noexcept {
 plan::format_result constant_digits(const digits_plan &d, const exec &e, uint8_t *out) noexcept {
     frame_scope scope(e.stack);
     const int64_t g = result_grid(d.value), top = result_top(d.value);
-    const int64_t mlimbs = std::max<int64_t>(d.value.limbs, int64_t(digits_shape(d, g, 1, top).limbs)) + 2;
+    const int64_t mlimbs = sbn4::max<int64_t>(d.value.limbs, int64_t(digits_shape(d, g, 1, top).limbs)) + 2;
     limb *z = e.stack.take<limb>(size_t(mlimbs));
     std::memset(z, 0, size_t(mlimbs) * 8);
     const fxr r = constant_execute(d.value, e, z);
     SBN4_INVARIANT(!(r.ns & fp::sign_bit) && r.e - fp::len(r.ns) == g, "constant: a positive value on its grid");
-    const int64_t t = std::max<int64_t>(0, d.value.leps - 64 * g);
+    const int64_t t = sbn4::max<int64_t>(0, d.value.leps - 64 * g);
     const uint64_t n = uint64_t(fp::len(r.ns));
     const int64_t j = enclosure_cut(z, n, t);
     // M = lo >> j, in place

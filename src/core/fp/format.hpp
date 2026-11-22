@@ -13,6 +13,7 @@
 // precision (docs/proofs/fp-rsqrt.md section 8, fp-sqrt.md). Ranges (contract 04): |e| <= 2^55, n <= 2^55,
 // |leps| <= 2^61; the ball layer keeps them, checked builds assert them.
 #pragma once
+#include "common/algo.hpp"
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -346,7 +347,7 @@ inline mag of_top(const limb *d, int64_t n, int64_t e) noexcept {
 inline mag log1p_mag(double dl, double dh, int64_t de, bool neg) noexcept {
     // |d| < 2^-20: f = |log(1 + d)| / |d| in [1 - |d| / 2, 1 - |d| / 2 + |d|^2 / 3] for d > 0 and in [1 + |d| / 2, 1 +
     // |d| / 2 + |d|^2] for d < 0 (the series' remainders, |d| <= 2^-20), at |d| in [ul, uh]; else log1p in binary64
-    const int64_t dc = std::max<int64_t>(-1100, std::min<int64_t>(de, 10));
+    const int64_t dc = sbn4::max<int64_t>(-1100, sbn4::min<int64_t>(de, 10));
     const double uh = std::ldexp(dh, int(dc)), ul = std::ldexp(dl, int(dc));   // (0 where they underflow: f = 1 then)
     if (de < -20 || uh < 0x1p-20) {
         const double fl = neg ? 1 + ul / 2 : 1 - uh / 2, fh = neg ? 1 + uh / 2 + uh * uh : 1 - ul / 2 + uh * uh / 3;
@@ -354,7 +355,7 @@ inline mag log1p_mag(double dl, double dh, int64_t de, bool neg) noexcept {
     }
     const double vl = std::ldexp(dl, int(de)), vh = std::ldexp(dh, int(de));
     const double a = neg ? -std::log1p(-vl) : std::log1p(vl), b = neg ? -std::log1p(-vh) : std::log1p(vh);
-    return mag{std::min(a, b) * (1 - 0x1p-48), std::max(a, b) * (1 + 0x1p-48), 0};
+    return mag{sbn4::min(a, b) * (1 - 0x1p-48), sbn4::max(a, b) * (1 + 0x1p-48), 0};
 }
 }  // namespace pow_detail
 inline int64_t pow_top(const fx &x, const fx &y) noexcept {
@@ -391,7 +392,7 @@ inline int64_t pow_top(const fx &x, const fx &y) noexcept {
         const mag m = of_top(x.d, n, 0);   // (|x| / 2^E = m in [m.lo, m.hi]: the top bits from 2^0 down)
         const double l2lo = std::log2(m.lo) * (1 - 0x1p-48) - 0x1p-60, l2hi = std::log2(m.hi) * (1 + 0x1p-48) + 0x1p-60;
         const double El = double(E) * (E >= 0 ? 1 - 0x1p-52 : 1 + 0x1p-52), Eh = double(E) * (E >= 0 ? 1 + 0x1p-52 : 1 - 0x1p-52);
-        const double lo = El + std::max(0.0, l2lo), hi = Eh + l2hi;   // log2 |x| in [lo, hi]
+        const double lo = El + sbn4::max(0.0, l2lo), hi = Eh + l2hi;   // log2 |x| in [lo, hi]
         aneg = hi < 0;
         a = aneg ? mag{-hi, -lo, 0} : mag{lo, hi, 0};
     }

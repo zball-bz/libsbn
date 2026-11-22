@@ -5,7 +5,7 @@
 #include "plan/div.hpp"
 #include "plan/radix_powers.hpp"
 #include "plan/spectrum.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cstring>
 
 namespace sbn4::plan {
@@ -77,9 +77,9 @@ void plan_ladder(const geometry &g, uint64_t digits, const mul_rule &rule, store
         spectrum_use uses[2];
         size_t hmax = 0;
         for (unsigned i = 0; i < u.nh[k]; ++i)
-            uses[i] = {uint64_t(u.hn[k][i]), uint64_t(pn), spectrum_mode::linear}, hmax = std::max(hmax, u.hn[k][i]);
+            uses[i] = {uint64_t(u.hn[k][i]), uint64_t(pn), spectrum_mode::linear}, hmax = sbn4::max(hmax, u.hn[k][i]);
         mul_plan mp;
-        if (!mul_query(std::max(hmax, pn), std::min(hmax, pn), false, mul_limits{0, 1}, mp, *rule.tu).ok() ||
+        if (!mul_query(sbn4::max(hmax, pn), sbn4::min(hmax, pn), false, mul_limits{0, 1}, mp, *rule.tu).ok() ||
             (mp.tier != uint8_t(mul_tier::pq16) && mp.tier != uint8_t(mul_tier::pq16_fold)))
             continue;
         st.on[k] = spectrum_query_on(plan_shape(mp), uses, u.nh[k], st.sp[k], *rule.tu, 1).ok();   // the parts of one rank
@@ -92,7 +92,7 @@ uint64_t product_bytes(const geometry &g, size_t hn, unsigned k, const stored_la
     mul_rule rw = rule;   // (beyond kept: a query's)
     rw.threads = w;
     return limbs_bytes(hn + pn) +
-           (w == 1 && st.on[k] ? st.sp[k].apply_bytes : mul_need_of(std::max(hn, pn), std::min(hn, pn), false, rw).frame);
+           (w == 1 && st.on[k] ? st.sp[k].apply_bytes : mul_need_of(sbn4::max(hn, pn), sbn4::min(hn, pn), false, rw).frame);
 }
 
 // A team (section 8): a node whose high part has at least fork_min_limbs forks its two subtrees into two parts
@@ -127,11 +127,11 @@ uint64_t node_bytes(const geometry &g, uint64_t digits, unsigned w, const mul_ru
         const unsigned w0 = w / 2, w1 = w - w0;
         const uint64_t b0 = f.perfect[width_index(f, w0)][k];
         const uint64_t b1 = high == low ? f.perfect[width_index(f, w1)][k] : node_bytes(g, high, w1, rule, f, st);
-        return limbs_bytes(hn) + std::max(take_bytes(b0) + take_bytes(b1), prod);
+        return limbs_bytes(hn) + sbn4::max(take_bytes(b0) + take_bytes(b1), prod);
     }
     const unsigned wi = width_index(f, w);
     const uint64_t high_bytes = high == low ? f.perfect[wi][k] : node_bytes(g, high, w, rule, f, st);
-    return std::max(f.perfect[wi][k], limbs_bytes(hn) + std::max(high_bytes, prod));
+    return sbn4::max(f.perfect[wi][k], limbs_bytes(hn) + sbn4::max(high_bytes, prod));
 }
 // The widths reachable from W and the perfect subtrees' frames, narrow widths first.
 void frames_of(const geometry &g, unsigned top, unsigned W, bool one_width, const mul_rule &rule, const stored_ladder &st,
@@ -148,7 +148,7 @@ void frames_of(const geometry &g, unsigned top, unsigned W, bool one_width, cons
         f.widths[f.nw++] = w;
         if (w >= 2 && !one_width) todo[n++] = w / 2, todo[n++] = w - w / 2;
     }
-    std::sort(f.widths, f.widths + f.nw);
+    sbn4::sort(f.widths, f.widths + f.nw);
     for (unsigned wi = 0; wi < f.nw; ++wi) {
         const unsigned w = f.widths[wi];
         for (unsigned k = 0; k <= top; ++k) {
@@ -161,11 +161,11 @@ void frames_of(const geometry &g, unsigned top, unsigned W, bool one_width, cons
             const uint64_t prod = product_bytes(g, hn, k - 1, st, rule, w);
             if (forks(hn, w)) {
                 const unsigned w0 = w / 2, w1 = w - w0;
-                f.perfect[wi][k] = limbs_bytes(hn) + std::max(take_bytes(f.perfect[width_index(f, w0)][k - 1]) +
+                f.perfect[wi][k] = limbs_bytes(hn) + sbn4::max(take_bytes(f.perfect[width_index(f, w0)][k - 1]) +
                                                                   take_bytes(f.perfect[width_index(f, w1)][k - 1]),
                                                               prod);
             } else {
-                f.perfect[wi][k] = std::max(f.perfect[wi][k - 1], limbs_bytes(hn) + std::max(f.perfect[wi][k - 1], prod));
+                f.perfect[wi][k] = sbn4::max(f.perfect[wi][k - 1], limbs_bytes(hn) + sbn4::max(f.perfect[wi][k - 1], prod));
             }
         }
     }
@@ -176,7 +176,7 @@ uint64_t ladder_bytes(const geometry &g, unsigned top, const mul_rule &rule, uin
     uint64_t storage = 0;
     build = 0;
     for (unsigned j = 0; j <= top; ++j) storage += limbs_bytes(j < 2 ? g.power(j) : 2 * g.power(j - 1));
-    for (unsigned j = 2; j <= top; ++j) build = std::max(build, mul_need_of(g.power(j - 1), g.power(j - 1), true, rule).frame);
+    for (unsigned j = 2; j <= top; ++j) build = sbn4::max(build, mul_need_of(g.power(j - 1), g.power(j - 1), true, rule).frame);
     return storage;
 }
 
@@ -242,7 +242,7 @@ template <bool Stored> bool node(const run &r, const exec &e, limb *out, uint64_
     else
         mul_by_rule(e, z, r.power[k], pn, H, hn, false, rule);
     // X = L + z << (64 t 2^k): z's limbs above n - s are zero (X < b^count)
-    const size_t s = size_t(r.g.b.twos) << k, zn = std::min(hn + pn, n - s);
+    const size_t s = size_t(r.g.b.twos) << k, zn = sbn4::min(hn + pn, n - s);
     for (size_t j = zn; j < hn + pn; ++j) SBN4_INVARIANT(!z[j], "radix parse: the merge within the value's limbs");
     const limb carry = core::add_n(out + s, out + s, z, zn);
     if (carry) SBN4_INVARIANT(s + zn < n && !core::add_1(out + s + zn, n - s - zn, carry), "radix parse: the merge's carry");
@@ -272,23 +272,23 @@ void fraction_shape_of(fraction_shape &fs, unsigned base, uint64_t f, uint64_t b
     SBN4_INVARIANT(a_lo >= 1, "radix parse: the dividend is at least o^f 2^bits");
     fs.na_lo = cr::limbs_for_bits(uint64_t(a_lo)), fs.na_hi = cr::limbs_for_bits(uint64_t(a_hi));
     fs.nb_lo = cr::limbs_for_bits(low(fs.b.odd_bound));
-    fs.nb_hi = std::min(fs.qc, cr::limbs_for_bits(cr::power_bits(fs.b.odd_bound, f)));
+    fs.nb_hi = sbn4::min(fs.qc, cr::limbs_for_bits(cr::power_bits(fs.b.odd_bound, f)));
     fs.qn = fs.na_hi - fs.nb_lo + 1;
     fs.power_bytes = radix_odd_power_bytes(fs.b, f, rule);
     fs.parse_bytes = radix_parse_int_bytes(base, f, rule);
     fs.div_frame = 0;
     for (size_t na = fs.na_lo; na <= fs.na_hi; ++na)
-        for (size_t nb = fs.nb_lo; nb <= std::min(na, fs.nb_hi); ++nb) {
+        for (size_t nb = fs.nb_lo; nb <= sbn4::min(na, fs.nb_hi); ++nb) {
             const div_method m = div_method_for(na, nb, residue_want::quotient);
             if (m == div_method::word || m == div_method::school || m == div_method::hensel) continue;
             div_plan p;
             if (div_query(na, nb, residue_want::quotient, mul_limits{0, rule.threads}, p, *rule.tu).ok())
-                fs.div_frame = std::max(fs.div_frame, p.frame_bytes);
+                fs.div_frame = sbn4::max(fs.div_frame, p.frame_bytes);
         }
 }
 uint64_t fraction_bytes(const fraction_shape &fs) noexcept {
     return limbs_bytes(fs.qc) + limbs_bytes(fs.nbuf) + limbs_bytes(fs.qn) +
-           std::max({fs.power_bytes, fs.parse_bytes, fs.div_frame});
+           sbn4::max({fs.power_bytes, fs.parse_bytes, fs.div_frame});
 }
 
 // r[0 .. rn) += q 2^sh (the sum below B^rn).
@@ -372,8 +372,8 @@ uint64_t int_bytes(const geometry &g, uint64_t count, const mul_rule &rule, cons
     uint64_t build;
     uint64_t storage = ladder_bytes(g, top, rule, build);
     for (unsigned k = 0; k <= top; ++k)
-        if (st.on[k]) storage += st.sp[k].table_bytes + take_bytes(st.sp[k].spectrum_bytes), build = std::max(build, st.sp[k].forward_bytes);
-    return storage + std::max(build, node_bytes(g, count, rule.threads ? rule.threads : 1, rule, f, st));
+        if (st.on[k]) storage += st.sp[k].table_bytes + take_bytes(st.sp[k].spectrum_bytes), build = sbn4::max(build, st.sp[k].forward_bytes);
+    return storage + sbn4::max(build, node_bytes(g, count, rule.threads ? rule.threads : 1, rule, f, st));
 }
 uint64_t int_bytes_small(const geometry &g, uint64_t count, const mul_rule &rule) noexcept {
     uint64_t perfect[1][64];
@@ -400,7 +400,7 @@ bool int_run(const exec &e, limb *out, const uint8_t *digits, uint64_t count, co
         if (j < 2) {
             const limb *src = radix_seed_power(g.b.odd, j);
             const size_t have = j ? 12 : 6;
-            std::memcpy(p, src, std::min(cap, have) * sizeof(limb));
+            std::memcpy(p, src, sbn4::min(cap, have) * sizeof(limb));
             if (cap > have) std::memset(p + have, 0, (cap - have) * sizeof(limb));
         } else {
             mul_by_rule(e, p, r.power[j - 1], g.power(j - 1), r.power[j - 1], g.power(j - 1), true, rule);
@@ -456,7 +456,7 @@ bool radix_parse_int(const exec &e, limb *out, const uint8_t *digits, uint64_t c
 size_t radix_parse_fraction_limbs(unsigned base, uint64_t int_digits, uint64_t bits) noexcept {
     cr::base_info b;
     (void)cr::base_info_of(base, b);
-    return std::max<size_t>(1, cr::limbs_for_bits((int_digits ? cr::power_bits(b.base_bound, int_digits) : 0) + bits));
+    return sbn4::max<size_t>(1, cr::limbs_for_bits((int_digits ? cr::power_bits(b.base_bound, int_digits) : 0) + bits));
 }
 
 uint64_t radix_parse_fraction_bytes(unsigned base, uint64_t int_digits, uint64_t frac_digits, uint64_t bits,
@@ -468,7 +468,7 @@ uint64_t radix_parse_fraction_bytes(unsigned base, uint64_t int_digits, uint64_t
     if (frac_digits && bits) {
         fraction_shape fs;
         fraction_shape_of(fs, base, frac_digits, bits, rule);
-        need = std::max(need, fraction_bytes(fs));
+        need = sbn4::max(need, fraction_bytes(fs));
     }
     return need;
 }
@@ -479,7 +479,7 @@ bool radix_parse_fraction(const exec &e, limb *out, const uint8_t *digits, uint6
     SBN4_REQUIRE(cr::base_info_of(dp.base, b) && b.odd > 1 && int_digits + frac_digits >= 1,
                  "radix parse: a base 3..63, not a power of two; a digit");
     const size_t on = radix_parse_fraction_limbs(dp.base, int_digits, bits), lo = size_t(bits / 64);
-    std::memset(out, 0, std::min(on, lo) * sizeof(limb));
+    std::memset(out, 0, sbn4::min(on, lo) * sizeof(limb));
     if (int_digits) {   // I 2^bits: I parsed at limb bits / 64, shifted in place
         const size_t ni = radix_int_limbs(dp.base, int_digits);
         SBN4_INVARIANT(lo + ni <= on, "radix parse: I within the output");
@@ -491,7 +491,7 @@ bool radix_parse_fraction(const exec &e, limb *out, const uint8_t *digits, uint6
             else SBN4_INVARIANT(!c, "radix parse: I 2^bits within the output");
         }
     } else {
-        std::memset(out + std::min(on, lo), 0, (on - std::min(on, lo)) * sizeof(limb));
+        std::memset(out + sbn4::min(on, lo), 0, (on - sbn4::min(on, lo)) * sizeof(limb));
     }
     if (!frac_digits) return true;
     if (!bits) return radix_first_invalid(digits + int_digits, frac_digits, dp) == frac_digits;

@@ -4,6 +4,7 @@
 // tframe, tree_state, the forked binary splitting). Before it: plan/fexp_parts_bsplit.hpp; after it: the chunks'
 // choices (plan/fexp_parts_chunks.hpp).
 #pragma once
+#include "common/algo.hpp"
 #include "plan/fexp_parts_bsplit.hpp"
 
 namespace sbn4::plan {
@@ -28,9 +29,9 @@ struct tshape {
     uint64_t N;
     int64_t sb, L, cap, extra;
     int64_t ub;   // u's bits (a word chunk's piece: its width, 16 or 32 of the limb's 64)
-    int64_t tr(uint64_t n) const noexcept { return std::min(cap + 2, qb(n, N) + limbs_of_bits(sb * int64_t(n)) + extra); }
-    int64_t qr(uint64_t n) const noexcept { return std::min(cap + 2, qb(n, N) + 1); }
-    int64_t pw(uint64_t m) const noexcept { return L ? std::min(cap + 1, limbs_of_bits(int64_t(m) * ub) + 1) : 0; }   // u^m
+    int64_t tr(uint64_t n) const noexcept { return sbn4::min(cap + 2, qb(n, N) + limbs_of_bits(sb * int64_t(n)) + extra); }
+    int64_t qr(uint64_t n) const noexcept { return sbn4::min(cap + 2, qb(n, N) + 1); }
+    int64_t pw(uint64_t m) const noexcept { return L ? sbn4::min(cap + 1, limbs_of_bits(int64_t(m) * ub) + 1) : 0; }   // u^m
     int64_t ul() const noexcept { return L ? L : 1; }
     bool leaf(uint64_t n) const noexcept {   // (is_leaf on lean's leaf room)
         return ul() <= LEAF_L && n <= leaf_len(ul()) && int64_t(n) * (limbs_of_bits(sb) + ul() + 1) + 16 <= LEAF_ROOM - 16;
@@ -292,19 +293,19 @@ struct tframe {
             const uint64_t mm = uint64_t(1) << i, nr = n - mm;
             if (R::LEAN_MERGE) {   // (right first: the right part pending over either part's own)
                 st += room(nr);
-                best = std::max(best, st + stack_p2(i));
+                best = sbn4::max(best, st + stack_p2(i));
                 n = nr;
             } else {               // (left first: the left part pending over the right part's own)
                 st += room(mm);
-                best = std::max(best, st + stack_p2(i));   // (the left part's own runs first, nothing pending yet:
+                best = sbn4::max(best, st + stack_p2(i));   // (the left part's own runs first, nothing pending yet:
                 n = nr;                                     //  bounded the same)
             }
         }
-        return std::max(best, st);
+        return sbn4::max(best, st);
     }
-    int64_t trm(uint64_t n) const noexcept { return std::min(s.cap + 2, s.tr(n) + 2); }   // a merge's product rooms
+    int64_t trm(uint64_t n) const noexcept { return sbn4::min(s.cap + 2, s.tr(n) + 2); }   // a merge's product rooms
     int64_t wbuf(uint64_t n) const noexcept {   // a serial subtree's work buffers
-        return R::LEAN_MERGE ? LEAF_ROOM : std::min(s.cap + 80, s.tr(n) + s.ul() + 80);
+        return R::LEAN_MERGE ? LEAF_ROOM : sbn4::min(s.cap + 80, s.tr(n) + s.ul() + 80);
     }
     int64_t sshape(uint64_t n) const noexcept { return slot_class(trm(n)); }
     uint64_t slot(uint64_t n, unsigned w) const noexcept { return sm->get(tu, sshape(n), w); }
@@ -328,8 +329,8 @@ void tree_split(uint64_t a, uint64_t b, unsigned w, unsigned lw, unsigned &i, un
     double best = 0;
     for (unsigned j = i0 + 1; j-- > unsigned(R::JMIN) && j + 6 >= i0;) {
         const double sh = std::ldexp(1.0, int(j)) / double(b - a);
-        const unsigned v = halves ? w / 2 : std::clamp(unsigned(std::lround(double(u) * sh)), 1u, u - 1) * lw;
-        const double mm = std::max(sh / double(v), (1 - sh) / double(w - v));
+        const unsigned v = halves ? w / 2 : sbn4::clamp(unsigned(std::lround(double(u) * sh)), 1u, u - 1) * lw;
+        const double mm = sbn4::max(sh / double(v), (1 - sh) / double(w - v));
         if (j == i0 || mm < best * (1 - 1e-9)) best = mm, i = j, w0 = v;
     }
 }
@@ -346,11 +347,11 @@ void tree_size(tplan &P, const tframe<R> &F, int idx) noexcept {
         tree_size<R>(P, F, N.child[0]), tree_size<R>(P, F, N.child[1]);
         const tnode &l = P.n[N.child[0]], &r = P.n[N.child[1]];
         if (N.kind == tkind::seq) {
-            N.dyn = std::max(l.dyn, r.dyn), N.bytes = F.serial(n, w) + N.dyn;
+            N.dyn = sbn4::max(l.dyn, r.dyn), N.bytes = F.serial(n, w) + N.dyn;
         } else {
             const uint64_t parts = take_bytes(l.bytes) + take_bytes(r.bytes), outs = F.outs(l.n, r.n);
-            N.dyn = outs + std::max(parts, F.slot(n, w)) + 64;
-            N.bytes = outs + std::max(parts, F.prod(n) + F.slot(n, w));
+            N.dyn = outs + sbn4::max(parts, F.slot(n, w)) + 64;
+            N.bytes = outs + sbn4::max(parts, F.prod(n) + F.slot(n, w));
         }
     }
     N.sized = true;
@@ -395,12 +396,12 @@ int tree_state(tcost<R> &C, const tframe<R> &F, uint64_t n, unsigned w, unsigned
         const int l = tree_state<R>(C, F, m, w0, lw, true, true, false, P);
         const int r = tree_state<R>(C, F, n - m, w - w0, lw, true, true, false, P);
         if (l >= 0 && r >= 0) {
-            const double t = C.merge_ns(i, m, n - m, w, ld) + EXP_FORK_NS + std::max(double(P.n[l].ns), double(P.n[r].ns));
+            const double t = C.merge_ns(i, m, n - m, w, ld) + EXP_FORK_NS + sbn4::max(double(P.n[l].ns), double(P.n[r].ns));
             bool fits = true;
             if ((t < best || EXP_TREE_FORCE == 2) && top && room != UINT64_MAX) {   // (its frames while it runs)
                 tree_size<R>(P, F, l), tree_size<R>(P, F, r);
                 const uint64_t parts = take_bytes(P.n[l].bytes) + take_bytes(P.n[r].bytes);
-                fits = F.outs(m, n - m) + std::max(parts, F.slot(n, w)) + 64 <= room;
+                fits = F.outs(m, n - m) + sbn4::max(parts, F.slot(n, w)) + 64 <= room;
             }
             if ((t < best || EXP_TREE_FORCE == 2) && fits) {
                 tnode &N = P.n[idx];
@@ -515,10 +516,10 @@ void bs_team(bctx &B, typename R::T &T, val &Q, uint64_t a, uint64_t b, int64_t 
     exec_fork(*c.e, N.w0, size_t(P.n[N.child[0]].bytes), size_t(P.n[N.child[1]].bytes), bs_fork_part<R>, &j);
 #ifdef EXP_FORK_TRACE
     {
-        const double tot = fork_now() - f0, pl = P.n[N.child[0]].ns, pr = P.n[N.child[1]].ns, pm = std::max(pl, pr);
+        const double tot = fork_now() - f0, pl = P.n[N.child[0]].ns, pr = P.n[N.child[1]].ns, pm = sbn4::max(pl, pr);
         const unsigned w = N.w, w0 = N.w0, w1 = w - w0;
         const double idle = (tot - j.took[0]) * w0 + (tot - j.took[1]) * w1, pidle = (pm - pl) * w0 + (pm - pr) * w1;
-        ++facc.tree_n, facc.tree_in += uint64_t(tot * w), facc.tree_idle += uint64_t(std::max(idle, 0.0)),
+        ++facc.tree_n, facc.tree_in += uint64_t(tot * w), facc.tree_idle += uint64_t(sbn4::max(idle, 0.0)),
             facc.tree_pidle += uint64_t(pidle);
         if (fork_lines())
             std::fprintf(stderr, "  tfork n %llu w %u (%u+%u) nl %llu nr %llu: took %.3f ms, parts %.3f / %.3f (pred %.3f / %.3f), idle %.1f%%\n",

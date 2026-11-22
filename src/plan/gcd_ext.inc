@@ -129,9 +129,9 @@ limb gcdext_1(int64_t &up, int64_t &vp, limb a, limb b) noexcept {
 
 // GMP gcdext_lehmer_n: g = gcd(a, b) (n limbs, one top limb nonzero; a, b overwritten) and the cofactor u of a (up with
 // room n + 3, usize signed): g = u a + v b. The GCD's limbs returned.
-size_t lehmer_room(size_t n, const slot &blocks) noexcept { return std::max(n + 3, blocks.an + blocks.bn + 1); }
+size_t lehmer_room(size_t n, const slot &blocks) noexcept { return sbn4::max(n + 3, blocks.an + blocks.bn + 1); }
 uint64_t hook_bytes(size_t n, const slot &blocks) noexcept {
-    return std::max(engine::divide_bytes(n), limbs_bytes(n + 2) + engine::result_bytes(blocks) + slot_bytes(blocks));
+    return sbn4::max(engine::divide_bytes(n), limbs_bytes(n + 2) + engine::result_bytes(blocks) + slot_bytes(blocks));
 }
 uint64_t lehmer_bytes(size_t n, const slot &blocks) noexcept {
     return 2 * limbs_bytes(n + 3) + limbs_bytes(lehmer_room(n, blocks)) + hook_bytes(n, blocks);
@@ -238,9 +238,9 @@ void divexact(const engine &E, limb *r, const limb *a, size_t an, const limb *b,
 
 // GMP compute_v: |v| = |g - u a| / b (u of signed size usize, v of the opposite sign; a, b of n limbs, b nonzero);
 // vp has room for n + 2 limbs. v's limbs returned (0 for v = 0).
-size_t compute_v_room(size_t n, const slot &s) noexcept { return std::max(2 * n + 2, s.an + s.bn + 1); }
+size_t compute_v_room(size_t n, const slot &s) noexcept { return sbn4::max(2 * n + 2, s.an + s.bn + 1); }
 uint64_t compute_v_bytes(size_t n, const slot &s) noexcept {
-    return limbs_bytes(compute_v_room(n, s)) + std::max(slot_bytes(s), divexact_bytes(2 * n + 1, n));
+    return limbs_bytes(compute_v_room(n, s)) + sbn4::max(slot_bytes(s), divexact_bytes(2 * n + 1, n));
 }
 size_t compute_v(const engine &E, limb *vp, const limb *ap, const limb *bp, size_t n, const limb *gp, size_t gn,
                  const limb *up, ptrdiff_t usize, const slot &s) noexcept {
@@ -272,8 +272,8 @@ struct ext_shape {
     size_t L, N, top;
 };
 ext_shape ext_of(size_t na, size_t nb) noexcept {
-    const size_t L = std::max(na, nb), N = std::min(na, nb);
-    return {L, N, std::max<size_t>(N - N / 3, 1)};   // the first step's top N - N / 2, then n - n / 3
+    const size_t L = sbn4::max(na, nb), N = sbn4::min(na, nb);
+    return {L, N, sbn4::max<size_t>(N - N / 3, 1)};   // the first step's top N - N / 2, then n - n / 3
 }
 // The engine's level 0 (engine::outer_depth): twice the steps' top bound, so level 1 is that bound.
 size_t ext_levels(const ext_shape &o) noexcept { return 2 * o.top; }
@@ -284,7 +284,7 @@ struct ext_slots {
     slot vec, vblocks, outer_q, small_blocks, lehmer_mul, first;
 };
 ext_slots ext_slots_of(const ext_shape &o, size_t finish, const mul_rule &rule, bool small = false) noexcept {
-    const size_t f = std::min(o.N, finish);
+    const size_t f = sbn4::min(o.N, finish);
     ext_slots s;
     s.small_blocks = slot_of((f + 3) / 2, (f + 3) / 2, rule);
     s.lehmer_mul = slot_of(f + 3, f + 3, rule);
@@ -340,15 +340,15 @@ struct row {
     limb *X, *Y;
     size_t xn, yn;
 };
-size_t column_room(const slot &s, const slot &b) noexcept { return std::max(s.an + s.bn, b.an + b.bn) + 1; }
+size_t column_room(const slot &s, const slot &b) noexcept { return sbn4::max(s.an + s.bn, b.an + b.bn) + 1; }
 uint64_t column_bytes(const slot &s, const slot &b) noexcept {
-    return 3 * limbs_bytes(column_room(s, b)) + std::max(slot_bytes(s), engine::result_bytes(b) + slot_bytes(b));
+    return 3 * limbs_bytes(column_room(s, b)) + sbn4::max(slot_bytes(s), engine::result_bytes(b) + slot_bytes(b));
 }
 void column_update(const engine &E, row &v, const history::entry &m, const slot &s, const slot &b) noexcept {
     frame_scope scope(E.e.stack);
     const size_t room = column_room(s, b);
     limb *t0 = E.e.stack.take<limb>(room), *t1 = E.e.stack.take<limb>(room), *t2 = E.e.stack.take<limb>(room);
-    const size_t k = std::max(v.xn, v.yn) + m.n;
+    const size_t k = sbn4::max(v.xn, v.yn) + m.n;
     SBN4_INVARIANT(k + 1 <= room, "gcdext: a row step within its room");
     auto term = [&](limb *t, const limb *z, size_t zn, const limb *u) {
         if (zn <= s.an && m.n <= s.bn) slot_product(E.e, t, z, zn, u, m.n, s, E.rule);
@@ -490,18 +490,18 @@ size_t gcdext_pair(const engine &E, const ext_slots &S, size_t finish, limb *gp,
 
 // The takes above the pair (its two buffers taken by the caller).
 uint64_t gcdext_pair_bytes(const engine &E, const ext_slots &S, size_t N, size_t finish) noexcept {
-    const size_t f = std::min(N, finish);
+    const size_t f = sbn4::min(N, finish);
     const uint64_t lehmer = lehmer_bytes(f, S.small_blocks);
     const uint64_t tail = 3 * limbs_bytes(f + 2) + limbs_bytes(f + 3) +
-                          std::max(lehmer, compute_v_bytes(f, S.lehmer_mul));
+                          sbn4::max(lehmer, compute_v_bytes(f, S.lehmer_mul));
     if (N <= finish) return tail;
     const uint64_t hgcd_step = E.outer_max();
     const uint64_t subdiv_step = matrix_bytes(N + 4) +
-                                 std::max(engine::divide_bytes(N),
+                                 sbn4::max(engine::divide_bytes(N),
                                           limbs_bytes(N + 2) + engine::result_bytes(S.outer_q) + slot_bytes(S.outer_q));
     const uint64_t back = column_bytes(S.vec, S.vblocks);
     const uint64_t equal = 2 * limbs_bytes(N + 2) + back;
-    return history_bytes(N) + std::max({hgcd_step, subdiv_step, tail + back, equal});
+    return history_bytes(N) + sbn4::max({hgcd_step, subdiv_step, tail + back, equal});
 }
 
 void put(signed_limbs *out, const limb *v, size_t n, bool negative) noexcept {
@@ -521,7 +521,7 @@ static status quote_gcdext(size_t na, size_t nb, unsigned want, gcd_method m, si
     p.threads = lim.threads ? lim.threads : 1;
     p.leaf = uint16_t(leaf), p.finish = uint16_t(m == gcd_method::small ? gcd_small_max : finish);
     p.method = uint8_t(m), p.kind = uint8_t(gcd_kind::gcdext), p.want = uint8_t(want);
-    p.dot_min = uint16_t(std::min<size_t>(dot_min, 0xffff)), p.reduce_min = uint16_t(std::min<size_t>(reduce_min, 0xffff));
+    p.dot_min = uint16_t(sbn4::min<size_t>(dot_min, 0xffff)), p.reduce_min = uint16_t(sbn4::min<size_t>(reduce_min, 0xffff));
     const ext_shape o = ext_of(na, nb);
     if (m == gcd_method::small && o.N > gcd_small_max) return unsupported();
     status beyond = ok_status();   // an inner product past the L tier (mul_rule)
@@ -535,14 +535,14 @@ static status quote_gcdext(size_t na, size_t nb, unsigned want, gcd_method m, si
     // The first quotient (kept for y when the operands differ in length), the pair, then the first remainder or the
     // pair's GCD, then y's product.
     const uint64_t q = o.L > o.N ? limbs_bytes(o.L - o.N + 2) : 0;
-    const uint64_t first = o.L > o.N ? std::max(first_remainder_bytes(na, nb, p.threads, tu) - limbs_bytes(o.L - o.N + 2),
+    const uint64_t first = o.L > o.N ? sbn4::max(first_remainder_bytes(na, nb, p.threads, tu) - limbs_bytes(o.L - o.N + 2),
                                                 uint64_t(0))
                                      : 0;
     const uint64_t y = o.L > o.N ? limbs_bytes(o.L + 3) + engine::result_bytes(S.first) + slot_bytes(S.first) : 0;
-    p.frame_bytes = q + 2 * limbs_bytes(o.N + 2) + std::max({first, gcdext_pair_bytes(g, S, o.N, p.finish), y});
+    p.frame_bytes = q + 2 * limbs_bytes(o.N + 2) + sbn4::max({first, gcdext_pair_bytes(g, S, o.N, p.finish), y});
     uint64_t stack = small ? 0 : g.stack_need();
     for (const slot *s : {&S.vec, &S.vblocks, &S.outer_q, &S.small_blocks, &S.lehmer_mul, &S.first})
-        stack = std::max(stack, s->need.stack);
+        stack = sbn4::max(stack, s->need.stack);
     p.worker_stack_bytes = stack;
     if (!beyond.ok()) return beyond;
     if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
@@ -553,7 +553,7 @@ static status quote_gcdext(size_t na, size_t nb, unsigned want, gcd_method m, si
 status gcdext_query(size_t na, size_t nb, unsigned want, const mul_limits &lim, gcd_plan &p,
                     const tuning &tu) noexcept {
     SBN4_COUNT_QUERY(gcdext);
-    return quote_gcdext(na, nb, want, std::min(na, nb) <= gcdext_small_max ? gcd_method::small : gcd_method::hgcd,
+    return quote_gcdext(na, nb, want, sbn4::min(na, nb) <= gcdext_small_max ? gcd_method::small : gcd_method::hgcd,
                         gcd_leaf, gcdext_finish, lim, p, tu, gcd_dot_min, gcd_reduce_min);
 }
 
@@ -571,7 +571,7 @@ size_t gcdext_execute(const gcd_plan &p, const exec &e, limb *g, signed_limbs *x
     SBN4_REQUIRE(a[na - 1] && b[nb - 1], "gcdext_execute: the queried lengths' top limbs nonzero");
     if (!(p.want & gcdext_x)) x = nullptr;
     if (!(p.want & gcdext_y)) y = nullptr;
-    SBN4_REQUIRE(gcd_apart(g, std::min(na, nb), x, y, a, na, b, nb), "gcdext_execute: g, x, y overlap neither the inputs nor each other");
+    SBN4_REQUIRE(gcd_apart(g, sbn4::min(na, nb), x, y, a, na, b, nb), "gcdext_execute: g, x, y overlap neither the inputs nor each other");
     // A the longer (mpz_gcdext's order): its cofactor into sx, the other's into ty.
     signed_limbs *sx = x, *ty = y;
     if (na < nb) std::swap(a, b), std::swap(na, nb), std::swap(sx, ty);
@@ -620,7 +620,7 @@ size_t gcdext_execute(const gcd_plan &p, const exec &e, limb *g, signed_limbs *x
             slot_product(e, t, q, qn, v.X, v.xn, S.first, rule);
             size_t tn = qn + v.xn;
             const limb c = tn >= v.yn ? add(t, t, tn, v.Y, v.yn) : add(t, v.Y, v.yn, t, tn);
-            tn = std::max(tn, v.yn);
+            tn = sbn4::max(tn, v.yn);
             if (c) t[tn++] = c;
             tn = norm(t, tn);
             put(ty, t, tn, !negative);
@@ -635,7 +635,7 @@ size_t gcdext_execute(const gcd_plan &p, const exec &e, limb *g, signed_limbs *x
 status gcdext_one(const exec &e, limb *g, size_t &gn, signed_limbs *x, signed_limbs *y, const limb *a, size_t na,
                   const limb *b, size_t nb, const tuning &tu) noexcept {
     na = norm(a, na), nb = norm(b, nb);
-    SBN4_REQUIRE(gcd_apart(g, na && nb ? std::min(na, nb) : std::max(na, nb), x, y, a, na, b, nb),
+    SBN4_REQUIRE(gcd_apart(g, na && nb ? sbn4::min(na, nb) : sbn4::max(na, nb), x, y, a, na, b, nb),
                  "gcdext: g, x, y overlap neither the inputs nor each other");
     if (!na || !nb) {   // mpz_gcdext: g = |the other|, its cofactor 1, the zero's 0
         const limb one = 1;
@@ -657,7 +657,7 @@ status gcdext_one(const exec &e, limb *g, size_t &gn, signed_limbs *x, signed_li
         put(y, &tm, tm ? 1 : 0, t < 0);
         return ok_status();
     }
-    if (std::max(na, nb) <= gcdext_small_max) {   // the Lehmer method in a frame on the machine stack
+    if (sbn4::max(na, nb) <= gcdext_small_max) {   // the Lehmer method in a frame on the machine stack
         gcd_plan p{};
         p.na = na, p.nb = nb, p.threads = 1, p.leaf = uint16_t(gcd_leaf), p.finish = uint16_t(gcd_small_max);
         p.method = uint8_t(gcd_method::small), p.kind = uint8_t(gcd_kind::gcdext), p.want = uint8_t(want);

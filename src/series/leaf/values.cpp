@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The leaves' values: the products' constants and powers of two, a leaf's value (P, Q, R at k), the words a leaf
 // fits, the word multiply-add (word_mac).
+#include "common/algo.hpp"
 #include "series/engine/internal.hpp"
 #include "series/leaf/values.hpp"
 
@@ -93,7 +94,7 @@ uint64_t leaf_room(const series_facts &F) noexcept {
     for (const struct product *x : {&t.P, &t.Q, &t.R}) {
         uint64_t b = cb[i++] + (x == &t.P ? a_bits(t) : 0);
         for (unsigned j = 0; j < x->nf; ++j) b += 128ull * x->f[j].power;
-        bits = std::max(bits, b);
+        bits = sbn4::max(bits, b);
     }
     return 2 * (bits / 64 + 3) + 4;
 }

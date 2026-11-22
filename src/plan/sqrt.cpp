@@ -5,7 +5,7 @@
 #include "plan/fp.hpp"
 #include "core/u52/u52.hpp"
 #include "plan/fold.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cmath>
 #include <cstring>
 
@@ -134,9 +134,9 @@ status single_quote(sqrt_plan &p, const tuning &tu, int force, status *beyond) n
         residue_plan_for(p, tu, force);
         const mul_rule rule{&tu, p.threads, false, false, beyond};
         res = limbs_bytes(residue_limbs(p.res)) + residue_hold_bytes(p.res) +
-              std::max<uint64_t>(residue_prepare_bytes(p.res), residue_step_bytes(p.res, sn, sn, rule, true));
+              sbn4::max<uint64_t>(residue_prepare_bytes(p.res), residue_step_bytes(p.res, sn, sn, rule, true));
     }
-    p.frame_bytes = limbs_bytes(m + 2) + std::max(fpb, res);   // Qe: the fp root's sn limbs at grid -1, in place
+    p.frame_bytes = limbs_bytes(m + 2) + sbn4::max(fpb, res);   // Qe: the fp root's sn limbs at grid -1, in place
     return ok_status();
 }
 

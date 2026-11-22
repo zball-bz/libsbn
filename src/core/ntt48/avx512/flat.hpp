@@ -2,6 +2,7 @@
  * Ported from libsbn v3 src/backend/ntt_p48/flat.hpp: namespace, include paths, checks and the frame adapter. */
 #pragma once
 #ifdef CR_FLAT_PROFILE
+#include "common/algo.hpp"
 #include <time.h>
 #define FLAT_STAMP(n) do{if(c.phase){timespec t{};clock_gettime(CLOCK_MONOTONIC,&t);stamp[n]=uint64_t(t.tv_sec)*1000000000+t.tv_nsec;}}while(0)
 #else
@@ -61,7 +62,7 @@ template<int NPC,int W>
 inline size_t flat_decode_wide(V *dst,const uint64_t *src,size_t limbs,const Dec &d,size_t nv,unsigned q,size_t lead=0,
                                bool reversed=false,size_t lo=0,size_t hi=0){
     const size_t step=d.TB8/64,reads=8*W;
-    const size_t main=hi?hi:limbs>=reads?std::min(nv,(limbs-reads)/step+1):0;
+    const size_t main=hi?hi:limbs>=reads?sbn4::min(nv,(limbs-reads)/step+1):0;
     const V reverse=_mm512_setr_epi64(7,6,5,4,3,2,1,0);
     V ia[NPC],ib[NPC],ic[NPC],cw[NPC];__mmask64 ma[NPC],mb[NPC],mc[NPC];
     for(int k=0;k<NPC;++k){ia[k]=d.pa_idx[k];ib[k]=d.pb_idx[k];ma[k]=d.pa_msk[k];mb[k]=d.pb_msk[k];cw[k]=d.vCw[k][q];
@@ -114,7 +115,7 @@ inline void flat_decode(V *dst,const uint64_t *src,size_t limbs,const Dec &d,con
     if(d.t8){
         const size_t step=d.TB8/64,wreads=8*size_t(d.TB8>8*192?4:d.TB8>8*128?3:2);
         wlo=(lead+step-1)/step;
-        whi=limbs+lead>=wreads?std::min(nv,(limbs+lead-wreads)/step+1):0;
+        whi=limbs+lead>=wreads?sbn4::min(nv,(limbs+lead-wreads)/step+1):0;
         if(whi<=wlo || !flat_decode_wide(dst,src,limbs,d,nv,q,lead,reversed,wlo,whi))wlo=whi=0;   // 0: no wide form
     }
     for(size_t v=0;v<nv;++v){const size_t sv=reversed?nv-1-v:v;if(sv>=wlo && sv<whi)continue;
@@ -147,7 +148,7 @@ template<int NPC,int W>
 inline size_t flat_decode_all_wide(uint8_t *const *plane,size_t slot0,const uint64_t *src,size_t limbs,const Dec &d,
                                    size_t nv,bool stream,size_t lead=0,size_t lo=0){
     const size_t step=d.TB8/64,reads=8*W;
-    const size_t main=(limbs+lead>=reads?std::min(nv,(limbs+lead-reads)/step+1):0)&~size_t(3);
+    const size_t main=(limbs+lead>=reads?sbn4::min(nv,(limbs+lead-reads)/step+1):0)&~size_t(3);
     V ia[NPC],ib[NPC],ic[NPC];__mmask64 ma[NPC],mb[NPC],mc[NPC];
     for(int k=0;k<NPC;++k){ia[k]=d.pa_idx[k];ib[k]=d.pb_idx[k];ma[k]=d.pa_msk[k];mb[k]=d.pb_msk[k];
 #if CR_NP>8

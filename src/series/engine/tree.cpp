@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The tree: forks decided by the cost estimate, top nodes on parts of the team, the exact node's entries.
+#include "common/algo.hpp"
 #include "series/engine/internal.hpp"
 
 namespace sbn4::series::engine {
@@ -68,7 +69,7 @@ double best_ns(const ctx &c, uint64_t a, uint64_t b, unsigned need, unsigned thr
     // root, whose bounds serial_ns just asked for (the bounds memo still has them; bsplit.md 9.2 D)
     const double fr = best_ns(c, m, b, nr, w1, fp, &i1);
     const double fl = best_ns(c, a, m, nl, w0, fp, &i0);
-    const double f = merge_ns(c, lr, rr, need, threads) + fork_ns + std::max(fl, fr);
+    const double f = merge_ns(c, lr, rr, need, threads) + fork_ns + sbn4::max(fl, fr);
     if (f >= ser) {
         if (fp) fp->count = mark;
         return ser;
@@ -129,7 +130,7 @@ void top(ctx &c, fork_plan &fp, int idx, node_value &out) noexcept {
         fork_node &W = fp.n[idx];
         W.bytes[0] = c0.peak + 64, W.bytes[1] = c1.peak + 64, W.stack[0] = c0.stack, W.stack[1] = c1.stack;
         c.need_scratch(W.bytes[0] + W.bytes[1] + 128);
-        c.stack = std::max({c.stack, c0.stack, c1.stack, part_stack});
+        c.stack = sbn4::max({c.stack, c0.stack, c1.stack, part_stack});
     } else {
         fork_job j{&c, &fp, {N.child[0], N.child[1]}, {&L, &R}};
         exec_fork(*c.e, w0, N.bytes[0], N.bytes[1], fork_part, &j);
@@ -152,7 +153,7 @@ void tree(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexce
                                         : !c.opt.gcd_rule || series_exact_room(c.F, part::d, a, b, c.memo) >= cancel_min_limbs;
     if (small && c.record) c.record->cancel = by_rule;
     if (c.opt.gcd && c.opt.gcd < 32 && by_rule && !c.cp &&
-        cancel_query(c.F, std::max(a, c.F.factored), b, uint32_t(1) << c.opt.gcd, c.opt.gcd_vectors, cpl)) {
+        cancel_query(c.F, sbn4::max(a, c.F.factored), b, uint32_t(1) << c.opt.gcd, c.opt.gcd_vectors, cpl)) {
         limb *st = c.take(cpl.table_bytes / 8);
         c.ct = c.e ? cancel_prepare(cpl, st) : nullptr;
         c.cp = &cpl;
@@ -221,10 +222,10 @@ uint32_t series_auto_leaf(const series_facts &F, uint64_t b, uint8_t words, doub
     const bool fit = words && series_words_fit(F, b);
     if (fit && series_positive_hyper(F)) return rule ? 128 : 64;
     if (words < 2) return fit ? 32 : 8;
-    const uint64_t k = std::max(b, F.factored + 1) - 1;   // the last term's parts (factored)
+    const uint64_t k = sbn4::max(b, F.factored + 1) - 1;   // the last term's parts (factored)
     uint64_t bits = 0;
-    for (unsigned x = 0; x < 3; ++x) bits = std::max(bits, series_bits(F, part(x), k, k + 1));
-    const uint64_t w = std::max<uint64_t>((bits + 63) / 64, 1);
+    for (unsigned x = 0; x < 3; ++x) bits = sbn4::max(bits, series_bits(F, part(x), k, k + 1));
+    const uint64_t w = sbn4::max<uint64_t>((bits + 63) / 64, 1);
     if (rule) {   // by the precision (engine.hpp)
         const double p = precision / 64;
         const uint64_t K = p <= 128 ? 192 : p <= 1024 ? 128 : 64;

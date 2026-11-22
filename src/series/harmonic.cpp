@@ -20,7 +20,7 @@
 #include "series/cancel/cancel.hpp"
 #include "series/facts.hpp"
 #include "team/exec.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cmath>
 #include <cstring>
 #include <ctime>
@@ -94,7 +94,7 @@ double excess_lo(uint64_t len, uint64_t y, uint64_t P0) noexcept {
 // An upper bound of log2 g, g = prod over the odd primes p <= min(P0, len) of p^(an exponent in lcm(.. y - 1)): each
 // power at most y - 1
 double gbits_hi(uint64_t len, uint64_t y, uint64_t P0) noexcept {
-    return double(odd_primes_upto(std::min(P0, len))) * (std::log2(double(y)) + 1e-9) + 1;
+    return double(odd_primes_upto(sbn4::min(P0, len))) * (std::log2(double(y)) + 1e-9) + 1;
 }
 
 struct bits5 {
@@ -108,11 +108,11 @@ bits5 node_bits(uint64_t n, uint64_t a, uint64_t b, uint64_t P0 = 0) noexcept {
     bits5 r;
     r.d = lgsum(a, b) + 1;
     double g = 0;
-    const uint64_t top = std::min<uint64_t>(std::max<uint64_t>(n > 0 ? n - 1 : 0, a), b - 1);
+    const uint64_t top = sbn4::min<uint64_t>(sbn4::max<uint64_t>(n > 0 ? n - 1 : 0, a), b - 1);
     for (uint64_t k : {top > a ? top - 1 : top, top, top + 1 < b ? top + 1 : top})
-        g = std::max(g, 2 * ln * double(k - a + 1) + 2 * lgsum(k + 1, b));
+        g = sbn4::max(g, 2 * ln * double(k - a + 1) + 2 * lgsum(k + 1, b));
     r.t = std::log2(double(b - a)) + g + 2;
-    r.m = P0 ? std::max(1.0, r.d - excess_lo(b - a - 1, b, P0)) : 0;
+    r.m = P0 ? sbn4::max(1.0, r.d - excess_lo(b - a - 1, b, P0)) : 0;
     r.c = (P0 ? r.m : r.d) + std::log2(1 + std::log(double(b) / double(a)) * (1 + 1e-12)) + 2;
     r.e = r.t + r.c + 1;
     return r;
@@ -142,7 +142,7 @@ double lt_lower(uint64_t n, uint64_t k) noexcept { return 2 * double(k) * (std::
 double share_log2(uint64_t n, uint64_t a) noexcept {
     if (a <= n + 1) return 0;
     const double r = double(n) / double(a);
-    return std::min(0.0, lt_upper(n, a) - std::log2(1 - r * r) - lt_lower(n, n) + 1e-6);
+    return sbn4::min(0.0, lt_upper(n, a) - std::log2(1 - r * r) - lt_lower(n, n) + 1e-6);
 }
 
 // ---- the context: an execution, or its account (e null: the takes and the products' needs counted, nothing run) ----
@@ -169,7 +169,7 @@ struct hctx {
     bool shared = false;                     // pairs of products on one operand's spectrum (gamma.md 13.4 item 4)
     uint64_t *stack_max = nullptr;           // the query's worker stack (group accounts note theirs)
     void stack_note(uint64_t s) const noexcept {
-        if (stack_max) *stack_max = std::max(*stack_max, s);
+        if (stack_max) *stack_max = sbn4::max(*stack_max, s);
     }
     fork_plan *pscratch = nullptr;           // the account's forked blocks' plan (a run's in the frame)
     uint64_t at = 0, peak = 0, stack = 0;
@@ -177,7 +177,7 @@ struct hctx {
     limb *take(uint64_t limbs) noexcept {
         if (!e) {
             at += plan::take_bytes(limbs * 8);
-            peak = std::max(peak, at);
+            peak = sbn4::max(peak, at);
             return nullptr;
         }
         return e->stack.take<limb>(size_t(limbs));
@@ -210,9 +210,9 @@ struct hctx {
         auto envelope = [&] {
             plan::mul_need q = plan::mul_need_of(xr, xr, true, rule);
             for (double f = 0.25; f < 1; f *= 1.0905077326652577) {
-                const uint64_t k = std::max<uint64_t>(1, uint64_t(double(xr) * f));
+                const uint64_t k = sbn4::max<uint64_t>(1, uint64_t(double(xr) * f));
                 const plan::mul_need r = plan::mul_need_of(k, k, true, rule);
-                q.frame = std::max(q.frame, r.frame), q.stack = std::max(q.stack, r.stack);
+                q.frame = sbn4::max(q.frame, r.frame), q.stack = sbn4::max(q.stack, r.stack);
             }
             return q;
         };
@@ -268,8 +268,8 @@ void product(hctx &c, value &dst, uint64_t dr, value &x, uint64_t xr, value &y, 
         // as it is where its own need fits the frame, else at the room on the zero-padded operand
         if (!c.e) {
             const plan::mul_need q = c.square_need(xr);
-            c.peak = std::max(c.peak, c.at + q.frame + (dr < padded ? plan::take_bytes(padded * 8) : 0));
-            c.stack = std::max(c.stack, q.stack);
+            c.peak = sbn4::max(c.peak, c.at + q.frame + (dr < padded ? plan::take_bytes(padded * 8) : 0));
+            c.stack = sbn4::max(c.stack, q.stack);
             return;
         }
         if (!x.n) {
@@ -295,8 +295,8 @@ void product(hctx &c, value &dst, uint64_t dr, value &x, uint64_t xr, value &y, 
     plan::slot sl = c.slot(xr, yr);
     sl.an = xr, sl.bn = yr;   // (the need is the shape's either way round)
     if (!c.e) {
-        c.peak = std::max(c.peak, c.at + plan::slot_room_bytes(sl) + (dr < padded ? plan::take_bytes(padded * 8) : 0));
-        c.stack = std::max(c.stack, sl.need.stack);
+        c.peak = sbn4::max(c.peak, c.at + plan::slot_room_bytes(sl) + (dr < padded ? plan::take_bytes(padded * 8) : 0));
+        c.stack = sbn4::max(c.stack, sl.need.stack);
         return;
     }
     if (!x.n || !y.n) {
@@ -363,7 +363,7 @@ void group_node(hctx &c, const harmonic_plan &p, unsigned g, value *out) noexcep
     for (unsigned x = 0; x < 4; ++x) lv[x] = make(c, lr);
     for (unsigned x = 0; x < nr; ++x) rv[x] = make(c, rr);
     if (!c.e) {   // the account: the parts' frames (the query's) at once
-        c.peak = std::max(c.peak, c.at + plan::take_bytes(G.part[0]) + plan::take_bytes(G.part[1]));
+        c.peak = sbn4::max(c.peak, c.at + plan::take_bytes(G.part[0]) + plan::take_bytes(G.part[1]));
     } else {
         group_job j{&c, &p, {unsigned(G.child[0]), unsigned(G.child[1])}, {lv, rv}};
         exec_fork(*c.e, L.width, G.part[0], G.part[1], group_part, &j);
@@ -388,7 +388,7 @@ void group_node(hctx &c, const harmonic_plan &p, unsigned g, value *out) noexcep
 
 void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
     uint64_t wmax = 0;
-    for (unsigned i = 0; i < p.blocks; ++i) wmax = std::max(wmax, p.keep[i]);
+    for (unsigned i = 0; i < p.blocks; ++i) wmax = sbn4::max(wmax, p.keep[i]);
     const uint64_t tr = p.tree ? group_room(p, p.group[0]) : wmax + 4;
     // the root's (D, T, E and with the lcm M)
     const unsigned nt = c.lcm ? 4 : 3;
@@ -412,7 +412,7 @@ void run(hctx &c, const harmonic_plan &p, harmonic_value *res) noexcept {
 double block_cost(const harmonic_plan &p, unsigned i) noexcept {
     const uint64_t a = p.cut[i], b = p.cut[i + 1];
     const double t = double(limbs_of(node_bits(p.n, a, b).t)), w = double(p.keep[i]);
-    const double levels = std::max(1.0, std::log2(double(b - a) / 16));
+    const double levels = sbn4::max(1.0, std::log2(double(b - a) / 16));
     return 2.6 * t * std::log2(t + 2) * levels + 4.5 * 2 * w * std::log2(2 * w + 2);
 }
 // the group of blocks [i, j) on `width` ranks: halved where it has two blocks and two ranks, at the block and the ranks'
@@ -428,9 +428,9 @@ int group_build(harmonic_plan &p, const double *S, unsigned i, unsigned j, unsig
     unsigned bk = i + 1, bw = width / 2;
     for (unsigned k = i + 1; k < j; ++k) {
         const double l = S[k] - S[i], r = S[j] - S[k];
-        const unsigned w0 = std::clamp(unsigned(std::lround(double(width) * l / total)), 1u, width - 1);
-        for (unsigned w : {w0, std::max(1u, w0 - 1), std::min(width - 1, w0 + 1)}) {
-            const double t = std::max(l / double(w), r / double(width - w));
+        const unsigned w0 = sbn4::clamp(unsigned(std::lround(double(width) * l / total)), 1u, width - 1);
+        for (unsigned w : {w0, sbn4::max(1u, w0 - 1), sbn4::min(width - 1, w0 + 1)}) {
+            const double t = sbn4::max(l / double(w), r / double(width - w));
             if (t < best) best = t, bk = k, bw = w;
         }
     }
@@ -453,7 +453,7 @@ void group_account(harmonic_plan &p, unsigned g, const hctx &c0) noexcept {
     group_node(ac, p, g, out);
     G.bytes = ac.peak + 64;
     // a fork's parts lead their parts on worker stacks: the recursion, a chain's locals, a forked block's plan's
-    c0.stack_note(std::max(ac.stack, part_stack + (G.width >= 2 ? (uint64_t(64) << 10) : 0)));
+    c0.stack_note(sbn4::max(ac.stack, part_stack + (G.width >= 2 ? (uint64_t(64) << 10) : 0)));
 }
 
 status unsupported(uint32_t limit) noexcept {
@@ -507,9 +507,9 @@ status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limi
     p.n = n, p.m = unsigned(__builtin_ctzll(n)), p.odd = n >> p.m, p.terms = terms, p.bits = bits;
     // n = odd 2^m: the odd part a word's square (the leaf batches' powers, upow)
     if (p.odd >= (uint64_t(1) << 16)) return unsupported(harmonic_limit_odd);
-    p.threads = std::max(lim.threads, 1u);
+    p.threads = sbn4::max(lim.threads, 1u);
     p.balance = sw.harmonic_balance ? 1 : 0;
-    p.lcm = std::min<uint64_t>(sw.harmonic_lcm, 65535);   // the prime table's
+    p.lcm = sbn4::min<uint64_t>(sw.harmonic_lcm, 65535);   // the prime table's
     p.shared = sw.harmonic_shared ? 1 : 0;
     // the blocks' tree (the lcm's chain carries M, not C: chains only). Automatic: where the chain's blocks are 8-50 times
     // the precision (its floor per team) and enough W1-sized blocks share the ranks; pinned W16 (gamma.md 14.1) 131K
@@ -523,10 +523,10 @@ status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limi
     const double margin = 3 + std::log2(double(harmonic_max_blocks));
     auto keep_at = [&](uint64_t a) {
         const double need = bits + share_log2(n, a) + margin;
-        return std::max<uint64_t>(2, uint64_t(std::ceil(std::max(need, 0.0) / 64)) + 2);
+        return sbn4::max<uint64_t>(2, uint64_t(std::ceil(sbn4::max(need, 0.0) / 64)) + 2);
     };
     // the floor per rank of a chain on the whole team; the tree's blocks as one rank's (its ranks share the blocks)
-    uint64_t floor_limbs = std::max<uint64_t>(sw.block_min_limbs, 1) * (p.tree ? 1 : p.threads);
+    uint64_t floor_limbs = sbn4::max<uint64_t>(sw.block_min_limbs, 1) * (p.tree ? 1 : p.threads);
     uint64_t cuts[harmonic_max_blocks + 1];
     unsigned nb = 0;
     uint64_t b = terms;
@@ -538,7 +538,7 @@ status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limi
         // the least a with T(a, b) within max(keep(a), the floor): T grows as a falls
         auto fits = [&](uint64_t a) {
             const uint64_t tl = limbs_of(node_bits(n, a, b).t);
-            return tl <= std::max(keep_at(a), floor_limbs);
+            return tl <= sbn4::max(keep_at(a), floor_limbs);
         };
         uint64_t a;
         if (fits(1)) a = 1;
@@ -580,7 +580,7 @@ status harmonic_query(uint64_t n, uint64_t terms, double bits, const series_limi
     run(c, p, nullptr);
     if (!beyond.ok()) return beyond;
     p.frame_bytes = c.peak + 4096;
-    p.worker_stack_bytes = std::max(c.stack, stack);
+    p.worker_stack_bytes = sbn4::max(c.stack, stack);
     if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) {
         status s;
         s.c = code::insufficient, s.about = subject::memory_bytes, s.needed = p.frame_bytes, s.limit = lim.memory_bytes;

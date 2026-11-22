@@ -5,7 +5,7 @@
 // the M tier is single-threaded in the pilot, and every parallel path in the engine is
 // guarded by a team pointer that this entry never passes.
 #include "core/pq16/pq16.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cmath>
 #include <cstring>
 #include <immintrin.h>
@@ -181,15 +181,15 @@ bool cyclic_supported(Shape s,size_t an,size_t bn) noexcept {
     if(s.bits>16||s.balanced){const size_t r=cyclic_period(s);
         return s.bits>=16&&s.bits<=20&&!s.centered&&s.recipe==Recipe::CooleyTukeyPQ&&s.branch>=128&&!(s.branch&(s.branch-1))&&
             (s.radix==1||s.radix==3||s.radix==5||s.radix==7)&&s.nfull==s.radix*s.branch&&
-            s.nfull<=wide_cyclic_cap(s)&&an&&bn&&std::max(an,bn)<=r;
+            s.nfull<=wide_cyclic_cap(s)&&an&&bn&&sbn4::max(an,bn)<=r;
     }
     if(s.bits!=16||s.centered||s.balanced||s.branch<128||(s.branch&(s.branch-1))||
        (s.radix!=1&&s.radix!=3&&s.radix!=5&&s.radix!=7)||s.nfull!=s.radix*s.branch||!an||!bn)return false;
     if(s.recipe==Recipe::CooleyTukeyPQ)
-        return s.radix!=1&&s.nfull<=ct16_cyclic_points&&std::max(an,bn)<=s.nfull/2;
+        return s.radix!=1&&s.nfull<=ct16_cyclic_points&&sbn4::max(an,bn)<=s.nfull/2;
     if(s.recipe!=Recipe::PfaPQ)return false;
     const size_t cap=s.radix==7?PQ16_PFA7_MAX_N/2:PQ16_MAX_N/2,ring=s.nfull/2;
-    return s.nfull<=cap && std::max(an,bn)<=ring;
+    return s.nfull<=cap && sbn4::max(an,bn)<=ring;
 }
 size_t cyclic_scratch_bytes(Shape s,bool one) noexcept {
     // Two spectra (one for a square or a stored spectrum) and alignment; the wide emit takes no tail in cyclic mode.
@@ -218,7 +218,7 @@ void cyclic_multiply(uint64_t *out,const uint64_t *a,size_t an,const uint64_t *b
             else pq16_pfa_fwd_w(d,x,int64_t(xn),n,M,&t.plan,nullptr,1);};
         if(!square)forward(other,b,bn);
         forward(work,a,an);
-        const int cyc=4*std::min(an,bn)<=(size_t(1)<<16)?3:1;   // the narrow pack where every coefficient has at most 2^16 terms
+        const int cyc=4*sbn4::min(an,bn)<=(size_t(1)<<16)?3:1;   // the narrow pack where every coefficient has at most 2^16 terms
         ok=pq16_conv_emit_w(out,int64_t(r),work,other,n,M,s.nfull,cyc,const_cast<pq16_plan *>(&t.plan),nullptr,1);
     }
     SBN4_INVARIANT(ok, "pq16 cyclic numerical emit invariant");
@@ -270,7 +270,7 @@ void apply_spectrum(uint64_t *r,const uint64_t *a,size_t an,const double *cached
         else pq16_pfa_fwd_w(A,a,int64_t(an),n,M,&t.plan,nullptr,1);
         // as multiply (pq16_mul_core: linear, cyc 0) and cyclic_multiply (the narrow pack where every coefficient has at
         // most 2^16 terms)
-        const int cyc=!cyclic?0:4*std::min(an,bn)<=(size_t(1)<<16)?3:1;
+        const int cyc=!cyclic?0:4*sbn4::min(an,bn)<=(size_t(1)<<16)?3:1;
         ok=pq16_conv_emit_w(r,cyclic?int64_t(cyclic_period(s)):int64_t(an+bn),A,const_cast<double *>(cached),n,M,s.nfull,cyc,
                             const_cast<pq16_plan *>(&t.plan),nullptr,1);
     }
@@ -643,7 +643,7 @@ size_t pq16_linear_capacity(pq16_shape s, size_t bn) noexcept {
             if (cb > d2 + 1) return 0;
             an = (d2 + 1 - cb) * s.bits / 64;
         }
-        an = std::min(an, limit - bn);
+        an = sbn4::min(an, limit - bn);
         if (an + bn < 256) return 0;
     } else {   // 16-bit unsigned PFA / CT: 2 (an + bn) <= nfull
         if (s.centered || s.bits != 16 || s.branch < 128) return 0;
@@ -654,7 +654,7 @@ size_t pq16_linear_capacity(pq16_shape s, size_t bn) noexcept {
         if (2 * bn >= s.nfull) return 0;
         an = s.nfull / 2 - bn;
     }
-    return std::min(an, top);
+    return sbn4::min(an, top);
 }
 
 size_t pq16_table_bytes(pq16_shape s) noexcept { return pq16::table_bytes(s); }
@@ -760,10 +760,10 @@ bool pq16_dot_admits(pq16_shape s, size_t terms) noexcept {
 bool pq16_dot_ring_admits(pq16_shape s, size_t an, size_t bn) noexcept {
     const uint64_t c = pq16_ring_limbs(s), t = uint64_t(an) + bn;
     if (!an || !bn || an > c || bn > c || !pq16::cyclic_supported(s, an, bn)) return false;
-    if (t <= c) return pq16_code_supported(s, an, bn) && pq16_dot_admits(s, std::min(an, bn));   // no wrap
+    if (t <= c) return pq16_code_supported(s, an, bn) && pq16_dot_admits(s, sbn4::min(an, bn));   // no wrap
     // The fold sweep's worst over its range (both splits; the error falls with the shorter support), as mulmid's ring.
     const auto *f = pq16::fold_admitted(s);
-    return f && f->max_error <= 0.125 && t >= f->lo && t <= f->hi && dot_range(s, std::min(an, bn));
+    return f && f->max_error <= 0.125 && t >= f->lo && t <= f->hi && dot_range(s, sbn4::min(an, bn));
 }
 
 size_t pq16_dot_scratch_bytes(pq16_shape s, bool consume) noexcept {
@@ -953,7 +953,7 @@ size_t pq16_team_scratch_bytes(pq16_shape s, size_t an, size_t bn, unsigned widt
 
 size_t pq16_mt_check_bytes(pq16_shape s, size_t an, size_t bn) noexcept {
     return pq16_scratch_bytes(s, an, bn) + pq16_team_scratch_bytes(s, an, bn, 8) + pq16::mt_rows_bytes(s.nfull, s.branch, 2) +
-           8 * std::max(an + bn, pq16_ring_limbs(s)) + 16 * size_t(s.nfull) + 1024;
+           8 * sbn4::max(an + bn, pq16_ring_limbs(s)) + 16 * size_t(s.nfull) + 1024;
 }
 
 unsigned pq16_mt_check(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t,

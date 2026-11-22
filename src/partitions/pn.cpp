@@ -3,6 +3,7 @@
 // One translation unit in parts, included in this order at their places: partitions/pn_shared.inc (phase A),
 // pn_big.inc (phase B, the mid terms' bound), pn_small.inc (phase C); here the plan's numbers, the integers, the run
 // and its meter, the query and the execution.
+#include "common/algo.hpp"
 #include "partitions/pn.hpp"
 #include "partitions/cospi.hpp"
 #include "partitions/fixed.hpp"
@@ -284,7 +285,7 @@ template <bool M> bool run(const pn_plan &p, ctx<M> &c, limb *out, pn_report *re
             for (unsigned r = 0; r < width; ++r) std::memset(rm + r * stride + p.rank_frame, 0, 2 * 8 * p.rank_acc_limbs);
             C.next.store(p.kbt + 1);
             C.nonzero.store(0);
-            C.rt = nt::hrr_roots{root, std::min(p.N, pn_root_max)};
+            C.rt = nt::hrr_roots{root, sbn4::min(p.N, pn_root_max)};
             C.dc = dconst_of(S);
             C.dmax = double(p.T + PN_DOUBLE_BITS);
             if (width > 1) team_run(c.e.team, phase_c_rank, &C);
@@ -355,16 +356,16 @@ void shape_plan(u128 n, unsigned width, pn_plan &p, int64_t team_limbs = pn_team
         return lo;
     };
     p.kb = last_above(pn_small_limbs);
-    p.kbt = std::min(last_above(team_limbs), p.kb);
-    p.root_max = std::min<uint64_t>(p.kb, pn_root_max);
+    p.kbt = sbn4::min(last_above(team_limbs), p.kb);
+    p.root_max = sbn4::min<uint64_t>(p.kb, pn_root_max);
     p.wc = p.kb < p.N ? work_limbs(v, p.kb + 1, p.e) : 0;
     // the shared values (proofs 3): from the first term's shapes (the largest), pi's kept part from the third's
     const bigshape b1 = big_shape(v, p.T, 1, 0, 1, 0, 0), b3 = big_shape(v, p.T, 3, 16, 1, 0, 15);
     p.fc = b1.fx + 2;
     p.fci = b1.fw + 1;
-    p.fpk = std::min<uint64_t>(std::max<uint64_t>(b3.fc + 2, 5), p.fc + 1);
+    p.fpk = sbn4::min<uint64_t>(sbn4::max<uint64_t>(b3.fc + 2, 5), p.fc + 1);
     p.fqs = size_t(p.wc + 6);
-    p.fr = std::max<uint64_t>(b1.fq + 1, p.fqs);   // sqrt 3, sqrt 2 serve phase C's prefactors too (fqs limbs)
+    p.fr = sbn4::max<uint64_t>(b1.fq + 1, p.fqs);   // sqrt 3, sqrt 2 serve phase C's prefactors too (fqs limbs)
     p.leps_e1 = b1.lE - 3;
     // the result: p(n) < 2^(L1 + e)
     p.limbs = uint64_t((b1.L + 2) / 64 + 2);
@@ -438,7 +439,7 @@ status pn_query(u128 n, const pn_limits &lim, pn_plan &p) noexcept {
             S.C = S.Ci = S.pi = S.R3 = S.R2 = nullptr;
             const uint64_t mf = mid_frame(q, S);
             if (mf >= UINT64_MAX / 8) return status{code::unsupported, subject::size_limit, spec::limit_ntt48_root_order.id, 0, 0};
-            q.rank_frame = std::max<uint64_t>(q.rank_frame, (mf + 63) & ~uint64_t(63));
+            q.rank_frame = sbn4::max<uint64_t>(q.rank_frame, (mf + 63) & ~uint64_t(63));
         }
         ctx<true> c{w};
         c.budget = lim.memory_bytes;

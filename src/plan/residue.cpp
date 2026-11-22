@@ -3,7 +3,7 @@
 #include "plan/residue.hpp"
 #include "core/pq16/pq16.hpp"
 #include "plan/fold.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cstring>
 
 namespace sbn4::plan {
@@ -16,11 +16,11 @@ constexpr uint64_t limbs_bytes(uint64_t n) noexcept { return n ? take_bytes(n * 
 
 // x[0 .. L) = w[0 .. wn) mod (B^L - 1), either representative of zero.
 void fold_ring(const exec &e, limb *x, const limb *w, size_t wn, size_t L) noexcept {
-    const size_t first = std::min(wn, L);
+    const size_t first = sbn4::min(wn, L);
     exec_copy(e, x, w, first);
     if (first < L) exec_zero(e, x + first, L - first);
     for (size_t at = L; at < wn; at += L) {
-        const size_t len = std::min(L, wn - at);
+        const size_t len = sbn4::min(L, wn - at);
         limb c = core::add_n(x, x, w + at, len);
         if (c && len < L) c = core::add_1(x + len, L - len, c);
         while (c) c = core::add_1(x, L, c);   // B^L = 1 (mod B^L - 1)
@@ -39,7 +39,7 @@ size_t square_scratch(const spectrum_plan &sp, unsigned width, bool lean) noexce
 }  // namespace
 
 void grid_limbs(const exec &e, limb *dst, size_t n, const limb *z, const fp::fxr &o, int64_t g) noexcept {
-    const int64_t zn = fp::len(o.ns), z0 = o.e - zn, lo = std::max(g, z0), hi = std::min(g + int64_t(n), z0 + zn);
+    const int64_t zn = fp::len(o.ns), z0 = o.e - zn, lo = sbn4::max(g, z0), hi = sbn4::min(g + int64_t(n), z0 + zn);
     if (!zn || lo >= hi) {
         exec_zero(e, dst, n);
         return;
@@ -79,7 +79,7 @@ bool residue_ring(residue_plan &p, size_t un, size_t vn, const tuning &tu, bool 
     // on a team: a shape that splits there
     const unsigned width = square || uint64_t(un) + vn < residue_team_min ? 1 : team_width_for(uint64_t(un) + vn, threads);
     spectrum_plan sp{};
-    if (!spectrum_query(std::max<uint64_t>(vn, un), &use, 1, sp, tu, width).ok()) return false;
+    if (!spectrum_query(sbn4::max<uint64_t>(vn, un), &use, 1, sp, tu, width).ok()) return false;
     p = residue_plan{};
     p.kind = uint8_t(residue_kind::ring);
     p.square = square;
@@ -96,7 +96,7 @@ uint64_t ntt48_ring_cost(const ntt48_plan &q, unsigned threads) noexcept { retur
 }  // namespace
 
 void ntt48_rings_of(ntt48_rings &out, size_t un, size_t vn, bool square, unsigned threads) noexcept {
-    const size_t c0 = std::max(vn, un);
+    const size_t c0 = sbn4::max(vn, un);
     for (unsigned np = 4; np <= 10; ++np)
         out.ok[np] = ntt48_query_ring(un, vn, c0, np, out.q[np], threads >= 2 ? threads : 1, square).ok();
 }
@@ -131,7 +131,7 @@ uint64_t ntt48_best_cost(size_t un, size_t vn, size_t ring, unsigned threads) no
     for (unsigned np = 4; np <= 10; ++np) {
         ntt48_plan q{};
         if (ntt48_query_ring(un, vn, ring, np, q, threads >= 2 ? threads : 1, false).ok())
-            best = std::min(best, ntt48_ring_cost(q, threads));
+            best = sbn4::min(best, ntt48_ring_cost(q, threads));
     }
     return best;
 }
@@ -194,7 +194,7 @@ uint64_t residue_step_bytes(const residue_plan &p, size_t un, size_t vn, const m
     const size_t L = size_t(p.ring);
     if (p.low) {   // the low limbs held, the mullo (rewound), then the ring's product
         const uint64_t ring = limbs_bytes(L) + p.nt.work_bytes + (p.nt.work_alignment > 64 ? p.nt.work_alignment : 64) - 1;
-        return limbs_bytes(p.low) + std::max<uint64_t>(mullo_need(un, vn, p.low, false, rule).frame, ring);
+        return limbs_bytes(p.low) + sbn4::max<uint64_t>(mullo_need(un, vn, p.low, false, rule).frame, ring);
     }
     if (residue_kind(p.kind) == residue_kind::low) return limbs_bytes(L) + mullo_need(un, vn, L, square, rule).frame;
     if (residue_kind(p.kind) == residue_kind::ntt48_ring)
@@ -251,7 +251,7 @@ void residue_of(const residue_engine &R, const exec &e, limb *X, const limb *W, 
     limb *P = e.stack.take<limb>(L);
     if (R.kind == residue_kind::low) {
         mullo(e, P, u, un, v, vn, L, u == v && un == vn, rule);
-        const size_t w = std::min(wn, L);
+        const size_t w = sbn4::min(wn, L);
         exec_copy(e, X, W, w);
         if (w < L) exec_zero(e, X + w, L - w);
         (void)core::sub_n(X, X, P, L);

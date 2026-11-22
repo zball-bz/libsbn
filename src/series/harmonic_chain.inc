@@ -23,10 +23,10 @@ void merge_chain(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint64_t
     value &Dt = tl[0], &Tt = tl[1], &Et = tl[2];
     if (need_c) keep_top(tl[3], wk);
     // the block's values cut (D_b and C_b multiply the tail's values only: the same cut)
-    const uint64_t bd = std::min(B.room[D], wk), bt = std::min(B.room[T], wk), bc = std::min(B.room[C], wk),
-                   be = std::min(B.room[E], wk);
+    const uint64_t bd = sbn4::min(B.room[D], wk), bt = sbn4::min(B.room[T], wk), bc = sbn4::min(B.room[C], wk),
+                   be = sbn4::min(B.room[E], wk);
     for (unsigned x : {D, T, C, E}) keep_top(B.v[x], wk);
-    const uint64_t dt = std::min(tr, wk);
+    const uint64_t dt = sbn4::min(tr, wk);
     keep_top(Dt, wk), keep_top(Tt, wk), keep_top(Et, wk);
     // dst = the top `keep` limbs of x y (x, y in rooms xr, yr; &x == &y: the square), through a transient room
     auto kept = [&](value &dst, value &x, uint64_t xr, value &y, uint64_t yr, uint64_t keep) {
@@ -44,7 +44,7 @@ void merge_chain(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint64_t
     // x and y cut below the top w + 2 limbs of their larger top
     auto window = [&](value &x, value &y) {
         if (!c.e) return;
-        const int64_t top = std::max(top_of(x), top_of(y)), floor = top - int64_t(64 * (w + 2));
+        const int64_t top = sbn4::max(top_of(x), top_of(y)), floor = top - int64_t(64 * (w + 2));
         cut_below(x, floor), cut_below(y, floor);
     };
     // dst = x + y within the window, then w (x and y destroyed; y may be dst's own value; x's room holds the sum)
@@ -125,10 +125,10 @@ void merge_chain_lcm(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint
     const uint64_t lenL = mid - a, ush = 2 * uint64_t(c.m) * lenL, wk = w + 2, wr = w + 5;
     if (c.odd > 1 && ur > wk) keep_top(u, wk), ur = wk;
     value &Dt = tl[0], &Tt = tl[1], &Et = tl[2], &Mt = tl[3];
-    const uint64_t bd = std::min(B.room[D], wk), bt = std::min(B.room[T], wk), bc = std::min(B.room[C], wk),
-                   be = std::min(B.room[E], wk), bm = std::min(B.room[M], wk);
+    const uint64_t bd = sbn4::min(B.room[D], wk), bt = sbn4::min(B.room[T], wk), bc = sbn4::min(B.room[C], wk),
+                   be = sbn4::min(B.room[E], wk), bm = sbn4::min(B.room[M], wk);
     for (unsigned x : {D, T, C, E, M}) keep_top(B.v[x], wk);
-    const uint64_t dt = std::min(tr, wk);
+    const uint64_t dt = sbn4::min(tr, wk);
     keep_top(Dt, wk), keep_top(Tt, wk), keep_top(Et, wk), keep_top(Mt, wk);
     auto kept = [&](value &dst, value &x, uint64_t xr, value &y, uint64_t yr, uint64_t keep) {
         const auto kt = c.save();
@@ -144,7 +144,7 @@ void merge_chain_lcm(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint
     };
     auto window = [&](value &x, value &y) {
         if (!c.e) return;
-        const int64_t top = std::max(top_of(x), top_of(y)), floor = top - int64_t(64 * (w + 2));
+        const int64_t top = sbn4::max(top_of(x), top_of(y)), floor = top - int64_t(64 * (w + 2));
         cut_below(x, floor), cut_below(y, floor);
     };
     auto windowed = [&](value &x, value &y, value &dst) {
@@ -211,7 +211,7 @@ void merge_chain_lcm(hctx &c, uint64_t a, uint64_t mid, hval &B, value *tl, uint
 // released) the chain merge's
 uint64_t fork_block_bytes(const fork_plan &P, uint64_t chain) noexcept {
     const uint64_t r0 = plan::take_bytes(P.region[0] * 8);
-    return std::max(r0 + plan::take_bytes(P.region[1] * 8) + plan::take_bytes(P.work), r0 + chain);
+    return sbn4::max(r0 + plan::take_bytes(P.region[1] * 8) + plan::take_bytes(P.work), r0 + chain);
 }
 
 // The blocks [i0, j0) as a chain from j0 - 1 (gamma.md 3.3) into the tail tl (rooms tr; D, T, E, then M with the lcm or
@@ -271,11 +271,11 @@ void chain_range(hctx &c, const harmonic_plan &p, unsigned i0, unsigned j0, valu
                 if (c.lcm) merge_chain_lcm(cc, a, b, Bx, tx, tr, p.keep[i], ux, ubr);
                 else merge_chain(cc, a, b, Bx, tx, tr, p.keep[i], ux, ubr, need_c);
                 chain = cc.peak;
-                c.stack = std::max(c.stack, cc.stack);
+                c.stack = sbn4::max(c.stack, cc.stack);
             }
             fork_plan_of(P, ac, a, b, p.leaf, balance ? speed : nullptr, &lv, c.up);
             if (balance && fork_block_bytes(P, chain) > c.e->stack.room()) fork_plan_of(P, ac, a, b, p.leaf, nullptr, &lv, c.up);
-            c.stack = std::max(c.stack, P.stack);
+            c.stack = sbn4::max(c.stack, P.stack);
             limb *r0 = c.take(P.region[0]);
             const auto k1 = c.save();
             limb *r1 = c.take(P.region[1]);

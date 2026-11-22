@@ -10,7 +10,7 @@ template <bool M> bool build_ctx(mem<M> &m, const exec &e, const ctx_shape &s, u
     ops o{e};
     uint64_t at = 0;
     // pi, 2 pi, (2 pi)^2 at max(p, Q) + 128 bits
-    const int64_t P = std::max<int64_t>(s.p, s.Q) + 160;
+    const int64_t P = sbn4::max<int64_t>(s.p, s.Q) + 160;
     series::series_limits sl;
     series::constant_plan cp;
     if (!series::constant_query(series::constant_id::pi, -P, sl, series::series_switches{}, cp).ok()) return false;
@@ -122,7 +122,7 @@ template <bool M> bool build_ctx(mem<M> &m, const exec &e, const ctx_shape &s, u
         const uint64_t J = uint64_t(s.jmax) + 1;
         zpow *zp = reinterpret_cast<zpow *>(m.take((J + 2) * sizeof(zpow) / 8 + 1));
         size_t zroom = 0;
-        for (uint64_t j = 2; j <= J; ++j) zroom += size_t(std::max(64.0, double(s.Q) - 2.0 * double(s.K0) * std::log2(double(j)) + 64) / 64) + 4;
+        for (uint64_t j = 2; j <= J; ++j) zroom += size_t(sbn4::max(64.0, double(s.Q) - 2.0 * double(s.K0) * std::log2(double(j)) + 64) / 64) + 4;
         limb *zl = m.take(zroom);
         limb *pw1 = m.take(Lq + 2), *pw2 = m.take(Lq + 2), *pw3 = m.take(Lq + 4), *zs1 = m.take(Lq + 4), *zs2 = m.take(Lq + 4),
              *fzp = m.take(2 * Lq + 8), *ckz = m.take(Lq + 4), *dvz = m.take(1);
@@ -134,7 +134,7 @@ template <bool M> bool build_ctx(mem<M> &m, const exec &e, const ctx_shape &s, u
             for (uint64_t k = k1;; --k) {
                 // entering powers: 2k log2 j <= qbits(k) + 32
                 while (jn <= J && 2.0 * double(k) * std::log2(double(jn)) <= qbits(s, k) + 32) {
-                    const double Rb = std::max(64.0, double(s.Q) - 2.0 * double(s.K0) * std::log2(double(jn)) + 64);
+                    const double Rb = sbn4::max(64.0, double(s.Q) - 2.0 * double(s.K0) * std::log2(double(jn)) + 64);
                     const size_t Rl = size_t(Rb / 64) + 1;
                     // j^2k exactly (below 2^(Q + 32)), then its inverse on Rl limbs
                     limb *pw = pw1, *tmp = pw2;
@@ -245,14 +245,14 @@ call_shape call_shape_of(const fx &x, int64_t leps, gamma_fn fn, uint64_t zmin) 
         return c;
     }
     c.pw = fn == gamma_fn::lgamma || fn == gamma_fn::digamma ? -leps + 12 : int64_t(std::ceil(c.lres - double(leps))) + 12;
-    c.pw = std::max<int64_t>(c.pw, 16);
+    c.pw = sbn4::max<int64_t>(c.pw, 16);
     c.r = c.xv < double(zmin) ? uint64_t(std::ceil(double(zmin) - c.xv)) : 0;
     const double zv = c.xv + double(c.r);
     c.lz = std::log2(zv);
     c.N = n_for(c.pw, c.lz);
-    c.m = c.r ? std::max<uint64_t>(1, std::min<uint64_t>(48, uint64_t(std::sqrt(double(c.r))))) : 0;
+    c.m = c.r ? sbn4::max<uint64_t>(1, sbn4::min<uint64_t>(48, uint64_t(std::sqrt(double(c.r))))) : 0;
     // (a working value's limbs: its relative bits plus the integer bits of S ~ log Gamma, not Gamma's exponent)
-    c.Lw = size_t((double(c.pw) + 64 + std::max(0.0, c.lz) + std::log2(std::fabs(c.lres) * ln2 + c.lz + 2)) / 64) + 6;
+    c.Lw = size_t((double(c.pw) + 64 + sbn4::max(0.0, c.lz) + std::log2(std::fabs(c.lres) * ln2 + c.lz + 2)) / 64) + 6;
     return c;
 }
 
@@ -268,7 +268,7 @@ template <bool M> fx rf_rect(mem<M> &m, ops &o, const fx &xt, double xv, double 
     fx RF{nullptr, 0, 0};
     lrf = 0;
     const size_t Lw = 2 * Lw0 + 8;
-    const uint64_t mm = std::max<uint64_t>(1, std::min<uint64_t>(48, uint64_t(std::sqrt(double(r))))), nb = (r + mm - 1) / mm;
+    const uint64_t mm = sbn4::max<uint64_t>(1, sbn4::min<uint64_t>(48, uint64_t(std::sqrt(double(r))))), nb = (r + mm - 1) / mm;
     const double rb = double(pw) + 16 + std::log2(double(nb) + 1);   // relative bits of every value here
     limb *pows = m.take(size_t(mm + 1) * Lw);
     const size_t cl = block_limbs(mm, r);
@@ -285,7 +285,7 @@ template <bool M> fx rf_rect(mem<M> &m, ops &o, const fx &xt, double xv, double 
         int rc = 0;
         bool first = true;
         for (uint64_t j0 = 0; j0 < r; j0 += mm) {
-            const uint64_t mb = std::min<uint64_t>(mm, r - j0);
+            const uint64_t mb = sbn4::min<uint64_t>(mm, r - j0);
             std::memset(ac, 0, size_t(mm + 1) * (cl + 1) * 8);
             ac[0] = 1;
             for (uint64_t t = 0; t < mb; ++t) {   // a(x) *= (x + j0 + t)
@@ -332,8 +332,8 @@ template <bool M> void rf_rect_jet(mem<M> &m, ops &o, const fx &xt, double xv, d
                                    double lh, fx &RF, fx &RFd) noexcept {
     RF = RFd = fx{nullptr, 0, 0};
     const size_t Lw = 2 * Lw0 + 8;
-    const uint64_t mm = std::max<uint64_t>(1, std::min<uint64_t>(48, uint64_t(std::sqrt(double(r))))), nb = (r + mm - 1) / mm;
-    const double rb = double(pw) + 16 + std::log2(double(nb) + 1) + std::max(0.0, lh);
+    const uint64_t mm = sbn4::max<uint64_t>(1, sbn4::min<uint64_t>(48, uint64_t(std::sqrt(double(r))))), nb = (r + mm - 1) / mm;
+    const double rb = double(pw) + 16 + std::log2(double(nb) + 1) + sbn4::max(0.0, lh);
     limb *pows = m.take(size_t(mm + 1) * Lw);
     const size_t cl = block_limbs(mm, r);
     limb *ac = m.take(size_t(mm + 1) * (cl + 1)), *tmpc = m.take(cl + 1), *ic = m.take(cl + 2);
@@ -351,7 +351,7 @@ template <bool M> void rf_rect_jet(mem<M> &m, ops &o, const fx &xt, double xv, d
         bool first = true;
         double lrf = 0, lrfd = 0;
         for (uint64_t j0 = 0; j0 < r; j0 += mm) {
-            const uint64_t mb = std::min<uint64_t>(mm, r - j0);
+            const uint64_t mb = sbn4::min<uint64_t>(mm, r - j0);
             std::memset(ac, 0, size_t(mm + 1) * (cl + 1) * 8);
             ac[0] = 1;
             for (uint64_t t = 0; t < mb; ++t) {
@@ -366,7 +366,7 @@ template <bool M> void rf_rect_jet(mem<M> &m, ops &o, const fx &xt, double xv, d
             double lb = 0, hb = 0;   // log2 B (upper), B' / B = sum 1/(x + j0 + t)
             for (uint64_t t = 0; t < mb; ++t) {
                 lb += j0 + t ? std::log2(xv + double(j0 + t)) : lx;
-                hb += j0 + t ? 1.0 / (xv + double(j0 + t)) : std::exp2(std::min(-lx, 1000.0));
+                hb += j0 + t ? 1.0 / (xv + double(j0 + t)) : std::exp2(sbn4::min(-lx, 1000.0));
             }
             lb += 1e-9 * double(mb) + 1e-6;
             const double lbd = lb + std::log2(hb) + 1e-6;
@@ -411,7 +411,7 @@ template <bool M> bool run_psi(mem<M> &m, const exec &e, const call_shape &c, co
     o.kq = int64_t(c.Lw) + 4, o.pa = m.take(size_t(o.kq) + 2), o.pb = m.take(size_t(o.kq) + 2);
     const int64_t pw = c.pw;
     // x~: |psi'(x)| <= 1/x^2 + 2 (x > 0), so |x - x~| <= x 2^-keep with keep = pw + 8 + log2(1/x + 2x + 2)
-    const double lt = c.lx < -500 ? -c.lx : std::log2(std::exp2(-c.lx) + 2 * std::exp2(std::min(c.lx, 500.0)) + 2);
+    const double lt = c.lx < -500 ? -c.lx : std::log2(std::exp2(-c.lx) + 2 * std::exp2(sbn4::min(c.lx, 500.0)) + 2);
     const int64_t xl = ifloor(c.lx - (double(pw) + 8 + lt));
     fx xt = M ? fx{nullptr, 0, 0} : trunc_view(x, xl);
     const size_t Lw = 2 * c.Lw + 8;
@@ -456,7 +456,7 @@ template <bool M> bool run_psi(mem<M> &m, const exec &e, const call_shape &c, co
     }
     fx RF{nullptr, 0, 0}, RFd{nullptr, 0, 0};
     if (c.r) {
-        const double hx = std::log(std::max(1.0, (c.xv + double(c.r)) / std::max(c.xv, 1e-300))) + std::exp2(std::min(-c.lx, 1000.0)) + 1;
+        const double hx = std::log(sbn4::max(1.0, (c.xv + double(c.r)) / sbn4::max(c.xv, 1e-300))) + std::exp2(sbn4::min(-c.lx, 1000.0)) + 1;
         rf_rect_jet(m, o, xt, c.xv, c.lx, c.r, pw, c.Lw, std::log2(hx) + 1, RF, RFd);
     }
     limb *hk = m.take(2 * Lw + 8), *ez = m.take(2 * Lw + 8);
@@ -479,7 +479,7 @@ template <bool M> bool run_call(mem<M> &m, const exec &e, const call_shape &c, c
     o.kq = int64_t(c.Lw) + 4, o.pa = m.take(size_t(o.kq) + 2), o.pb = m.take(size_t(o.kq) + 2);
     const int64_t pw = c.pw;
     // x~ = x on the grid that keeps psi(x) dx within 2^-(pw + 6): relative pw + log2(x (1 + log2 x)) + 8
-    const double keep = double(pw) + 8 + std::max(0.0, std::log2(std::max(c.xv, 1.0) * (1 + std::log2(std::max(c.xv, 2.0)))));
+    const double keep = double(pw) + 8 + sbn4::max(0.0, std::log2(sbn4::max(c.xv, 1.0) * (1 + std::log2(sbn4::max(c.xv, 2.0)))));
     const int64_t xl = ifloor(c.lx - keep);
     fx xt = M ? fx{nullptr, 0, 0} : trunc_view(x, xl);
     const size_t Lw = 2 * c.Lw + 8;   // (a product of two working values: up to the sum of their limbs)
@@ -570,7 +570,7 @@ namespace {
 status ctx_query(int64_t p, const gamma_limits &lim, gamma_ctx_plan &pl, bool once) noexcept {
     std::memset(&pl, 0, sizeof pl);
     if (p < 1 || p > gamma_max_p) return status{code::unsupported, subject::size_limit, gamma_limit_p, 0};
-    const unsigned threads = std::max(1u, lim.threads);
+    const unsigned threads = sbn4::max(1u, lim.threads);
     const ctx_shape s = ctx_shape_of(p, threads, once);
     pl.p = p, pl.zmin = s.zmin, pl.n = s.N, pl.k0 = s.K0, pl.threads = threads, pl.reserved = once ? 1 : 0;
     pl.limbs = s.coef_limbs;
@@ -580,12 +580,12 @@ status ctx_query(int64_t p, const gamma_limits &lim, gamma_ctx_plan &pl, bool on
     exec dummy{df};
     gamma_coef ls{}, pis{}, egs{};
     build_ctx(m, dummy, s, threads, nullptr, nullptr, ls, pis, egs);
-    pl.frame_bytes = m.used + std::max<uint64_t>(sub_frame(int64_t(s.Lq) + 4, threads), s.bern_frame) +
+    pl.frame_bytes = m.used + sbn4::max<uint64_t>(sub_frame(int64_t(s.Lq) + 4, threads), s.bern_frame) +
                      sub_frame(int64_t(s.Lp) + 4, threads);
     {   // pi's plan frame (taken before the rest)
         series::series_limits sl;
         series::constant_plan cp;
-        const int64_t P = std::max<int64_t>(s.p, s.Q) + 160;
+        const int64_t P = sbn4::max<int64_t>(s.p, s.Q) + 160;
         if (series::constant_query(series::constant_id::pi, -P, sl, series::series_switches{}, cp).ok()) pl.frame_bytes += cp.frame_bytes;
         if (!once && series::constant_query(series::constant_id::gamma, -p - 24, sl, series::series_switches{}, cp).ok())
             pl.frame_bytes += cp.frame_bytes;   // (Euler's constant's)

@@ -31,6 +31,8 @@ WRAPPED = ['malloc', 'calloc', 'realloc', 'free', 'aligned_alloc', 'posix_memali
            'mmap', 'munmap', 'mprotect', 'mlock', 'madvise']
 TLS_RELOCATIONS = ('TPOFF', 'TLSGD', 'TLSLD', 'DTPOFF', 'TLSDESC', 'DTPMOD')
 NO_TLS_LAYERS = {'common', 'core', 'plan'}
+HEAP_ALLOC_EXACT = {'malloc', 'calloc', 'realloc', 'free', 'aligned_alloc', 'posix_memalign'}
+HEAP_ALLOC_PREFIXES = ('_Znw', '_Zna', '_Zdl', '_Zda')
 VARIANTS = {'native': [], 'checked': ['-DSBN4_CHECKED=1'],
             'asan': ['-DSBN4_CHECKED=1', '-fsanitize=address', '-fno-omit-frame-pointer'],
             'tsan': ['-DSBN4_CHECKED=1', '-fsanitize=thread', '-fno-omit-frame-pointer'],
@@ -134,6 +136,24 @@ class Builder:
                 print(f'thread-local state in {obj}:', *hits, sep='\n  ')
             raise SystemExit('contract 01: core, planned and common objects must not use thread-local storage')
 
+    def check_no_heap(self, objects):
+        bad = []
+        for obj in objects:
+            syms = subprocess.check_output([self.tools['readelf'], '-s', '--wide', str(obj)], text=True)
+            hits = []
+            for l in syms.splitlines():
+                cols = l.split()
+                if len(cols) >= 8 and cols[6] == 'UND':
+                    name = cols[7].split('@', 1)[0]
+                    if name in HEAP_ALLOC_EXACT or name.startswith(HEAP_ALLOC_PREFIXES):
+                        hits.append(name)
+            if hits:
+                bad.append((obj, sorted(set(hits))))
+        if bad:
+            for obj, hits in bad:
+                print(f'heap allocator symbol in {obj}: {", ".join(hits)}')
+            raise SystemExit('contract 01: non-cxx library objects must not reference heap allocator symbols')
+
     def library(self):
         manifest = json.loads((ROOT / 'config/sources.json').read_text())
         for gen in manifest.get('generators', []):   # contract 03: products match their generators
@@ -148,6 +168,7 @@ class Builder:
                                   tuple(e.get('extra_flags', []) + e.get('variant_flags', {}).get(self.variant, [])))
                                  for e in entries])
         self.check_tls([o for o, e in zip(objs, entries) if e['layer'] in NO_TLS_LAYERS])
+        self.check_no_heap([o for o, e in zip(objs, entries) if e['layer'] != 'cxx'])
         archive = self.out / 'libsbn4.a'
         members = self.out / 'archive-members.json'
         listing = json.dumps({str(o.relative_to(ROOT)): sha256(o) for o in objs}, indent=1) + '\n'

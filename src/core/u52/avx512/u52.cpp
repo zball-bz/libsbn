@@ -2,6 +2,7 @@
 // The u52 product entry. The conversion wrapper (multiply_buffers) is ported from libsbn v3 src/instances/x86v4ifma/u52.cpp, without
 // forced roots and without the long-side streaming mode (outside the S-tier range). The
 // algorithm choice is mul_u52_dispatch / sqr_u52_dispatch in core/u52/mul.hpp.
+#include "common/algo.hpp"
 #include "common/machine.hpp"
 #include "core/u52/u52.hpp"
 #include "common/frame.hpp"
@@ -221,7 +222,7 @@ void mulmid_u52(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noe
         auto *part = f.take<uint64_t>(count + 16);
         std::memset(R, 0, (count + 2) * 8);
         for (size_t at = 0; at < na;) {
-            const size_t m = std::min(size_t(512), na - at);
+            const size_t m = sbn4::min(size_t(512), na - at);
             std::memset(part, 0, (count + 16) * 8);
             mulmid_basecase(part, A + at, B - G + na - at - m, int64_t(m), int64_t(m + count - 1));
             __int128 carry = 0;

@@ -2,6 +2,7 @@
  * Ported from libsbn v3 src/backend/pq16/ct.hpp: namespace, include paths, checks and the
  * frame adapter only. */
 #pragma once
+#include "common/algo.hpp"
 #include <new>
 // CT/PQ layout: global frequency k=b+M*k2. Nonzero branch partners are
 // (M-b,n-1-k2), a full reversal in bit-reversed/pi storage.
@@ -14,7 +15,7 @@ inline constexpr unsigned ct_coarse_branch=root_bank::ct_coarse_branch;
 static inline bool ct_factored(Shape s){return s.radix!=1&&s.branch>ct_coarse_branch&&root_bank::ct_twiddle(s.radix,ct_coarse_branch);}
 static inline size_t ct_table_bytes(Shape s){
     if(s.radix==1||root_bank::ct_twiddle(s.radix,s.branch)||root_bank::ct_fine_twiddle(s.radix,s.branch))return sizeof(CtTables)+256;
-    const size_t words=ct_factored(s)?size_t(s.radix-1)*std::max(8u,s.branch/ct_coarse_branch):size_t(s.nfull-s.branch);
+    const size_t words=ct_factored(s)?size_t(s.radix-1)*sbn4::max(8u,s.branch/ct_coarse_branch):size_t(s.nfull-s.branch);
     return sizeof(CtTables)+256+PQ16_TABLE_SLACK+16*words;
 }
 static inline void ct_root_ratio(long double &c,long double &s,uint64_t k,uint64_t n){
@@ -40,7 +41,7 @@ static inline CtTables *ct_prepare(frame &f,const pq16_plan &core,Shape s){
         return p;
     }
     if(ct_factored(s)){
-        const unsigned factor=s.branch/ct_coarse_branch,stride=std::max(8u,factor);
+        const unsigned factor=s.branch/ct_coarse_branch,stride=sbn4::max(8u,factor);
         p->coarse=root_bank::ct_twiddle(s.radix,ct_coarse_branch);
         p->fine_log2=unsigned(__builtin_ctz(factor));p->fine_stride=stride;
         p->tw=root_bank::ct_fine_twiddle(s.radix,s.branch);

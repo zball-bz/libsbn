@@ -25,6 +25,7 @@
  * the carry-out of every column's last row is journaled and added at the
  * next item's first row (the last item's at (cv+1, 0)) by fuse_join.
  * NOTES §14. */
+#include "common/algo.hpp"
 #include <string.h>
 #ifdef SBN4_NTT48_TEAM_TRACE
 extern "C" int sbn4_ntt48_knob[24];   /* probe overrides (instance.hpp) */
@@ -165,7 +166,7 @@ void irowemit_w(void *f_, uint64_t lo, uint64_t hi, int w, scratch *ws){
     const int oo = c.op[0] != NULL;                              /* product planes at SLOTO (§21 hybrid) */
     const size_t psb = oo ? PSBO : PSB;
     const size_t T = (size_t)pl.T;
-    const size_t cols=f.prefix?std::min(lbv,(8*f.prefix+T*C-1)/(T*C)):lbv;
+    const size_t cols=f.prefix?sbn4::min(lbv,(8*f.prefix+T*C-1)/(T*C)):lbv;
     const size_t out_bytes=8*(f.prefix?f.prefix:pl.outcap);
     const Pk52 K = pk52_mk();
     Pack8 PK; PK.init((int)T, WD);
@@ -450,7 +451,7 @@ void irowemit_mid_w(void *f_, uint64_t lo, uint64_t hi, int w, scratch *ws){
     const size_t M2 = pl.M2, lbv = pl.lbv, nblk = pl.nblk, C = pl.C, Zw = pl.Zw;
     constexpr size_t PSB = (size_t)TB * SLOT;
     const size_t T = (size_t)pl.T;
-    const size_t cols = std::min(lbv, (Zw + C - 1) / C);
+    const size_t cols = sbn4::min(lbv, (Zw + C - 1) / C);
     const size_t h8 = f.head * 8, o8 = f.outcap * 8;
     const Pk52 K = pk52_mk();
     Pack8 PK; PK.init((int)T, WD);
@@ -535,7 +536,7 @@ void irowemit_mid_w(void *f_, uint64_t lo, uint64_t hi, int w, scratch *ws){
                 put(cv, T * (Zw - 1 - (cv * C + rr)), pb);
             };
             /* the columns whose vector of this row lies in the window: cv·C + rr < Zw */
-            const size_t live = rr < Zw ? std::min(cols, (Zw - 1 - rr) / C + 1) : 0;
+            const size_t live = rr < Zw ? sbn4::min(cols, (Zw - 1 - rr) / C + 1) : 0;
             alignas(64) uint8_t pb4[4][packed_scratch_bytes];
             size_t cv = 0;
             for(; cv + 4 <= live; cv += 4){
@@ -570,7 +571,7 @@ void irowemit_mid_fn(void *f_, uint64_t lo, uint64_t hi, int w, scratch *ws){
 /* the middle product's journaled carries: item i's carry out of column cv enters v = cv·C + r0 − 1 (r0 its first
  * row), stream position s = Zw − 1 − v (v = −1: the fringe at s = Zw); at bit T·8·s */
 static inline void fuse_join_mid(const FuseCtx &f, const Plan &pl){
-    const size_t C = pl.C, lbv = pl.lbv, T = (size_t)pl.T, Zw = pl.Zw, cols = std::min(lbv, (Zw + C - 1) / C);
+    const size_t C = pl.C, lbv = pl.lbv, T = (size_t)pl.T, Zw = pl.Zw, cols = sbn4::min(lbv, (Zw + C - 1) / C);
     auto sink = [&](size_t i) -> uint64_t * { return i < f.head ? f.headbuf + i : i < f.outcap ? f.rp + (i - f.head) : f.tail + (i - f.outcap); };
     for(int it = 0; it < f.W; ++it){
         const size_t r0 = fuse_row_start(it, C, f.W, pl.T);
@@ -596,7 +597,7 @@ static inline void fuse_join_mid(const FuseCtx &f, const Plan &pl){
 static inline void fuse_join(const FuseCtx &f, const Plan &pl){
     const size_t C = pl.C, lbv = pl.lbv, T = (size_t)pl.T;
     const size_t limit=f.prefix?f.prefix:pl.nl;
-    const size_t cols=f.prefix?std::min(lbv,(8*f.prefix+T*C-1)/(T*C)):lbv;
+    const size_t cols=f.prefix?sbn4::min(lbv,(8*f.prefix+T*C-1)/(T*C)):lbv;
     auto sink = [&](size_t i) -> uint64_t * { return i < pl.outcap ? f.rp + i : f.tail + (i - pl.outcap); };
     for(int it = 0; it < f.W; ++it){
         const int last = it + 1 == f.W;

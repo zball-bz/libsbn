@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
+#include "common/algo.hpp"
 #include <array>
 namespace sbn4::core::radix::leaf_detail {
 inline constexpr auto &serial_radices=fraction_bases;
@@ -24,7 +25,7 @@ inline void emit_serial_words(uint8_t *out,const uint64_t *words,unsigned count,
     for(unsigned g=0;g<groups&&64*g<count*q;++g){const auto index=_mm512_load_si512(serial_maps[q].index[g]);
         auto packed=_mm512_permutex2var_epi8(digits[0],index,digits[1]);
         if(groups>2)packed=_mm512_mask_mov_epi8(packed,__mmask64(serial_maps[q].high[g]),_mm512_permutex2var_epi8(digits[2],index,digits[3]));
-        const unsigned bytes=std::min(64u,count*q-64*g);
+        const unsigned bytes=sbn4::min(64u,count*q-64*g);
         _mm512_mask_storeu_epi8(out+64*g,bytes==64?~uint64_t(0):(uint64_t(1)<<bytes)-1,packed);}
 }
 }
@@ -67,11 +68,11 @@ void serial_fraction_emit(uint8_t *out,uint8_t *guard,const uint64_t *input,size
     for(size_t j=rounds;j-->0;){const uint64_t value=words[j]+carry;carry=value>=radix.power;
         words[j]=value-carry*radix.power;}
     SBN4_INVARIANT(!carry, "serial fraction leading carry");
-    for(size_t at=0;at<rounds;at+=8){uint8_t bytes[256];const unsigned count=unsigned(std::min<size_t>(8,rounds-at));
+    for(size_t at=0;at<rounds;at+=8){uint8_t bytes[256];const unsigned count=unsigned(sbn4::min<size_t>(8,rounds-at));
         leaf_detail::emit_serial_words(bytes,words+at,count,p);
         const uint64_t begin=uint64_t(at)*radix.digits,end=begin+count*radix.digits;
-        if(begin<digits)memcpy(out+begin,bytes,size_t(std::min(end,digits)-begin));
-        const uint64_t g0=std::max(begin,digits),g1=std::min(end,total);
+        if(begin<digits)memcpy(out+begin,bytes,size_t(sbn4::min(end,digits)-begin));
+        const uint64_t g0=sbn4::max(begin,digits),g1=sbn4::min(end,total);
         if(g1>g0)memcpy(guard+g0-digits,bytes+g0-begin,size_t(g1-g0));
     }
 }

@@ -2,6 +2,7 @@
 // fp inv above the inline S range: the Newton ladder (fp_method::newton, newton_spec; docs/proofs/fp-large.md §2) and
 // the level steps rsqrt's, div's and sqrt's ladders share (the high product, the residual's sign, the update), the
 // division by a short divisor's inverse (§8). The route and the other operations: plan/fp_parts.hpp.
+#include "common/algo.hpp"
 #include "plan/fp_parts.hpp"
 
 namespace sbn4::plan {
@@ -116,10 +117,10 @@ bool spec_product_in_a(const spectrum_plan &sp) noexcept { return sp.kind != uin
 uint64_t spec_level_bytes(const spectrum_plan &sp, int64_t n, int64_t np, const tuning &tu) noexcept {
     const int64_t K = np + 2, kt = np - n + 2;
     const uint64_t uses = spec_product_in_a(sp)
-                              ? std::max(spectrum_use_bytes(sp, {uint64_t(K + 1), uint64_t(n), spectrum_mode::middle}, size_t(K + 3), tu),
+                              ? sbn4::max(spectrum_use_bytes(sp, {uint64_t(K + 1), uint64_t(n), spectrum_mode::middle}, size_t(K + 3), tu),
                                          spectrum_use_bytes(sp, {uint64_t(kt), uint64_t(n), spectrum_mode::linear}, 0, tu))
                               : take_bytes(uint64_t(K) * sizeof(limb)) + sp.apply_bytes;
-    return sp.table_bytes + take_bytes(sp.spectrum_bytes) + std::max(uses, sp.forward_bytes);
+    return sp.table_bytes + take_bytes(sp.spectrum_bytes) + sbn4::max(uses, sp.forward_bytes);
 }
 
 // A level's products within `rest` (quotes: ok, insufficient or another failure; bytes as quotes::bytes).
@@ -368,7 +369,7 @@ status fp_inv_query_method(int64_t k, int64_t nb, fp_method m, const mul_limits 
         const status r = inv_level_quote(ty[i], ns[i - 1], ns[i], q.kb, q.threads, rest, bytes, tu);
         if (r.c == code::insufficient) fit = false;
         else if (!r.ok()) return r;
-        else sub = std::max(sub, bytes);
+        else sub = sbn4::max(sub, bytes);
     }
     if (!fit) {
         uint64_t need = 0;
@@ -376,7 +377,7 @@ status fp_inv_query_method(int64_t k, int64_t nb, fp_method m, const mul_limits 
             uint64_t bytes = 0;
             const status r = inv_level_quote(ty[i], ns[i - 1], ns[i], q.kb, q.threads, mul_limits{1, lim.threads}, bytes, tu);
             if (!r.ok() && r.c != code::insufficient) return r;
-            need = std::max(need, bytes);
+            need = sbn4::max(need, bytes);
         }
         return insufficient(own + need, lim.memory_bytes);
     }
@@ -394,7 +395,7 @@ status fp_inv_query(int64_t k, int64_t nb, const mul_limits &lim, fp_plan &p, co
 fxr fp_inv_execute(const fp_plan &p, const exec &e, limb *z, const fx &b, const tuning &tu) noexcept {
     if (p.k <= 0) return {0, 0};
     if (fp_method(p.method) == fp_method::s_kernel) return sbn4_fp_inv(z, &b, 64 * (1 - b.e - p.k) + 2);
-    SBN4_REQUIRE(std::min<int64_t>(fp::len(b.ns), p.k + 2) == p.kb, "fp inv: b of the plan's limbs");
+    SBN4_REQUIRE(sbn4::min<int64_t>(fp::len(b.ns), p.k + 2) == p.kb, "fp inv: b of the plan's limbs");
     if (fp_method(p.method) == fp_method::short_div) return fp_inv_short(z, b, p.k);
     fxr out{};
     const status st = inv_run(e, out, z, b, p.k, fp_method(p.method), tu);

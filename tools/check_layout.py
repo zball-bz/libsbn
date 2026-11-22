@@ -23,6 +23,16 @@ ARCH = [
 INLINE_ASM = re.compile(r'\b(?:asm|__asm__)\s*(?:volatile|__volatile__)?\s*\(\s*"([^"]*)"')
 AVX512_IN_X86 = re.compile(r'%zmm\d|%k[1-7]\b|\{1to\d+\}|\bv(pmadd52|rsqrt14|rcp14|cvtusi2|cvtsd2usi|cvttsd2usi|fixupimm|getexp|scalef)\w*|\b_mm512_|\b__m512|\b__mmask')
 INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.M)
+SYS_INCLUDE = re.compile(r'^\s*#\s*include\s*<([^>]+)>', re.M)
+# Non-cxx layers must not include STL container/algorithm/heap-allocating headers:
+# std::array<T, N> and zero-allocation language/ABI headers (<cstdint>, <cstddef>,
+# <type_traits>, <bit>, <atomic>, <utility>, <new>, <cstring>, <cmath>, <initializer_list>)
+# are allowed; algorithms live in common/algo.hpp.
+BANNED_STL_HEADERS = {
+    'algorithm', 'numeric', 'vector', 'string', 'map', 'unordered_map',
+    'set', 'unordered_set', 'deque', 'list', 'forward_list', 'memory',
+    'functional', 'iostream', 'sstream', 'fstream',
+}
 COMMENT = re.compile(r'//[^\n]*|/\*.*?\*/', re.S)
 # contract 02 "一套状态码": the public layers' headers return one status type (sbn4::status, common/status.hpp) and declare
 # no other
@@ -84,6 +94,10 @@ def check():
                     to = inc.split('/')[0]
                     if me in RANK and to in RANK and RANK[to] > RANK[me] and (me, to) not in ALLOWED_UP:
                         out.append((rel, f'include upwards ({me} -> {to}): {inc}'))
+                if me != 'cxx':
+                    for hdr in SYS_INCLUDE.findall(s):
+                        if hdr in BANNED_STL_HEADERS:
+                            out.append((rel, f'banned STL header outside cxx/: <{hdr}>'))
     # the build table's isa matches each file's directory
     import json
     for e in json.load(open(os.path.join(ROOT, 'config', 'sources.json')))['entries']:

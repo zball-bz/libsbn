@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // A_k(n) as a product of cosines (nt/hrr.hpp; docs/design/partitions.md 4.6).
 #include "nt/hrr.hpp"
-#include <algorithm>
-#include <numeric>
-
+#include "common/algo.hpp"
 namespace sbn4::nt {
 
 namespace {
@@ -24,7 +22,7 @@ void push_cos(hrr_value &v, __int128 num, uint64_t den) noexcept {
         return;
     }
     if (a == 0) return;
-    const uint64_t g = std::gcd(a, den);
+    const uint64_t g = sbn4::gcd(a, den);
     v.angle[v.count++] = {a / g, den / g};
 }
 
@@ -83,11 +81,11 @@ void hrr_roots_fill(uint32_t *root, uint64_t lo, uint64_t hi, u128 n) noexcept {
         bool prime = true;
         for (uint64_t d = 3; d * d <= q && prime; d += 2) prime = q % d != 0;
         if (!prime) continue;
-        uint64_t m = std::max(q * q, ((2 * lo + 1 + q - 1) / q) * q);
+        uint64_t m = sbn4::max(q * q, ((2 * lo + 1 + q - 1) / q) * q);
         if (!(m & 1)) m += q;
         for (; m <= top; m += 2 * q) root[m >> 1] = 1;
     }
-    for (uint64_t i = std::max<uint64_t>(lo, 2); i < hi; ++i) {   // (index 2: 5, the first prime past 3)
+    for (uint64_t i = sbn4::max<uint64_t>(lo, 2); i < hi; ++i) {   // (index 2: 5, the first prime past 3)
         if (root[i]) continue;
         const uint64_t p = 2 * i + 1;
         const uint64_t a = uint64_t((u128(1) + u128(24) * (p - uint64_t(n % p))) % p);   // 1 - 24 n (mod p)

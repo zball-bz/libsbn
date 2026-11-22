@@ -15,7 +15,7 @@ uint64_t u_room(uint64_t odd, uint64_t len) noexcept {
 void odd_power(hctx &c, value &u, uint64_t room, uint64_t odd, uint64_t len) noexcept {
     const auto k = c.save();
     const uint64_t half = grid_up(room / 2 + 2);   // the base of the last squaring at most (on the rooms' grid)
-    const uint64_t br = std::max(room, 2 * half) + 8;
+    const uint64_t br = sbn4::max(room, 2 * half) + 8;
     value x = make(c, br), y = make(c, br);
     if (!c.e) {
         product(c, y, br, x, half, x, half);   // the squares' account (the envelope from a quarter of it)
@@ -100,7 +100,7 @@ void addshift_into(value &r, const limb *y, uint64_t yn, uint64_t s) noexcept { 
         constexpr uint64_t chunk = 256;
         limb buf[chunk];
         for (uint64_t i = 0; i < yn; i += chunk) {
-            const uint64_t m = std::min(chunk, yn - i);
+            const uint64_t m = sbn4::min(chunk, yn - i);
             buf[0] = y[i] << b | (i ? y[i - 1] >> (64 - b) : 0);
             for (uint64_t j = 1; j < m; ++j) buf[j] = y[i + j] << b | y[i + j - 1] >> (64 - b);
             cy = core::add_n(r.p + q + i, r.p + q + i, buf, m, cy);
@@ -120,7 +120,7 @@ inline void leaf_excess_p(uint64_t p, uint64_t a, uint64_t b, u128 &K) noexcept 
     for (uint64_t k = a + (p - a % p) % p; k < b; k += p) {
         uint64_t v = 1, x = k / p;
         while (x % p == 0) x /= p, ++v;
-        sum += v, mx = std::max(mx, v);
+        sum += v, mx = sbn4::max(mx, v);
     }
     for (uint64_t j = mx; j < sum; ++j) K *= p;
 }
@@ -132,7 +132,7 @@ template <uint64_t... P> inline void leaf_excess(uint64_t a, uint64_t b, u128 &K
         for (uint64_t k = a + (p - a % p) % p; k < b; k += p) {
             uint64_t v = 1, x = k / p;
             while (x % p == 0) x /= p, ++v;
-            sum += v, mx = std::max(mx, v);
+            sum += v, mx = sbn4::max(mx, v);
         }
         for (uint64_t j = mx; j < sum; ++j) K *= p;
     };
@@ -193,7 +193,7 @@ void leaf_batch(hctx &c, uint64_t a, uint64_t b, hval &out) noexcept {
                 tmp[cc.n] = core::mul_1(tmp, cc.p, cc.n, u2[0]);
                 pn = cc.n + 1;
             } else
-                core::mul_basecase(tmp, cc.n >= u2n ? cc.p : u2, std::max(cc.n, u2n), cc.n >= u2n ? u2 : cc.p, std::min(cc.n, u2n));
+                core::mul_basecase(tmp, cc.n >= u2n ? cc.p : u2, sbn4::max(cc.n, u2n), cc.n >= u2n ? u2 : cc.p, sbn4::min(cc.n, u2n));
             while (pn && !tmp[pn - 1]) --pn;
             addshift_into(e, tmp, pn, sh);
         }

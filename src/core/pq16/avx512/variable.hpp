@@ -116,8 +116,8 @@ template<unsigned B,unsigned W>static inline sb_vec vx_pair_words(sb_vec a,sb_ve
 // the last reaching front, limbs [tail_base,tail_end) (tail_base<size<=tail_end).
 struct vx_target {uint64_t *r;size_t size;uint64_t *tail;size_t tail_base,tail_end;};
 static inline void vx_store(const vx_target &t,size_t off,unsigned len,sb_vec v){
-    if(off<t.size)q_st_tail(t.r+off,v,int64_t(std::min<size_t>(t.size-off,len)));
-    if(t.tail&&off+len>t.size&&off>=t.tail_base&&off<t.tail_end)sb_store(t.tail+(off-t.tail_base),v,q_st_mask(std::min<size_t>(t.tail_end-off,len)));
+    if(off<t.size)q_st_tail(t.r+off,v,int64_t(sbn4::min<size_t>(t.size-off,len)));
+    if(t.tail&&off+len>t.size&&off>=t.tail_base&&off<t.tail_end)sb_store(t.tail+(off-t.tail_base),v,q_st_mask(sbn4::min<size_t>(t.tail_end-off,len)));
 }
 template<unsigned B>[[gnu::always_inline]] static inline void vx_emit64(const vx_target &t,size_t off,const qcv *v,q_chain &chain,sb_vec rc){
 #ifdef VX_COEFFICIENT_OBSERVER
@@ -335,7 +335,7 @@ template<unsigned B,bool S>static inline bool vx_emit(uint64_t *r,size_t size,do
     // its actual shorter digit support, including the appended carry digit.
     vx_fronts<B,S> fr(r,size,tail,fronts,limbs_front,coefficient_terms?coefficient_terms:t.shape.nfull);if(!cyclic)fr.init(chains[0]);
     alignas(64) qcv stage[7*vx_seg/8];
-    for(unsigned j0=0;j0<len;j0+=vx_seg){const unsigned pts=std::min(vx_seg,len-j0);
+    for(unsigned j0=0;j0<len;j0+=vx_seg){const unsigned pts=sbn4::min(vx_seg,len-j0);
         switch(M){case 1:vx_r22_out(stage,data,j0,pts,n,*pl);break;case 3:vx_radix_out<3>(stage,data,j0,pts,t);break;
             case 5:vx_radix_out<5>(stage,data,j0,pts,t);break;default:vx_radix_out<7>(stage,data,j0,pts,t);break;}
         for(unsigned s=0;s<fronts;++s)vx_pack_seg<B,S>(fr,chains[s],s,stage+s*(vx_seg/8),size_t(s)*len+j0,pts);
@@ -367,7 +367,7 @@ template<unsigned B,bool S>static inline bool vx_multiply(uint64_t *r,const uint
     switch(M){case 1:ct_pointwise<1>(A,D,t);break;case 3:ct_pointwise<3>(A,D,t);break;case 5:ct_pointwise<5>(A,D,t);break;default:ct_pointwise<7>(A,D,t);break;}
     VX_STAMP(2);for(unsigned s=0;s<M;++s){double *p=A+2*size_t(s)*n;if(M!=1)pq16_odd_inv(p,n,t.core);else pq16_inv_r8_only(p,n,t.core);}
     VX_STAMP(3);const bool ok=vx_emit<B,S>(r,cyclic?size_t(N)*B/32:an+bn,A,t,tail,
-        cyclic?unsigned(std::max<size_t>(N,64*std::min(an,bn)/B+1)):N,cyclic);
+        cyclic?unsigned(sbn4::max<size_t>(N,64*sbn4::min(an,bn)/B+1)):N,cyclic);
     VX_STAMP(4);return ok;
 #undef VX_STAMP
 }

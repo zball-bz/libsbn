@@ -78,7 +78,7 @@ void fact_shape(fshape &s, uint64_t N, int64_t pw, bool frame_only = false) noex
         s.total = al8(s.out_room);
         return;
     }
-    s.K = pw > 0 ? std::max<size_t>(size_t((double(pw) + 8 + std::log2(double(N) + 1)) / 64) + 3, 12) : SIZE_MAX;
+    s.K = pw > 0 ? sbn4::max<size_t>(size_t((double(pw) + 8 + std::log2(double(N) + 1)) / 64) + 3, 12) : SIZE_MAX;
     unsigned J = 0;
     while ((N >> J) > fact_table_max) ++J;
     s.J = J;
@@ -88,24 +88,24 @@ void fact_shape(fshape &s, uint64_t N, int64_t pw, bool frame_only = false) noex
     size_t room_r = 2;
     for (unsigned j = J; j-- > 0;) {   // swing(m) <= m 2^(m - 1): m + log2 m bits
         const uint64_t m = N >> j;
-        s.LS[j] = std::min(size_t((double(m) + std::log2(double(m)) + 2) / 64) + 2, s.K);
-        const size_t a = std::min(2 * s.LR[j + 1], s.K);
-        s.LR[j] = std::min(a + s.LS[j], s.K);
-        room_r = std::max({room_r, 2 * s.LR[j + 1] + 1, a + s.LS[j] + 1});
-        need = std::max({need, plan::mul_need_of(s.LR[j + 1], s.LR[j + 1], true, r).frame,
-                         plan::mul_need_of(std::max(a, s.LS[j]), std::min(a, s.LS[j]), false, r).frame});
+        s.LS[j] = sbn4::min(size_t((double(m) + std::log2(double(m)) + 2) / 64) + 2, s.K);
+        const size_t a = sbn4::min(2 * s.LR[j + 1], s.K);
+        s.LR[j] = sbn4::min(a + s.LS[j], s.K);
+        room_r = sbn4::max({room_r, 2 * s.LR[j + 1] + 1, a + s.LS[j] + 1});
+        need = sbn4::max({need, plan::mul_need_of(s.LR[j + 1], s.LR[j + 1], true, r).frame,
+                         plan::mul_need_of(sbn4::max(a, s.LS[j]), sbn4::min(a, s.LS[j]), false, r).frame});
     }
     s.room_r = room_r + 1;   // (the final shift's spare limb)
     // the counter: leaves of fact_leaf .. fact_leaf + 1 limbs, at most (bits(swing) / (64 (fact_leaf - 1)) + 1) of them
     const uint64_t nl = (N + 48) / (64 * (fact_leaf - 1)) + 1;
     s.A = unsigned(std::bit_width(nl));
     for (unsigned i = 0; i <= s.A; ++i) {
-        s.cap[i] = std::min(std::min<size_t>(size_t(1) << std::min(i, 40u), size_t(1) << 40) * (fact_leaf + 1), s.K);
-        if (i < s.A) need = std::max(need, plan::mul_need_of(s.cap[i], s.cap[i], false, r).frame);
+        s.cap[i] = sbn4::min(sbn4::min<size_t>(size_t(1) << sbn4::min(i, 40u), size_t(1) << 40) * (fact_leaf + 1), s.K);
+        if (i < s.A) need = sbn4::max(need, plan::mul_need_of(s.cap[i], s.cap[i], false, r).frame);
     }
     s.room_t = 2 * s.cap[s.A] + 2;
     s.room_s = (J ? s.LS[0] : 1) + 1;
-    s.leaf_room = std::max(fact_leaf + 2, s.cap[0]) + 1;
+    s.leaf_room = sbn4::max(fact_leaf + 2, s.cap[0]) + 1;
     // the primes: the table, else the sieve's chunks into a bitmap
     if (N >= fact_table_primes) {
         s.bitmap_words = N / 128 + 1;
@@ -114,7 +114,7 @@ void fact_shape(fshape &s, uint64_t N, int64_t pw, bool frame_only = false) noex
         nt::prime_limits pl;
         for (uint64_t x = 0; x < N; x += s.chunk) {
             nt::prime_sieve_plan pp;
-            if (nt::prime_sieve_query(x + 1, std::min(x + s.chunk, N) + 1, pl, pp).ok()) need = std::max(need, pp.frame_bytes);
+            if (nt::prime_sieve_query(x + 1, sbn4::min(x + s.chunk, N) + 1, pl, pp).ok()) need = sbn4::max(need, pp.frame_bytes);
         }
     }
     s.out_room = s.room_r;
@@ -137,7 +137,7 @@ void fact_pad(limb *x, size_t n, size_t to) noexcept {
 // the odd primes p in (lo, hi] of a bitmap of the odd numbers (bit i: 2 i + 1)
 template <class F> void fact_primes(const uint64_t *bits, uint64_t lo, uint64_t hi, F &&f) noexcept {
     if (hi < 3 || hi <= lo) return;
-    const uint64_t ia = std::max<uint64_t>(lo + 1, 3) / 2, ib = (hi - 1) / 2;
+    const uint64_t ia = sbn4::max<uint64_t>(lo + 1, 3) / 2, ib = (hi - 1) / 2;
     if (ia > ib) return;
     for (uint64_t w = ia >> 6; w <= ib >> 6; ++w) {
         uint64_t v = bits[w];
@@ -217,7 +217,7 @@ fx fact_run(const fshape &s, frame &st, limb *buf) noexcept {
                       // word's chain), words by single-limb steps
         limb *R = buf;
         size_t rn = 1;
-        R[0] = oddfac_table[std::min<uint64_t>(s.N, fact_table_max)];   // (odd(25!) from the table)
+        R[0] = oddfac_table[sbn4::min<uint64_t>(s.N, fact_table_max)];   // (odd(25!) from the table)
         auto odd = [](uint64_t k) { return k >> std::countr_zero(k); };
         for (uint64_t k = fact_table_max + 1; k <= s.N;) {
             limb W = odd(k++), W2;
@@ -250,8 +250,8 @@ fx fact_run(const fshape &s, frame &st, limb *buf) noexcept {
         nt::prime_limits pl;
         for (uint64_t x = 0; x < s.N; x += s.chunk) {
             nt::prime_sieve_plan pp;
-            if (!nt::prime_sieve_query(x + 1, std::min(x + s.chunk, s.N) + 1, pl, pp).ok()) continue;   // (never: quoted)
-            const uint64_t k = std::min(nt::prime_sieve_generate(pp, exec{st}, pb, s.pcap), s.pcap);
+            if (!nt::prime_sieve_query(x + 1, sbn4::min(x + s.chunk, s.N) + 1, pl, pp).ok()) continue;   // (never: quoted)
+            const uint64_t k = sbn4::min(nt::prime_sieve_generate(pp, exec{st}, pb, s.pcap), s.pcap);
             for (uint64_t i = 0; i < k; ++i)
                 if (pb[i] & 1) bm[pb[i] >> 7] |= uint64_t(1) << ((pb[i] >> 1) & 63);
         }
@@ -264,7 +264,7 @@ fx fact_run(const fshape &s, frame &st, limb *buf) noexcept {
     for (unsigned j = s.J; j-- > 0;) {
         const uint64_t m = s.N >> j, q = isqrt_u64(m);
         // odd(swing(m)): the primes with floor(m / p) odd above sqrt(m), then p^e_p
-        for (uint64_t k = 1; m / k > q; k += 2) fact_primes(bits, std::max(m / (k + 1), q), m / k, [&](uint64_t p) { c.factor(p); });
+        for (uint64_t k = 1; m / k > q; k += 2) fact_primes(bits, sbn4::max(m / (k + 1), q), m / k, [&](uint64_t p) { c.factor(p); });
         fact_primes(bits, 2, q, [&](uint64_t p) {
             unsigned e = 0;
             for (uint64_t t = m / p; t; t /= p) e += unsigned(t & 1);
@@ -282,7 +282,7 @@ fx fact_run(const fshape &s, frame &st, limb *buf) noexcept {
         size_t xn = trim(X, 2 * s.LR[j + 1]);
         int64_t ex = 2 * er;
         fact_cut(X, xn, ex, s.K);
-        const size_t a = std::min(2 * s.LR[j + 1], s.K);
+        const size_t a = sbn4::min(2 * s.LR[j + 1], s.K);
         fact_pad(X, xn, a), fact_pad(S, sn, s.LS[j]);
         plan::mul_by_rule(exec{st}, R, X, a, S, s.LS[j], false, c.r);
         rn = trim(R, a + s.LS[j]), er = ex + es;

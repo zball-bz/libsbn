@@ -54,7 +54,7 @@ see https://www.gnu.org/licenses/.  */
 #include "core/word.hpp"
 #include "plan/div.hpp"
 #include "plan/spectrum.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <atomic>
 #include <cstring>
 
@@ -130,7 +130,7 @@ uint64_t first_remainder_bytes(size_t na, size_t nb, unsigned threads, const tun
         div_plan p;
         if (div_query(na, nb, residue_want::remainder, mul_limits{0, threads}, p, tu).ok()) d = p.frame_bytes;
     }
-    return limbs_bytes(na - nb + 2) + std::max(d, limbs_bytes(core::div_school_work(nb)));
+    return limbs_bytes(na - nb + 2) + sbn4::max(d, limbs_bytes(core::div_school_work(nb)));
 }
 
 // The first remainder of the longer by the shorter into r (nb limbs): fdiv_residue within the room, else the
@@ -170,9 +170,9 @@ struct gcd_found {
 // The loop on the pair A, B (N limbs, the engine's level 0) to the finish: the reduction of the top half (prefix
 // n - n / 2) at its level, an exact step where it fails; the takes above the pair.
 uint64_t gcd_loop_bytes(const engine &g, size_t N, size_t finish) noexcept {
-    const uint64_t terminal = limbs_bytes(core::gcd::small_work(std::min(N, finish), std::min(N, finish)));
+    const uint64_t terminal = limbs_bytes(core::gcd::small_work(sbn4::min(N, finish), sbn4::min(N, finish)));
     if (N <= finish) return terminal;
-    return std::max({g.outer_max(), engine::divide_bytes(N), terminal});
+    return sbn4::max({g.outer_max(), engine::divide_bytes(N), terminal});
 }
 
 }  // namespace
@@ -185,12 +185,12 @@ static status quote_gcd(size_t na, size_t nb, gcd_method m, size_t leaf, size_t 
     p.threads = lim.threads ? lim.threads : 1;
     p.leaf = uint16_t(leaf), p.finish = uint16_t(finish);
     p.method = uint8_t(m), p.kind = uint8_t(gcd_kind::gcd);
-    p.dot_min = uint16_t(std::min<size_t>(dot_min, 0xffff)), p.reduce_min = uint16_t(std::min<size_t>(reduce_min, 0xffff));
+    p.dot_min = uint16_t(sbn4::min<size_t>(dot_min, 0xffff)), p.reduce_min = uint16_t(sbn4::min<size_t>(reduce_min, 0xffff));
     if (m == gcd_method::small) {
-        if (std::max(na, nb) > gcd_small_max && std::min(na, nb) > 2) return unsupported();
+        if (sbn4::max(na, nb) > gcd_small_max && sbn4::min(na, nb) > 2) return unsupported();
         p.frame_bytes = limbs_bytes(core::gcd::small_work(na, nb));
     } else {
-        const size_t N = std::min(na, nb);
+        const size_t N = sbn4::min(na, nb);
         status beyond = ok_status();   // an inner product past the L tier (mul_rule)
         mul_rule rule = rule_of(p, tu);
         rule.beyond = &beyond;
@@ -198,7 +198,7 @@ static status quote_gcd(size_t na, size_t nb, gcd_method m, size_t leaf, size_t 
         const exec ex{none};   // a query's engine: its exec is never used
         const engine g(ex, rule, leaf, N, true, p.dot_min, p.reduce_min);
         p.frame_bytes = 2 * limbs_bytes(N + 2) +
-                        std::max(first_remainder_bytes(na, nb, p.threads, tu), gcd_loop_bytes(g, N, finish));
+                        sbn4::max(first_remainder_bytes(na, nb, p.threads, tu), gcd_loop_bytes(g, N, finish));
         p.worker_stack_bytes = g.stack_need();
         if (!beyond.ok()) return beyond;
     }
@@ -209,7 +209,7 @@ static status quote_gcd(size_t na, size_t nb, gcd_method m, size_t leaf, size_t 
 
 status gcd_query(size_t na, size_t nb, const mul_limits &lim, gcd_plan &p, const tuning &tu) noexcept {
     SBN4_COUNT_QUERY(gcd);
-    const bool small = std::max(na, nb) < gcd_hgcd_min || std::min(na, nb) <= 2;
+    const bool small = sbn4::max(na, nb) < gcd_hgcd_min || sbn4::min(na, nb) <= 2;
     return quote_gcd(na, nb, small ? gcd_method::small : gcd_method::hgcd, gcd_leaf, gcd_finish, lim, p, tu,
                      gcd_dot_min, gcd_reduce_min);
 }
@@ -225,7 +225,7 @@ status gcd_query_forced(size_t na, size_t nb, gcd_method m, size_t leaf, size_t 
 // a and b may overlap (both read only). The checked build's test (inline: unused in release builds).
 inline bool gcd_apart(const limb *g, size_t gr, const signed_limbs *x, const signed_limbs *y, const limb *a, size_t na,
                       const limb *b, size_t nb) noexcept {
-    const size_t xr = x ? std::max<size_t>(nb, 1) : 0, yr = y ? std::max<size_t>(na, 1) : 0;
+    const size_t xr = x ? sbn4::max<size_t>(nb, 1) : 0, yr = y ? sbn4::max<size_t>(na, 1) : 0;
     const limb *xp = x ? x->p : nullptr, *yp = y ? y->p : nullptr;
     return disjoint_limbs(g, gr, a, na) && disjoint_limbs(g, gr, b, nb) && disjoint_limbs(xp, xr, a, na) &&
            disjoint_limbs(xp, xr, b, nb) && disjoint_limbs(yp, yr, a, na) && disjoint_limbs(yp, yr, b, nb) &&
@@ -237,13 +237,13 @@ size_t gcd_execute(const gcd_plan &p, const exec &e, limb *g, const limb *a, con
     SBN4_EXECUTION_SCOPE();
     size_t na = p.na, nb = p.nb;
     SBN4_REQUIRE(a[na - 1] && b[nb - 1], "gcd_execute: the queried lengths' top limbs nonzero");
-    SBN4_REQUIRE(gcd_apart(g, std::min(na, nb), nullptr, nullptr, a, na, b, nb), "gcd_execute: g overlaps neither input");
+    SBN4_REQUIRE(gcd_apart(g, sbn4::min(na, nb), nullptr, nullptr, a, na, b, nb), "gcd_execute: g overlaps neither input");
     frame_scope scope(e.stack);
     // Common low zero limbs: they come back in g.
     size_t low = 0;
-    while (low < std::min(na, nb) && !(a[low] | b[low])) ++low;
+    while (low < sbn4::min(na, nb) && !(a[low] | b[low])) ++low;
     a += low, b += low, na -= low, nb -= low;
-    if (gcd_method(p.method) == gcd_method::small || std::min(na, nb) <= 2) {
+    if (gcd_method(p.method) == gcd_method::small || sbn4::min(na, nb) <= 2) {
         limb *work = e.stack.take<limb>(core::gcd::small_work(na, nb));
         const size_t n = core::gcd::gcd_small(g + low, a, na, b, nb, work);
         std::memset(g, 0, low * sizeof(limb));
@@ -251,7 +251,7 @@ size_t gcd_execute(const gcd_plan &p, const exec &e, limb *g, const limb *a, con
     }
     if (na < nb) std::swap(a, b), std::swap(na, nb);
     // The recursion's sizes and slots from the queried shape (the quote's): a smaller actual shape stays within them.
-    const size_t PN = std::min(p.na, p.nb);
+    const size_t PN = sbn4::min(p.na, p.nb);
     limb *A = e.stack.take<limb>(PN + 2), *B = e.stack.take<limb>(PN + 2);
     const mul_rule rule = rule_of(p, tu);
     const engine eng(e, rule, p.leaf, PN, true, p.dot_min, p.reduce_min);
@@ -264,7 +264,7 @@ size_t gcd_execute(const gcd_plan &p, const exec &e, limb *g, const limb *a, con
     }
     size_t n = nb;
     while (n > p.finish) {
-        if (std::min(norm(A, n), norm(B, n)) <= 2) break;
+        if (sbn4::min(norm(A, n), norm(B, n)) <= 2) break;
         const size_t pl = n / 2;
         const unsigned k = eng.outer_depth(n, pl);
         size_t nn;
@@ -291,7 +291,7 @@ size_t gcd_execute(const gcd_plan &p, const exec &e, limb *g, const limb *a, con
 status gcd_one(const exec &e, limb *g, size_t &gn, const limb *a, size_t na, const limb *b, size_t nb,
                const tuning &tu) noexcept {
     na = norm(a, na), nb = norm(b, nb);
-    SBN4_REQUIRE(gcd_apart(g, na && nb ? std::min(na, nb) : std::max(na, nb), nullptr, nullptr, a, na, b, nb),
+    SBN4_REQUIRE(gcd_apart(g, na && nb ? sbn4::min(na, nb) : sbn4::max(na, nb), nullptr, nullptr, a, na, b, nb),
                  "gcd: g overlaps neither input");
     if (!na || !nb) {
         const limb *v = na ? a : b;
@@ -299,7 +299,7 @@ status gcd_one(const exec &e, limb *g, size_t &gn, const limb *a, size_t na, con
         if (gn) std::memcpy(g, v, gn * sizeof(limb));
         return ok_status();
     }
-    if (std::max(na, nb) < gcd_hgcd_min || std::min(na, nb) <= 2) {   // (small_work: 0 at two limbs, else by the longer)
+    if (sbn4::max(na, nb) < gcd_hgcd_min || sbn4::min(na, nb) <= 2) {   // (small_work: 0 at two limbs, else by the longer)
         limb work[2 * ((((64 * gcd_hgcd_min + 51) / 52) + 7) & ~size_t(7))];
         gn = core::gcd::gcd_small(g, a, na, b, nb, work);
         return ok_status();

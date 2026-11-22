@@ -5,7 +5,7 @@
 #include "core/fp/kernel.hpp"
 #include "common/status.hpp"
 #include "gen/entries.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cstring>
 
 namespace sbn4::plan::fcomp {
@@ -29,7 +29,7 @@ inline status domain() noexcept { return status{code::unsupported, subject::doma
 inline fx mag(const fx &a) noexcept { return fx{a.d, a.e, a.ns & ~fp::sign_bit}; }
 // dst (n limbs) = a's top n limbs, zeros below where a is shorter: the value a truncated to n limbs (relative B^-(n - 1))
 inline fx fit(limb *dst, const fx &a, int64_t n) noexcept {
-    const int64_t na = fp::len(a.ns), m = std::min(na, n);
+    const int64_t na = fp::len(a.ns), m = sbn4::min(na, n);
     for (int64_t i = 0; i < n - m; ++i) dst[i] = 0;
     std::memmove(dst + (n - m), a.d + (na - m), size_t(m) * 8);   // (dst may be a's own limbs)
     return fx{dst, a.e, uint64_t(n) | (a.ns & fp::sign_bit)};
@@ -42,7 +42,7 @@ inline fx addg(limb *z, const fx &a, const fx &b, int64_t g, bool sub = false) n
 }
 // a + b, both positive, to n limbs relative (the grid n + 1 below the larger top, then fitted)
 inline fx addn(limb *z, limb *t, const fx &a, const fx &b, int64_t n) noexcept {
-    const int64_t top = std::max(a.e, b.e) + 1;
+    const int64_t top = sbn4::max(a.e, b.e) + 1;
     return fit(t, addg(z, a, b, top - n - 1), n);
 }
 // z on grid L2 from S (S's limbs from L2 up; half: S / 2), at most k limbs (above: B^k - 1), the sign

@@ -5,7 +5,7 @@
 // power, Babai on the angle, sin / cos / tan and atan. Before it: plan/ftrig_sct.inc; after it: plan/ftrig_inverse.inc.
 
 // ---- with a basis (sections 17-19) ----
-double basis_maxw(int64_t Wd) noexcept { return double(std::min<int64_t>(fp_trig_basis_wfac * 64 * Wd, fp_exp_basis_wcap)); }
+double basis_maxw(int64_t Wd) noexcept { return double(sbn4::min<int64_t>(fp_trig_basis_wfac * 64 * Wd, fp_exp_basis_wcap)); }
 // dst = a (val) times the signed word w (cut)
 void smul_word(ctx &c, sval &dst, const sval &a, int64_t w) noexcept {
     if (!a.v.n || !w) {
@@ -38,7 +38,7 @@ void gauss_power(run_ctx &r, const fp_trig_basis &B, const int64_t *cc, sval &Ar
     ctx &c = r.c;
     const int n = int(B.v.head->n);
     int64_t mx = 0;
-    for (int j = 1; j < n; ++j) mx = std::max<int64_t>(mx, cc[j] < 0 ? -cc[j] : cc[j]);
+    for (int j = 1; j < n; ++j) mx = sbn4::max<int64_t>(mx, cc[j] < 0 ? -cc[j] : cc[j]);
     Ar.v.p[0] = 1, Ar.v.n = 1, Ar.v.e = 0, Ar.neg = false;
     Ai.v.n = 0, Ai.v.e = 0, Ai.neg = false;
     if (!mx) return;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Merges: the recipe's merge program on node values, by its products or on one transform (shared spectra, dots), and
 // the hyper merge's shared operand.
+#include "common/algo.hpp"
 #include "series/engine/internal.hpp"
 
 namespace sbn4::series::engine {
@@ -52,7 +53,7 @@ void add_into(value &r, value &y, const exec *e) noexcept {
         y.p[yn++] = c;
     }
     while (yn && !y.p[yn - 1]) --yn;
-    const uint64_t m = std::max(r.n, sw + yn);
+    const uint64_t m = sbn4::max(r.n, sw + yn);
     for (uint64_t i = r.n; i < m; ++i) r.p[i] = 0;
     if (r.neg == y.neg) {
         const limb c = e ? plan::exec_add_on(*e, r.p + sw, m - sw, y.p, yn) : add_short(r.p + sw, m - sw, y.p, yn);
@@ -124,7 +125,7 @@ bool merge_fused(ctx &c, const node_value &L, const node_value &R, uint64_t a, u
     for (unsigned x = 0; x < 3; ++x) {
         if (!(need >> x & 1) || m.out[x].prod[1] < 0) continue;
         fused_product &p0 = fp[m.out[x].prod[0]], &p1 = fp[m.out[x].prod[1]];
-        const int64_t lo = std::min(p0.e2, p1.e2);
+        const int64_t lo = sbn4::min(p0.e2, p1.e2);
         p0.shift = uint64_t(p0.e2 - lo), p1.shift = uint64_t(p1.e2 - lo);
     }
     // The transform's sizes from the plan-time bounds only (the same in the account and the run): an operand of part x
@@ -161,11 +162,11 @@ bool merge_fused(ctx &c, const node_value &L, const node_value &R, uint64_t a, u
             if (!exact_twos(fp[q].stored) || !exact_twos(o.stored)) return false;   // not a shape of the programs
             const int64_t E0 = int64_t(twos_of_op(fp[q].stored)) + (fp[q].scaled ? scale : 0);
             const int64_t E1 = int64_t(twos_of_op(o.stored)) + (o.scaled ? scale : 0) + int64_t(twos_of_op(o.fresh));
-            fbits = bits_of(fp[q].fresh) + uint64_t(std::max<int64_t>(0, E0 - E1));
+            fbits = bits_of(fp[q].fresh) + uint64_t(sbn4::max<int64_t>(0, E0 - E1));
         }
         fb[q] = fbits / 64 + 2, sb[q] = (bits_of(fp[q].stored) - twos_of_op(fp[q].stored)) / 64 + 1;
-        A = std::max(A, fb[q] + 1);   // + the dot's spare limb
-        Bn = std::max(Bn, sb[q]);
+        A = sbn4::max(A, fb[q] + 1);   // + the dot's spare limb
+        Bn = sbn4::max(Bn, sb[q]);
     }
     if (c.e)   // the run's operands within the bounds
         for (unsigned q = 0; q < m.nprod; ++q)
@@ -207,7 +208,7 @@ bool merge_fused(ctx &c, const node_value &L, const node_value &R, uint64_t a, u
                 neg = p1.neg;
             }
         }
-        store_result(*outs[x], r, rn, std::min(p0.e2, p1.e2), neg);
+        store_result(*outs[x], r, rn, sbn4::min(p0.e2, p1.e2), neg);
     };
     if (route == merge_route::pq16) {
         spectrum_plan p{};
@@ -249,10 +250,10 @@ bool merge_fused(ctx &c, const node_value &L, const node_value &R, uint64_t a, u
                     plan::spectrum_forward(p, tables, *c.e, s0, a0, A);
                     plan::spectrum_forward(p, tables, *c.e, s1, a1, A);
                     plan::spectrum_dot(p, tables, *c.e, r, rn, s0, spec[unsigned(fp[q0].stored)], s1,
-                                       spec[unsigned(fp[q1].stored)], std::min(A, Bn), true);
+                                       spec[unsigned(fp[q1].stored)], sbn4::min(A, Bn), true);
                     finish_dot(x, r, opposite);
                 } else
-                    c.need_scratch(std::max(p.forward_bytes, plan::spectrum_dot_bytes(p, true)));
+                    c.need_scratch(sbn4::max(p.forward_bytes, plan::spectrum_dot_bytes(p, true)));
                 c.restore(mk2);
                 continue;
             }
@@ -282,7 +283,7 @@ bool merge_fused(ctx &c, const node_value &L, const node_value &R, uint64_t a, u
                 trim(t);
                 add(*outs[x], t, val(mo.plus));
             } else
-                c.need_scratch(p.apply_bytes), outs[x]->n = std::max(f.n + st.n, val(mo.plus).n) + 2;
+                c.need_scratch(p.apply_bytes), outs[x]->n = sbn4::max(f.n + st.n, val(mo.plus).n) + 2;
             c.restore(mk2);
         }
         c.restore(mk);
@@ -291,7 +292,7 @@ bool merge_fused(ctx &c, const node_value &L, const node_value &R, uint64_t a, u
     // NTT48: one Flat two-term plan of fresh sides of A + 1 limbs (a dot's carry) and stored sides of Bn
     ntt48_plan q{};
     {
-        const unsigned w = std::min(c.width, 8u);
+        const unsigned w = sbn4::min(c.width, 8u);
         uint64_t best = UINT64_MAX;
         for (unsigned np = 4; np <= 10; ++np) {
             ntt48_plan t{};
@@ -304,7 +305,7 @@ bool merge_fused(ctx &c, const node_value &L, const node_value &R, uint64_t a, u
             return false;
         }
     }
-    const team_view tv = c.e ? team_part(c.e->team, 0, std::min<unsigned>(q.width > 1 ? q.width : 1,
+    const team_view tv = c.e ? team_part(c.e->team, 0, sbn4::min<unsigned>(q.width > 1 ? q.width : 1,
                                                                             c.e->team.t ? c.e->team.width : 1))
                              : team_view{};
     const void *tables = nullptr;
@@ -316,8 +317,8 @@ bool merge_fused(ctx &c, const node_value &L, const node_value &R, uint64_t a, u
         }
     }
     void *work = nullptr;
-    if (c.e) work = c.e->stack.take(q.work_bytes, std::max<uint64_t>(q.work_alignment, 64));
-    else c.at += q.work_bytes + std::max<uint64_t>(q.work_alignment, 64), c.peak = std::max(c.peak, c.at);
+    if (c.e) work = c.e->stack.take(q.work_bytes, sbn4::max<uint64_t>(q.work_alignment, 64));
+    else c.at += q.work_bytes + sbn4::max<uint64_t>(q.work_alignment, 64), c.peak = sbn4::max(c.peak, c.at);
     const uint64_t qa = q.an, qb = q.bn;   // A + 1, Bn
     void *spec[6] = {};
     {
@@ -344,7 +345,7 @@ bool merge_fused(ctx &c, const node_value &L, const node_value &R, uint64_t a, u
         if (!(need >> x & 1)) continue;
         const merge_output &mo = m.out[x];
         const auto mk2 = c.save();
-        limb *r = c.take(std::max(rn, qa + qb));
+        limb *r = c.take(sbn4::max(rn, qa + qb));
         if (mo.prod[1] >= 0) {
             const unsigned q0 = unsigned(mo.prod[0]), q1 = unsigned(mo.prod[1]);
             const bool opposite = fp[q0].neg != fp[q1].neg;
@@ -396,7 +397,7 @@ struct shared_plan {
 // digits, it cost more than the forward saved)
 bool shared_of(const ctx &c, uint64_t an0, uint64_t an1, uint64_t bn, bool wide, shared_plan &s) noexcept {
     s = shared_plan{};
-    const uint64_t an = std::max(an0, an1), hi = std::max(an, bn), lo = std::min(an, bn);
+    const uint64_t an = sbn4::max(an0, an1), hi = sbn4::max(an, bn), lo = sbn4::min(an, bn);
     if (lo <= 8 || plan::mul_inline_s(hi, lo, c.tu == &plan::default_tuning() && c.width <= 1)) return false;
     core::pq16_shape shape{};
     ntt48_plan q{};
@@ -407,7 +408,7 @@ bool shared_of(const ctx &c, uint64_t an0, uint64_t an1, uint64_t bn, bool wide,
         if (!plan::spectrum_query_on(shape, uses, 2, s.sp, *c.tu, 1).ok()) return false;
         s.tier = plan::mul_tier::pq16;
         s.bytes = align64((an0 + bn + 1) * 8) + s.sp.table_bytes + align64(s.sp.spectrum_bytes) +
-                  std::max(s.sp.forward_bytes, s.sp.apply_bytes) + 4 * slack;
+                  sbn4::max(s.sp.forward_bytes, s.sp.apply_bytes) + 4 * slack;
         return true;
     }
     // NTT48: the route's plan (np, Flat or Bailey, its width) at fresh an and stored bn; Bailey's stored spectrum b's
@@ -418,7 +419,7 @@ bool shared_of(const ctx &c, uint64_t an0, uint64_t an1, uint64_t bn, bool wide,
     if (!plan::ntt48_spectrum_bytes(s.q)) return false;
     s.tier = t;
     s.bytes = align64((an + bn + 1) * 8) + align64((an + bn) * 8) + align64(an * 8) + align64(s.q.table_bytes) +
-              align64(plan::ntt48_spectrum_bytes(s.q)) + s.q.work_bytes + std::max<uint64_t>(s.q.work_alignment, 64) +
+              align64(plan::ntt48_spectrum_bytes(s.q)) + s.q.work_bytes + sbn4::max<uint64_t>(s.q.work_alignment, 64) +
               4 * slack;
     return true;
 }
@@ -459,7 +460,7 @@ bool merge_shared(ctx &c, const node_value &L, const node_value &R, unsigned nee
         frame tf(tb, s.q.table_bytes);
         const void *tables = plan::ntt48_prepare(s.q, tf, tv);
         void *spec = c.take((plan::ntt48_spectrum_bytes(s.q) + 7) / 8);
-        void *work = c.e->stack.take(s.q.work_bytes, std::max<uint64_t>(s.q.work_alignment, 64));
+        void *work = c.e->stack.take(s.q.work_bytes, sbn4::max<uint64_t>(s.q.work_alignment, 64));
         auto fresh = [&](const value &v) -> const limb * {
             if (v.n == an) return v.p;
             if (an - v.n >= exec_copy_min || v.n >= exec_copy_min) {
@@ -533,7 +534,7 @@ void merge(ctx &c, const node_value &L, const node_value &R, uint64_t a, uint64_
         const uint64_t r0 = uint64_t(s0.an) + s0.bn + 1;
         p0.p = c.take(r0);
         product_into(o.prod[0], p0, r0);
-        if (!c.e) r.n = std::max(p0.n, plus ? operand_value(L, R, o.plus).n : r.n) + 2;
+        if (!c.e) r.n = sbn4::max(p0.n, plus ? operand_value(L, R, o.plus).n : r.n) + 2;
         else if (plus) add(r, p0, operand_value(L, R, o.plus), c.e);
         else add_into(r, p0, c.e);
         SBN4_INVARIANT(!c.e || r.n <= orooms[x], "series: a sum within its room");

@@ -9,7 +9,7 @@
 #pragma once
 #include "common/check.hpp"
 #include "common/frame.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cstdint>
 
 namespace sbn4::nt::detail {
@@ -59,7 +59,7 @@ struct bucket_ring {
     }
     void init(frame &f, uint64_t slots, uint64_t blocks, uint64_t last_segment) noexcept {
         slot = static_cast<E **>(f.take(((slots + 1) * sizeof(void *) + 63) / 64 * 64, 64));
-        std::fill(slot, slot + slots, nullptr);
+        sbn4::fill(slot, slot + slots, nullptr);
         mask = slots - 1, base = 0, sink = slots, last = last_segment;
         auto *pool = static_cast<uint8_t *>(f.take((blocks + 1) * B, B));
         sink_first = reinterpret_cast<E *>(pool) + 1;   // the sink's block: never linked, rewritten

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // cos(pi a / b) by Newton's method on U_{b-1} in fixed point (partitions/cospi.hpp).
+#include "common/algo.hpp"
 #include "partitions/cospi.hpp"
 #include <cmath>
 
@@ -155,8 +156,8 @@ uint64_t cospi_frame_bound(size_t fz_max, unsigned threads) noexcept {
         plan::mul_limits ml;
         ml.threads = threads;
         plan::mul_plan p;
-        if (plan::mul_query(n, n, false, ml, p).ok()) f = std::max(f, p.frame_bytes);
-        if (plan::mul_query(n, n, true, ml, p).ok()) f = std::max(f, p.frame_bytes);
+        if (plan::mul_query(n, n, false, ml, p).ok()) f = sbn4::max(f, p.frame_bytes);
+        if (plan::mul_query(n, n, true, ml, p).ok()) f = sbn4::max(f, p.frame_bytes);
     }
     return (8 * nmax * 8 + 8 * 63) + (5 * nmax * 8 + 5 * 63) + f;
 }

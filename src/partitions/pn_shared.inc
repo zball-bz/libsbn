@@ -30,7 +30,7 @@ int64_t exp_need_max(double xd, int64_t leps) noexcept {
     for (double t = t0 - 1; t <= t0 + 1; t += 1) {
         if (t < 1) continue;
         limb tw = limb(t);
-        k = std::max(k, fp::exp_need(fx{&tw, 1, 1}, leps));
+        k = sbn4::max(k, fp::exp_need(fx{&tw, 1, 1}, leps));
     }
     return k;
 }
@@ -124,8 +124,8 @@ template <bool M> bool phase_a(ctx<M> &c, shared &S, const pn_plan &p, unsigned 
                 if (kk <= plan::fp_inline_max) continue;
                 plan::fp_exp_plan ep;
                 const status st = plan::fp_exp_query(kk, false, plan::mul_limits{c.left(), width}, ep);
-                if (st.ok()) f = std::max(f, ep.frame_bytes);
-                else if (st.c == code::insufficient) f = std::max(f, st.needed);
+                if (st.ok()) f = sbn4::max(f, ep.frame_bytes);
+                else if (st.c == code::insufficient) f = sbn4::max(f, st.needed);
                 else return false;
             }
             c.sub(f);
