@@ -55,6 +55,21 @@ public:
         SBN4_INVARIANT(count <= SIZE_MAX / sizeof(T), "frame take count without overflow");
         return static_cast<T *>(take(count * sizeof(T), a));
     }
+    // Unchecked in native builds (SBN4_REQUIRE only in checked/asan): exclusively for S-tier core
+    // kernels wrapping a local stack/alloca buffer sized by their own exact formula (allocation-needs.md).
+    void *take_unchecked(size_t n, size_t alignment = 64) noexcept {
+        const size_t at = aligned(cursor_, uintptr_t(base_), alignment);
+        SBN4_REQUIRE(at <= bytes_ && n <= bytes_ - at, "frame take_unchecked within the claimed bytes");
+        cursor_ = at + n;
+        if (cursor_ > peak_) peak_ = cursor_;
+        SBN4_UNPOISON(base_ + at, n);
+        return base_ + at;
+    }
+    template <class T> T *take_unchecked(size_t count) noexcept {
+        constexpr size_t a = alignof(T) > 64 ? alignof(T) : 64;
+        SBN4_REQUIRE(count <= SIZE_MAX / sizeof(T), "frame take_unchecked count without overflow");
+        return static_cast<T *>(take_unchecked(count * sizeof(T), a));
+    }
     // A child range for a team worker or a nested claim. The child is independent:
     // the parent must not rewind below it while the child is in use.
     frame sub(size_t n, size_t alignment = 64) noexcept { return frame(take(n, alignment), n); }

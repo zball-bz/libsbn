@@ -16,7 +16,7 @@ using scratch = ::sbn4::frame;
 #define SBN4_U52_CAT0(a, b) a##b
 #define SBN4_U52_CAT(a, b) SBN4_U52_CAT0(a, b)
 #define SCRATCH(s) ::sbn4::frame_scope SBN4_U52_CAT(mark_, __LINE__)(*(s))
-#define SALLOC(s, T, n) (s)->template take<T>(n)
+#define SALLOC(s, T, n) (s)->template take_unchecked<T>(n)
 #include "core/u52/avx512/lane.hpp"
 #include "core/u52/mparam.hpp"
 #include "core/u52/avx512/canon.hpp"
@@ -74,7 +74,7 @@ void mullo_u52(limb *r, const limb *a, const limb *b, size_t n) noexcept {
     const size_t bytes = u52_scratch_bytes(n, n);
     frame space(__builtin_alloca_with_align(bytes, 512), bytes);
     const size_t v = u52_vec_count((n * 16 + 12) / 13) + 1;
-    auto *ax = space.take<sb_vec>(v), *bx = space.take<sb_vec>(v), *px = space.take<sb_vec>(2 * v);
+    auto *ax = space.take_unchecked<sb_vec>(v), *bx = space.take_unchecked<sb_vec>(v), *px = space.take_unchecked<sb_vec>(2 * v);
     const bool square = a == b;
     const size_t na = u52_from_u64(ax, a, n), nb = square ? na : u52_from_u64(bx, b, n);
     if (square) bx = ax;
@@ -147,7 +147,7 @@ void mul_u52(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noexce
     const size_t bytes = u52_scratch_bytes(an, bn);
     frame space(__builtin_alloca_with_align(bytes, 512), bytes);   // 64-byte aligned, on the stack
     const size_t va = u52_vec_count((an * 16 + 12) / 13) + 1, vb = u52_vec_count((bn * 16 + 12) / 13) + 1;
-    auto *ax = space.take<sb_vec>(va), *bx = space.take<sb_vec>(vb), *px = space.take<sb_vec>(va + vb);
+    auto *ax = space.take_unchecked<sb_vec>(va), *bx = space.take_unchecked<sb_vec>(vb), *px = space.take_unchecked<sb_vec>(va + vb);
     multiply_buffers(r, a, an, b, bn, ax, bx, px, va, vb, space);
 }
 
@@ -199,7 +199,7 @@ void mulmid_u52(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noe
     const bool signed_lanes = na >= MULMID_KARA_THRESHOLD && rn + G >= na;   // mulmid_dc's Karatsuba blocks
     const size_t bytes = signed_lanes || na > 1024 ? mulmid_u52_scratch_bytes(an, bn) : mulmid_u52_band_bytes(an, bn);
     frame f(__builtin_alloca_with_align(bytes, 512), bytes);   // 64-byte aligned, on the stack
-    auto *A = f.take<uint64_t>(na + 24), *B = f.take<uint64_t>(nb + 64), *R = f.take<uint64_t>(rn + G + 24);
+    auto *A = f.take_unchecked<uint64_t>(na + 24), *B = f.take_unchecked<uint64_t>(nb + 64), *R = f.take_unchecked<uint64_t>(rn + G + 24);
     const size_t len = an - bn + 1, s = 64 * (bn - 1) - 52 * (na - 1 - G);   // the window's bit in the band (below)
     // Fixed planned counts, leading zero digits included; front pads make the masked bases valid. B's front pad is
     // 16 digits: the row stream reads from 8 below the guard-shifted long side.
@@ -219,7 +219,7 @@ void mulmid_u52(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noe
         // Restrict rows, not the band: a block A[j .. j+m) pairs with B'[na-j-m .. nb+G-j) (B' = B - G); 512 rows
         // bound each raw signed coefficient below 2^63; canonical accumulation between blocks.
         const size_t count = rn + G;
-        auto *part = f.take<uint64_t>(count + 16);
+        auto *part = f.take_unchecked<uint64_t>(count + 16);
         std::memset(R, 0, (count + 2) * 8);
         for (size_t at = 0; at < na;) {
             const size_t m = sbn4::min(size_t(512), na - at);
@@ -240,7 +240,7 @@ void mulmid_u52(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noe
     // The window: bits [64 (bn-1), 64 an) of the product are bits [s, s + 64 len) of the band V (its digit 0 at bit
     // 52 (na-1-G) of the product), s = 64 (bn-1) - 52 (na-1-G) >= 96 (52 na < 64 bn + 52, s a multiple of 4).
     const size_t W = (52 * (rn + G + 2) + 63) / 64;
-    auto *V = f.take<uint64_t>(W + 8);
+    auto *V = f.take_unchecked<uint64_t>(W + 8);
     if (signed_lanes) u64_from_u52_canonneg(V, reinterpret_cast<sb_cpvec>(R), W);
     else u64_from_u52_canon(V, reinterpret_cast<sb_cpvec>(R), W);
     const size_t w0 = s / 64;

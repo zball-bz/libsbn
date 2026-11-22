@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// Release backstops (refactor R2, bench/runs/2026-11-11_backstops): frame::take checks its bound only in checked builds,
-// so in a release build an under-quote or an over-deep chain would write into whatever lies next. Each backstop here
-// must stop that at the first byte past its range, in every build, a forked child each (non-dumpable, gate::dies):
+// Release backstops (refactor R2, bench/runs/2026-11-11_backstops; hardened 2026-11-22): frame::take enforces bounds
+// and typed-count overflow via SBN4_INVARIANT in every build (S-tier local stack scratch uses frame::take_unchecked),
+// backed by guard pages against out-of-bounds writes past a taken slice. Each backstop here must stop violations in
+// every build, a forked child each (non-dumpable, gate::dies):
 // - A, the region: no access for 64 MiB after its value stack (/proc/self/maps shows it). A child that maps a page
 //   right after the stack where it can (it cannot while the guard is there) and then writes 4 KiB past what it took
 //   dies; so do a take past the end (checked builds stop at take's precondition) and a take that starts past it.
@@ -293,6 +294,14 @@ void retire_cases() {
     };
     CHECK(!gate::dies([&] { run_with(4096); }));
     CHECK_MSG(gate::dies([&] { run_with(8192); }), "cxx::run: a heap scratch frame past its bytes was not stopped");
+    // typed frame::take<uint64_t> multiplication overflow must abort in every build
+    CHECK_MSG(gate::dies([&] {
+                  alignas(64) uint8_t buf[128];
+                  frame f(buf, sizeof buf);
+                  const volatile size_t n = (SIZE_MAX / sizeof(uint64_t)) + 1;
+                  (void)f.take<uint64_t>(n);
+              }),
+              "frame::take<T>: count * sizeof(T) overflow was not stopped");
 }
 
 // ---- D: heap scratch under ASan ----
