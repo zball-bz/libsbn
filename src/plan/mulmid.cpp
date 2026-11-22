@@ -561,7 +561,7 @@ status mulmid_fresh(const exec &e, limb *r, const limb *a, size_t an, const limb
     // Below every route's first key the route is the S tier (route_rule, small_tier; no team below team_min_total):
     // its kernels, no rule.
     const mulmid_route &sr = tu.mulmid;
-    if (an < mulmid_first_key_min - 1 || (sr.key.count && uint64_t(an) + 1 < sbn4::min<uint64_t>(sr.first_key, team_min_total))) {
+    if (an < mulmid_first_key_min - 1 || (sr.key.count && uint64_t(an) + 1 < sbn4::algo::min<uint64_t>(sr.first_key, team_min_total))) {
         if (small_tier(an, bn, basecase_bound(tu)) == mulmid_tier::u52) core::mulmid_u52(r, a, an, b, bn);
         else core::mulmid_basecase(r, a, an, b, bn);
         return ok_status();

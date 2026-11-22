@@ -120,7 +120,7 @@ int blocks_of(int N) noexcept;
 // The burst method's chunks: from depth 0 until the rest is below B^-burst_stop(Wd), then the sinh series (measured
 // 2026-11-05 on this code, bench/runs/2026-11-05_exp_burst README 2: Wd / 128 ahead of Wd / 256 by 0.4-1.2 % and of
 // Wd / 64 by 1-2 % at 4102..32768)
-inline int64_t burst_stop(int64_t Wd) noexcept { return sbn4::max<int64_t>(1, Wd >> 7); }
+inline int64_t burst_stop(int64_t Wd) noexcept { return sbn4::algo::max<int64_t>(1, Wd >> 7); }
 // The burst's stop on a team of w >= 2 ranks (section 25): Ds << shift within Wd. The chunks run in parts, the rest's
 // series mostly on one rank (its scalar steps): deeper chunks pay there (the quote: a deeper stop only shortens the
 // series, and the chunks' bounds hold for every depth). Shifts measured 0 .. 3 at 4200, 16384, 65536 limbs on 8 and 16
@@ -140,9 +140,9 @@ inline int64_t burst_stop(int64_t Wd) noexcept { return sbn4::max<int64_t>(1, Wd
 #endif
 inline int64_t team_stop(int64_t Ds, int64_t Wd, unsigned w, int shift) noexcept {
 #ifdef EXP_FORK_TRACE
-    if (std::getenv("EXP_STOP_ALL")) return sbn4::min(Wd, Ds << shift);   // (measurement: a team's chunks on one rank too)
+    if (std::getenv("EXP_STOP_ALL")) return sbn4::algo::min(Wd, Ds << shift);   // (measurement: a team's chunks on one rank too)
 #endif
-    return w >= 2 ? sbn4::min(Wd, Ds << shift) : Ds;
+    return w >= 2 ? sbn4::algo::min(Wd, Ds << shift) : Ds;
 }
 inline int64_t team_stop(int64_t Ds, int64_t Wd, const exec &e, int shift) noexcept {
     return team_stop(Ds, Wd, e.team.t ? e.team.width : 1u, shift);
@@ -282,7 +282,7 @@ void fix_add(limb *a, int64_t n, int64_t at, const limb *v, int64_t nv, bool neg
 template <class Room, class Read, class Step>
 status readings(int64_t &D, int &jc, int J, int64_t Dend, int64_t Wd, Room &&room, Read &&read, Step &&step) noexcept {
     for (; jc < J && D < Dend; ++jc) {
-        const int64_t L = sbn4::min(D, Wd - 2 - D);
+        const int64_t L = sbn4::algo::min(D, Wd - 2 - D);
         if (L <= 0) break;
         limb *ub = room(D, L);
         int64_t un = 0;

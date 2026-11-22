@@ -73,7 +73,7 @@ namespace fp_parts {
 // bench/runs/2026-11-03_div): the head below a (its zeros) and the tail above it on the caller, a's limbs by
 // exec_rsub_on and the head's borrow carried into them (a - r and a borrow in: a borrow out of one of the two at most).
 limb sub_from_on(const exec &e, limb *r, const limb *a, int64_t na, int64_t j0, int64_t len) noexcept {
-    const int64_t i0 = sbn4::clamp<int64_t>(-j0, 0, len), i1 = sbn4::clamp<int64_t>(na - j0, i0, len);   // a: r[i0 .. i1)
+    const int64_t i0 = sbn4::algo::clamp<int64_t>(-j0, 0, len), i1 = sbn4::algo::clamp<int64_t>(na - j0, i0, len);   // a: r[i0 .. i1)
     if (!e.team.t || i1 - i0 < int64_t(exec_copy_min)) return sub_from(r, a, na, j0, len);
     limb borrow = sub_from(r, a, na, j0, i0);
     const limb bm = exec_rsub_on(e, r + i0, a + (j0 + i0), size_t(i1 - i0));
@@ -434,7 +434,7 @@ status fp_div_query(int64_t k, int64_t nb, const mul_limits &lim, fp_plan &p, co
 fxr fp_div_execute(const fp_plan &p, const exec &e, limb *z, const fx &a, const fx &b, const tuning &tu) noexcept {
     if (p.k <= 0) return {0, 0};
     if (fp_method(p.method) == fp_method::s_kernel) return sbn4_fp_div(z, &a, &b, 64 * (a.e - b.e + 1 - p.k) + 2);
-    SBN4_REQUIRE(sbn4::min<int64_t>(fp::len(b.ns), p.k + 2) == p.kb, "fp div: b of the plan's limbs");
+    SBN4_REQUIRE(sbn4::algo::min<int64_t>(fp::len(b.ns), p.k + 2) == p.kb, "fp div: b of the plan's limbs");
     if (fp_method(p.method) == fp_method::short_div) return fp_div_short(z, a, b, p.k);
     fxr out{};
     const status st = div_run(e, out, z, a, b, p.k, fp_method(p.method), tu);
@@ -516,7 +516,7 @@ status fp_sqrt_query(int64_t k, int64_t nx, const mul_limits &lim, fp_plan &p, c
 fxr fp_sqrt_execute(const fp_plan &p, const exec &e, limb *z, const fx &x, const tuning &tu) noexcept {
     if (p.k <= 0) return {0, 0};
     if (fp_method(p.method) == fp_method::s_kernel) return sbn4_fp_sqrt(z, &x, 64 * (((x.e + 1) >> 1) - p.k) + 2);
-    SBN4_REQUIRE(sbn4::min<int64_t>(fp::len(x.ns), (p.k + 6) / 2 + 3) == p.kb, "fp sqrt: x of the plan's limbs");
+    SBN4_REQUIRE(sbn4::algo::min<int64_t>(fp::len(x.ns), (p.k + 6) / 2 + 3) == p.kb, "fp sqrt: x of the plan's limbs");
     fxr out{};
     const status st = fp_method(p.method) == fp_method::km_root      ? sqrt_ext_run(e, out, z, x, p.k, tu)
                       : fp_method(p.method) == fp_method::short_root ? sqrt_short_run(e, out, z, x, p.k, tu)

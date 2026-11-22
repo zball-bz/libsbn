@@ -58,16 +58,16 @@ void shape_of(unsigned n, int64_t k, shape &S) noexcept {
     }
     for (unsigned j = 0; j < n; ++j) S.omega[j] = j == 0 ? 8 : std::lround(16 * std::log2(double(S.N[j])));
     S.L = k + 8;
-    S.wmax = sbn4::min<int64_t>(64 * plan::fp_trig_basis_wfac * (k + 2), plan::fp_exp_basis_wcap);
+    S.wmax = sbn4::algo::min<int64_t>(64 * plan::fp_trig_basis_wfac * (k + 2), plan::fp_exp_basis_wcap);
     // the levels: exp's (series/exp_basis.cpp shape_of; docs/proofs/fp-exp.md 22), within the residuals' limbs
     double lo = 0;
     for (unsigned j = 0; j < n; ++j) lo += std::log2(double(S.omega[j]));
     double sm = double(n) * std::log2(16.0 * double(S.wmax) / std::sqrt(double(n))) - lo + 32;
-    sm = sbn4::min(sm, 64.0 * 22 - 128);
+    sm = sbn4::algo::min(sm, 64.0 * 22 - 128);
     const int64_t st = plan::fp_exp_basis_step;
-    S.levels = uint32_t(sbn4::max<int64_t>(1, (int64_t(std::ceil(sm)) + st - 1) / st));
+    S.levels = uint32_t(sbn4::algo::max<int64_t>(1, (int64_t(std::ceil(sm)) + st - 1) / st));
     S.sigma_max = int64_t(S.levels) * st;
-    S.wl = sbn4::min<int64_t>(S.L, (S.sigma_max + 127) / 64 + 2);
+    S.wl = sbn4::algo::min<int64_t>(S.L, (S.sigma_max + 127) / 64 + 2);
 }
 // the build's own buffers (bytes): U, E, the vectors and their Gram-Schmidt, mu, Bn
 uint64_t own_bytes(unsigned n, int64_t wl) noexcept {
@@ -85,7 +85,7 @@ status trig_basis_query(unsigned n, int64_t k, const series_limits &lim, trig_ba
     shape S;
     shape_of(n, k, S);
     p.n = n, p.k = k, p.L = S.L, p.wmax = S.wmax, p.levels = S.levels;
-    p.threads = sbn4::max(lim.threads, 1u);
+    p.threads = sbn4::algo::max(lim.threads, 1u);
     p.bytes = plan::fp_exp_basis_bytes(n, S.L, S.levels);
     const uint64_t ab = plan::fp_trig_angle_bytes(S.L, p.threads);
     if (ab == ~uint64_t(0)) return unsupported(spec::limit_trig_basis_limbs.id, uint64_t(k), uint64_t(plan::fp_trig_kmax()));

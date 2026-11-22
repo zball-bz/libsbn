@@ -9,7 +9,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace sbn4 {
+namespace sbn4::algo {
 
 template <class T> constexpr const T &min(const T &a, const T &b) noexcept { return b < a ? b : a; }
 
@@ -119,11 +119,11 @@ constexpr T gcd(T a, T b) noexcept {
     return T(x);
 }
 
-namespace algo_detail {
+namespace detail {
 
 template <class It> constexpr void reverse(It first, It last) noexcept {
     while (first < last && first < --last) {
-        sbn4::swap(*first, *last);
+        sbn4::algo::swap(*first, *last);
         ++first;
     }
 }
@@ -167,7 +167,7 @@ template <class It, class Comp> void heap_sort(It first, It last, Comp &comp) {
     const ptrdiff_t n = last - first;
     for (ptrdiff_t i = n / 2 - 1; i >= 0; --i) sift_down(first, n, i, comp);
     for (ptrdiff_t i = n - 1; i > 0; --i) {
-        sbn4::swap(first[0], first[i]);
+        sbn4::algo::swap(first[0], first[i]);
         sift_down(first, i, 0, comp);
     }
 }
@@ -182,16 +182,16 @@ template <class It, class Comp> void intro_sort(It first, It last, int depth, Co
         const It mid = first + (last - first) / 2;
         const It end = last - 1;
         // Median-of-three into *mid, then Hoare partition around pivot.
-        if (comp(*mid, *first)) sbn4::swap(*mid, *first);
-        if (comp(*end, *first)) sbn4::swap(*end, *first);
-        if (comp(*end, *mid)) sbn4::swap(*end, *mid);
+        if (comp(*mid, *first)) sbn4::algo::swap(*mid, *first);
+        if (comp(*end, *first)) sbn4::algo::swap(*end, *first);
+        if (comp(*end, *mid)) sbn4::algo::swap(*end, *mid);
         const auto pivot = *mid;
         It i = first, j = end;
         while (true) {
             while (comp(*i, pivot)) ++i;
             while (comp(pivot, *j)) --j;
             if (i >= j) break;
-            sbn4::swap(*i, *j);
+            sbn4::algo::swap(*i, *j);
             ++i;
             --j;
         }
@@ -211,18 +211,18 @@ template <class It, class Comp> void intro_sort(It first, It last, int depth, Co
 template <class It, class Comp> void inplace_merge(It first, It mid, It last, Comp &comp) {
     if (first == mid || mid == last) return;
     if (last - first == 2) {
-        if (comp(*(first + 1), *first)) sbn4::swap(*first, *(first + 1));
+        if (comp(*(first + 1), *first)) sbn4::algo::swap(*first, *(first + 1));
         return;
     }
     if (mid - first >= last - mid) {
         const It m1 = first + (mid - first) / 2;
-        const It m2 = sbn4::lower_bound(mid, last, *m1, comp);
+        const It m2 = sbn4::algo::lower_bound(mid, last, *m1, comp);
         const It m3 = rotate(m1, mid, m2);
         inplace_merge(first, m1, m3, comp);
         inplace_merge(m3 + 1, m2, last, comp);
     } else {
         const It m2 = mid + (last - mid) / 2;
-        const It m1 = sbn4::upper_bound(first, mid, *m2, comp);
+        const It m1 = sbn4::algo::upper_bound(first, mid, *m2, comp);
         const It m3 = rotate(m1, mid, m2 + 1);
         inplace_merge(first, m1, m3 - 1, comp);
         inplace_merge(m3, m2 + 1, last, comp);
@@ -241,14 +241,14 @@ template <class It, class Comp> void stable_sort_impl(It first, It last, Comp &c
     if (comp(*mid, *(mid - 1))) inplace_merge(first, mid, last, comp);
 }
 
-}  // namespace algo_detail
+}  // namespace detail
 
 template <class It, class Comp> void sort(It first, It last, Comp comp) {
     const ptrdiff_t n = last - first;
     if (n <= 1) return;
     int depth = 0;
     for (ptrdiff_t k = n; k > 1; k >>= 1) depth += 2;
-    algo_detail::intro_sort(first, last, depth, comp);
+    detail::intro_sort(first, last, depth, comp);
 }
 
 template <class It> void sort(It first, It last) {
@@ -257,11 +257,11 @@ template <class It> void sort(It first, It last) {
 
 template <class It, class Comp> void stable_sort(It first, It last, Comp comp) {
     if (last - first <= 1) return;
-    algo_detail::stable_sort_impl(first, last, comp);
+    detail::stable_sort_impl(first, last, comp);
 }
 
 template <class It> void stable_sort(It first, It last) {
     stable_sort(first, last, [](const auto &a, const auto &b) { return a < b; });
 }
 
-}  // namespace sbn4
+}  // namespace sbn4::algo

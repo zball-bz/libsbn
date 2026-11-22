@@ -15,7 +15,7 @@ struct lin_job {
 };
 void lin_part(void *p, unsigned rank, unsigned) {
     auto &j = *static_cast<lin_job *>(p);
-    const size_t lo = sbn4::min(j.n, rank * j.part), hi = sbn4::min(j.n, lo + j.part);
+    const size_t lo = sbn4::algo::min(j.n, rank * j.part), hi = sbn4::algo::min(j.n, lo + j.part);
     limb c = 0;
     switch (j.op) {
         case 0: c = core::add_n(j.r + lo, j.r + lo, j.b + lo, hi - lo); break;
@@ -32,7 +32,7 @@ void lin_part(void *p, unsigned rank, unsigned) {
 }
 // The parts on the team; false (nothing done) below its length or without one.
 bool lin_run(const exec &e, lin_job &j) noexcept {
-    const unsigned w = e.team.t ? sbn4::min(e.team.width, exec_copy_width) : 1u;
+    const unsigned w = e.team.t ? sbn4::algo::min(e.team.width, exec_copy_width) : 1u;
     if (j.n < exec_copy_min || w < 2) return false;
     j.part = ((j.n + w - 1) / w + 7) & ~size_t(7);
     team_run(team_part(e.team, 0, w), lin_part, &j);
@@ -48,7 +48,7 @@ limb exec_add_on(const exec &e, limb *r, size_t rn, const limb *b, size_t bn) no
         cy = bn ? core::add_n(r, r, b, bn) : 0;
     } else
         for (size_t k = 0, lo = 0; lo < bn; ++k, lo += j.part)
-            cy = j.out[k] + (cy ? core::add_1(r + lo, sbn4::min(j.part, bn - lo), cy) : 0);
+            cy = j.out[k] + (cy ? core::add_1(r + lo, sbn4::algo::min(j.part, bn - lo), cy) : 0);
     return cy && rn > bn ? core::add_1(r + bn, rn - bn, cy) : cy;
 }
 
@@ -59,7 +59,7 @@ limb exec_sub_on(const exec &e, limb *r, size_t rn, const limb *b, size_t bn) no
         bw = bn ? core::sub_n(r, r, b, bn) : 0;
     } else
         for (size_t k = 0, lo = 0; lo < bn; ++k, lo += j.part)
-            bw = j.out[k] + (bw ? core::sub_1(r + lo, sbn4::min(j.part, bn - lo), bw) : 0);
+            bw = j.out[k] + (bw ? core::sub_1(r + lo, sbn4::algo::min(j.part, bn - lo), bw) : 0);
     return bw && rn > bn ? core::sub_1(r + bn, rn - bn, bw) : bw;
 }
 
@@ -68,7 +68,7 @@ limb exec_rsub_on(const exec &e, limb *r, const limb *b, size_t n) noexcept {
     if (!lin_run(e, j)) return n ? core::sub_n(r, b, r, n) : 0;
     limb bw = 0;
     for (size_t k = 0, lo = 0; lo < n; ++k, lo += j.part)
-        bw = j.out[k] + (bw ? core::sub_1(r + lo, sbn4::min(j.part, n - lo), bw) : 0);
+        bw = j.out[k] + (bw ? core::sub_1(r + lo, sbn4::algo::min(j.part, n - lo), bw) : 0);
     return bw;
 }
 

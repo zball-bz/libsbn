@@ -126,8 +126,8 @@ using poly_ring = detail::bucket_ring<poly_entry, 8192>;
 // rank. A short window has a short segment, possibly with big primes and their bucket blocks, so its frame can exceed
 // a whole one's: the quote takes the larger of the last two windows' (whole windows' frames grow with their end).
 constexpr uint64_t prepare_window = uint64_t(1) << 20;
-uint64_t window_lo(uint64_t k) noexcept { return sbn4::max<uint64_t>(2, k * prepare_window); }
-uint64_t window_hi(uint64_t k, uint64_t end) noexcept { return sbn4::min(end, (k + 1) * prepare_window); }
+uint64_t window_lo(uint64_t k) noexcept { return sbn4::algo::max<uint64_t>(2, k * prepare_window); }
+uint64_t window_hi(uint64_t k, uint64_t end) noexcept { return sbn4::algo::min(end, (k + 1) * prepare_window); }
 uint64_t window_frame(uint64_t a, uint64_t b) noexcept {
     prime_sieve_plan ps{};
     prime_sieve_query(a, b, prime_limits{}, ps);
@@ -163,25 +163,25 @@ status poly_sieve_query(const poly_sieve_spec &s, const poly_sieve_limits &lim, 
         if (!magnitude_ok(g, K)) return limit(poly_limit_magnitude);
         if (!monotone(g, s.k0, K)) return limit(poly_limit_monotone);
         const i128 a = eval(g, s.k0), b = eval(g, K);
-        if (sbn4::min(a, b) < 1) return limit(poly_limit_positive);
-        p.largest[i] = uint64_t(sbn4::max(a, b));
+        if (sbn4::algo::min(a, b) < 1) return limit(poly_limit_positive);
+        p.largest[i] = uint64_t(sbn4::algo::max(a, b));
         const uint64_t full = isqrt(p.largest[i]);
-        p.form_bound[i] = s.bound ? sbn4::min(s.bound, full) : full;
-        p.prime_bound = sbn4::max(p.prime_bound, p.form_bound[i]);
+        p.form_bound[i] = s.bound ? sbn4::algo::min(s.bound, full) : full;
+        p.prime_bound = sbn4::algo::max(p.prime_bound, p.form_bound[i]);
         p.roots_per_prime += f.degree;
-        p.cap = sbn4::max(p.cap, omega_cap(p.largest[i], p.form_bound[i]));
+        p.cap = sbn4::algo::max(p.cap, omega_cap(p.largest[i], p.form_bound[i]));
     }
-    p.cap = sbn4::max(p.cap, 1u);
+    p.cap = sbn4::algo::max(p.cap, 1u);
     p.record_bytes = uint32_t((((9 + p.cap + 3) & ~3u) + 4 * p.cap + 7) & ~7u);
     p.table_primes = p.prime_bound >= 2 ? prime_count_upper(p.prime_bound) : 0;
     // a chunk's records within 256 KiB (L2)
     const uint64_t term_bytes = uint64_t(p.count) * p.record_bytes;
-    p.chunk_terms = sbn4::min(pow2_at_most(sbn4::clamp<uint64_t>((256 << 10) / term_bytes, 64, 1 << 16)),
+    p.chunk_terms = sbn4::algo::min(pow2_at_most(sbn4::algo::clamp<uint64_t>((256 << 10) / term_bytes, 64, 1 << 16)),
                              pow2_at_least(s.k1 - s.k0));
     p.log2_chunk = uint32_t(__builtin_ctzll(p.chunk_terms));
     // 2 always crosses chunks in the loop (its hits strip a power of two: the buckets' hits divide by an odd prime's
     // inverse; a range of one term has chunks of one)
-    p.small_max = sbn4::min(p.prime_bound, sbn4::max<uint64_t>(p.chunk_terms, 2));
+    p.small_max = sbn4::algo::min(p.prime_bound, sbn4::algo::max<uint64_t>(p.chunk_terms, 2));
     const uint64_t small_room = p.prime_bound >= 2 ? prime_count_upper(p.small_max) : 0;
     if (p.prime_bound > p.small_max) {
         p.ring_slots = pow2_at_least(p.prime_bound / p.chunk_terms + 2);
@@ -192,21 +192,21 @@ status poly_sieve_query(const poly_sieve_spec &s, const poly_sieve_limits &lim, 
                      align64(small_room * p.roots_per_prime * 4) +
                      (p.ring_slots ? poly_ring::frame_bytes(p.ring_slots, p.pool_blocks) : 0) + 4 * 64;
     // ranks: a part holds a few chunks and outweighs its start (a residue per big root)
-    p.rank_terms = sbn4::max<uint64_t>(4 * p.chunk_terms, 2 * p.table_primes * p.roots_per_prime);
+    p.rank_terms = sbn4::algo::max<uint64_t>(4 * p.chunk_terms, 2 * p.table_primes * p.roots_per_prime);
     const uint64_t span = s.k1 - s.k0;
-    unsigned w = sbn4::max(1u, sbn4::min(lim.threads, 64u));
-    if (span / p.rank_terms < w) w = unsigned(sbn4::max<uint64_t>(1, span / p.rank_terms));
+    unsigned w = sbn4::algo::max(1u, sbn4::algo::min(lim.threads, 64u));
+    if (span / p.rank_terms < w) w = unsigned(sbn4::algo::max<uint64_t>(1, span / p.rank_terms));
     // prepare: per rank a prime sieve frame for a window and the window's primes
     uint64_t prepare_rank = 0;
     if (p.prime_bound >= 2) {
         const uint64_t end = p.prime_bound + 1, nw = ceil_div(end, prepare_window);
         uint64_t fb = window_frame(window_lo(nw - 1), window_hi(nw - 1, end));
-        if (nw >= 2) fb = sbn4::max(fb, window_frame(window_lo(nw - 2), window_hi(nw - 2, end)));
+        if (nw >= 2) fb = sbn4::algo::max(fb, window_frame(window_lo(nw - 2), window_hi(nw - 2, end)));
         prepare_rank = align64(fb) + align64((prime_count_upper(prepare_window) + 64) * 8) + 128;
     }
     // The budget ladder (contract 05): the width above, then fewer ranks, the widest whose need fits; the need of a
     // width: the table and the larger of prepare's and the run's frames (prepare runs first, the table then held)
-    const uint64_t per_rank = sbn4::max(align64(p.cursor_bytes), prepare_rank);
+    const uint64_t per_rank = sbn4::algo::max(align64(p.cursor_bytes), prepare_rank);
     const uint64_t one = p.table_bytes + per_rank + 64;
     if (lim.memory_bytes && p.table_bytes + w * per_rank + 64 > lim.memory_bytes) {
         if (one > lim.memory_bytes) {
@@ -215,7 +215,7 @@ status poly_sieve_query(const poly_sieve_spec &s, const poly_sieve_limits &lim, 
             st.needed = one, st.limit = lim.memory_bytes;
             return st;
         }
-        w = unsigned(sbn4::min<uint64_t>(w - 1, (lim.memory_bytes - p.table_bytes - 64) / per_rank));
+        w = unsigned(sbn4::algo::min<uint64_t>(w - 1, (lim.memory_bytes - p.table_bytes - 64) / per_rank));
     }
     p.width = w;
     p.frame_bytes = w * align64(p.cursor_bytes) + 64;
@@ -296,7 +296,7 @@ poly_roots poly_sieve_prepare(const poly_sieve_plan &p, const exec &e, void *sto
     h.identity = identity(p);
     if (p.prime_bound < 2) return {storage};
     frame_scope scope(e.stack);
-    const unsigned width = sbn4::max(1u, sbn4::min<unsigned>(p.width, e.team.t ? e.team.width : 1));
+    const unsigned width = sbn4::algo::max(1u, sbn4::algo::min<unsigned>(p.width, e.team.t ? e.team.width : 1));
     prepare_job j{};
     j.plan = &p, j.table = t, j.width = width;
     j.part = (p.prepare_bytes - 64) / p.width;
@@ -418,7 +418,7 @@ poly_cursor *poly_cursor_open(const poly_sieve_plan &p, poly_roots roots, uint64
 
 bool poly_cursor_next(poly_cursor *c, poly_chunk &out) noexcept {
     if (c->pos >= c->to) return false;
-    const uint32_t n = uint32_t(sbn4::min(c->chunk, c->to - c->pos));
+    const uint32_t n = uint32_t(sbn4::algo::min(c->chunk, c->to - c->pos));
     const uint32_t count = c->count, rb = c->rb, R = c->R;
     const uint64_t term = uint64_t(count) * rb;
     const unsigned prime_at = (9 + c->cap + 3) & ~3u;
@@ -501,12 +501,12 @@ void run_rank(void *ctx, unsigned r, unsigned) {
 
 void poly_sieve_run(const poly_sieve_plan &p, poly_roots roots, const exec &e, poly_chunk_fn fn, void *ctx) noexcept {
     frame_scope scope(e.stack);
-    const unsigned width = sbn4::max(1u, sbn4::min<unsigned>(p.width, e.team.t ? e.team.width : 1));
+    const unsigned width = sbn4::algo::max(1u, sbn4::algo::min<unsigned>(p.width, e.team.t ? e.team.width : 1));
     run_job j{&p, roots, static_cast<uint8_t *>(e.stack.take(width * align64(p.cursor_bytes), 64)), fn, ctx, {}};
     // parts on chunk boundaries from k0
     const uint64_t chunks = ceil_div(p.k1 - p.k0, p.chunk_terms);
     for (unsigned r = 0; r <= width; ++r)
-        j.lo[r] = r == width ? p.k1 : sbn4::min(p.k1, p.k0 + uint64_t(u128(chunks) * r / width) * p.chunk_terms);
+        j.lo[r] = r == width ? p.k1 : sbn4::algo::min(p.k1, p.k0 + uint64_t(u128(chunks) * r / width) * p.chunk_terms);
     if (width == 1) run_rank(&j, 0, 0);
     else team_run(team_part(e.team, 0, width), run_rank, &j);
 }

@@ -63,8 +63,8 @@ void bs_rf(bctx &B, typename R::T &T, val &Q, uint64_t a, uint64_t b, int64_t tr
     if (b - a == 1) return R::single(B, T, Q, a);
     const unsigned i = 63 - unsigned(__builtin_clzll(b - a - 1));
     const uint64_t m = a + (uint64_t(1) << i), nl = m - a, nr = b - m;
-    const int64_t q = qb(nr, B.N), tr = sbn4::min(c.g.cap + 2, q + limbs_of_bits(B.sb * int64_t(nr)) + R::tl_extra(B));
-    const int64_t qr = sbn4::min(c.g.cap + 2, q + 1);
+    const int64_t q = qb(nr, B.N), tr = sbn4::algo::min(c.g.cap + 2, q + limbs_of_bits(B.sb * int64_t(nr)) + R::tl_extra(B));
+    const int64_t qr = sbn4::algo::min(c.g.cap + 2, q + 1);
     typename R::T TR = R::rooms(B.top, tr);
     val QR{B.top + R::NT * tr, 0, 0};
     B.top += R::NT * tr + qr;
@@ -98,8 +98,8 @@ void bs(bctx &B, typename R::T &T, val &Q, uint64_t a, uint64_t b, int64_t troom
     if (b - a == 1) return R::single(B, T, Q, a);
     const unsigned i = 63 - unsigned(__builtin_clzll(b - a - 1));
     const uint64_t m = a + (uint64_t(1) << i), nl = m - a;
-    const int64_t q = qb(nl, B.N), tl = sbn4::min(c.g.cap + 2, q + limbs_of_bits(B.sb * int64_t(nl)) + R::tl_extra(B));
-    const int64_t ql = sbn4::min(c.g.cap + 2, q + 1);
+    const int64_t q = qb(nl, B.N), tl = sbn4::algo::min(c.g.cap + 2, q + limbs_of_bits(B.sb * int64_t(nl)) + R::tl_extra(B));
+    const int64_t ql = sbn4::algo::min(c.g.cap + 2, q + 1);
     typename R::T TL = R::rooms(B.top, tl);
     val QL{B.top + R::NT * tl, 0, 0};
     B.top += R::NT * tl + ql;

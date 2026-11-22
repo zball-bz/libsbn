@@ -77,7 +77,7 @@ inline size_t integer_limbs(const base_info &b, uint64_t fragments) noexcept {
 }
 // Limbs of P(m) = odd^(64 m) (its top limb may be zero).
 inline size_t power_limbs(const base_info &b, uint64_t fragments) noexcept {
-    return sbn4::max<size_t>(1, limbs_for_bits(power_bits(b.odd_bound, fragments * fragment_digits)));
+    return sbn4::algo::max<size_t>(1, limbs_for_bits(power_bits(b.odd_bound, fragments * fragment_digits)));
 }
 
 // 64 bits of m[0..count) starting at the signed bit index `bit`; bits outside the limbs are zero.

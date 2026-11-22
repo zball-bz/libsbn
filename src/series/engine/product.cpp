@@ -68,7 +68,7 @@ void product(ctx &c, value &dst, uint64_t dst_room, const value &x, const value 
     const uint64_t padded = uint64_t(s.an) + s.bn;
     if (!c.e) {
         c.need_scratch(plan::slot_room_bytes(s) + (dst_room < padded ? align64(padded * 8) : 0));
-        c.stack = sbn4::max(c.stack, s.need.stack);
+        c.stack = sbn4::algo::max(c.stack, s.need.stack);
         dst.n = x.n + y.n;
         return;
     }

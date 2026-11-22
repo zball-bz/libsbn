@@ -524,7 +524,7 @@ estimate pow_estimate(const bx &x, const bx &y) {
     // log2(ry |log x| + |y| rx / |x|) from the two terms' logs (mags: no clamp below 2^-1000)
     const double t1 = mag_log2(y.r) + std::log2(std::fabs(std::log(std::fabs(xd)))),
                  t2 = std::log2(std::fabs(yd)) + mag_log2(x.r) - std::log2(std::fabs(xd));
-    const double tm = sbn4::max(t1, t2), lw = tm + std::log2(1 + std::exp2(sbn4::min(t1, t2) - tm));
+    const double tm = sbn4::algo::max(t1, t2), lw = tm + std::log2(1 + std::exp2(sbn4::algo::min(t1, t2) - tm));
     return estimate{tb, std::isfinite(lw) ? bits_of(l + lw, no_top) : no_top};
 }
 

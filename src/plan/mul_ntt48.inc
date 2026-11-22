@@ -14,7 +14,7 @@ uint64_t ntt48_frame(const ntt48_plan &p) noexcept {
     const uint64_t ring = ntt48_frame_takes(p);
     if (!p.ring) return ring;
     const size_t k = p.an + p.bn - ntt48_ring_limbs(p);
-    return sbn4::max(ring, mullo_need(p.an, p.bn, k, p.square, mul_rule{&default_tuning(), 1, false}).frame);
+    return sbn4::algo::max(ring, mullo_need(p.an, p.bn, k, p.square, mul_rule{&default_tuning(), 1, false}).frame);
 }
 
 // Fold-back (2026-10-23): the prime count of the measured fold table at this total, 0 for none.

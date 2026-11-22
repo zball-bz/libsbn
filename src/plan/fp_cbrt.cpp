@@ -34,10 +34,10 @@ cbrt_bufs cbrt_sizes(const int64_t *ns, int L) noexcept {
     cbrt_bufs s{ns[L - 1], 0, 0, 0, 0};
     for (int j = 1; j <= L; ++j) {
         const int64_t n = ns[j - 1], np = ns[j];
-        s.q2 = sbn4::max(s.q2, 2 * n);
-        s.q3 = sbn4::max(s.q3, n + np + 3);
-        s.r = sbn4::max(s.r, np + 5);
-        s.d = sbn4::max(s.d, np - n + 5);
+        s.q2 = sbn4::algo::max(s.q2, 2 * n);
+        s.q3 = sbn4::algo::max(s.q3, n + np + 3);
+        s.r = sbn4::algo::max(s.r, np + 5);
+        s.d = sbn4::algo::max(s.d, np - n + 5);
     }
     return s;
 }
@@ -58,7 +58,7 @@ status cbrt_quote(const int64_t *ns, int L, const mul_limits &rest, uint64_t &by
         for (const int64_t m2 : {2 * n, 2 * n - 1}) {
             fp_plan b{}, c{};
             if (m2 == 2 * n || m2 < np + 3)   // (even n': both windows n' + 3, one query; contract 05 "一次规划")
-                q.add(fp_mul_query(fp::mulshape{np + 3, sbn4::min(m2, np + 3), n, true}, false, rest, b, tu), b.frame_bytes);
+                q.add(fp_mul_query(fp::mulshape{np + 3, sbn4::algo::min(m2, np + 3), n, true}, false, rest, b, tu), b.frame_bytes);
             q.add(fp_div_query(np - n + 5, m2, rest, c, tu), c.frame_bytes);
         }
     }

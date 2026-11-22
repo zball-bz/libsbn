@@ -135,8 +135,8 @@ void ring_sub_at(const exec &e, limb *x, size_t c, size_t off, const limb *y, si
 }
 // a (n limbs, in place) mod B^c - 1: its length then, at most c.
 size_t ring_fold(const exec &e, limb *a, size_t n, size_t c) noexcept {
-    for (size_t off = c; off < n; off += c) ring_add(e, a, a + off, sbn4::min(c, n - off), c);
-    return sbn4::min(n, c);
+    for (size_t off = c; off < n; off += c) ring_add(e, a, a + off, sbn4::algo::min(c, n - off), c);
+    return sbn4::algo::min(n, c);
 }
 
 // The no-op observer (the GCD and the extended GCD) and the Jacobi state's.

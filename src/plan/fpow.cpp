@@ -62,7 +62,7 @@ struct run_ctx {
 
 // a piece's grid: g, but finer where the piece would take fewer than k + 1 limbs (its quoted sizes are k + 1 .. k + 3)
 int64_t piece_grid(const run_ctx &r, int64_t top, int64_t g) noexcept {
-    const int64_t gg = sbn4::min(g, top - (r.k + 1));
+    const int64_t gg = sbn4::algo::min(g, top - (r.k + 1));
     SBN4_INVARIANT(top - gg <= r.k + GUARD + 1, "fp root: a piece within the quoted limbs");
     return gg;
 }
@@ -175,7 +175,7 @@ fxr newton_run(run_ctx &r, limb *z, const fx &s, uint64_t n, bool neg, limb *con
         const fx U = mul_rel(r, b[5], sf, T, pe, false, fa, fb);
         if (!r.st.ok()) return fxr{0, 0};
         // D = 1 - U exactly (|D| < 2^(lg - pprev + 2))
-        const int64_t gu = sbn4::min<int64_t>(0, U.e - int64_t(fp::len(U.ns)));
+        const int64_t gu = sbn4::algo::min<int64_t>(0, U.e - int64_t(fp::len(U.ns)));
         const fx D = of(b[6], sbn4_fp_sub(b[6], &ONE, &U, 64 * gu));
         if (!fp::len(D.ns)) continue;   // (converged)
         // V = y D within 2^(ty - pe): inline at that leps (the product as short as the actual D allows); above the inline
@@ -218,7 +218,7 @@ status newton_pieces(int64_t k, uint64_t n, unsigned threads, const tuning &tu, 
         for (int64_t kk = shape_lo(q); kk <= shape_hi(q); ++kk) {
             const status st = fp_mul_query(fp::mulshape{kk, kk, kk, false}, sq, lim, p, tu);
             if (!st.ok()) return st;
-            bytes = sbn4::max<uint64_t>(bytes, p.frame_bytes);
+            bytes = sbn4::algo::max<uint64_t>(bytes, p.frame_bytes);
         }
         return ok_status();
     };
@@ -232,7 +232,7 @@ status newton_pieces(int64_t k, uint64_t n, unsigned threads, const tuning &tu, 
     for (int64_t kk = k; kk <= k + 2; ++kk) {
         const status st = fp_inv_query(kk, k + 3, lim, p, tu);
         if (!st.ok()) return st;
-        bytes = sbn4::max<uint64_t>(bytes, p.frame_bytes);
+        bytes = sbn4::algo::max<uint64_t>(bytes, p.frame_bytes);
     }
     return ok_status();
 }
@@ -244,7 +244,7 @@ status pieces(fp_root_route rt, int64_t k, uint64_t n, unsigned threads, const t
     const int64_t N = k + GUARD;
     bytes = 0;
     auto take = [&](const status &st, uint64_t b) -> status {
-        if (st.ok()) bytes = sbn4::max(bytes, b);
+        if (st.ok()) bytes = sbn4::algo::max(bytes, b);
         return st;
     };
     if (rt == fp_root_route::copy) return ok_status();
@@ -314,7 +314,7 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, uint64_t n,
 
 }  // namespace
 
-int64_t fp_root_kmax() noexcept { return sbn4::min(fp_exp_kmax(false), fp_log_kmax()) - GUARD - 2; }
+int64_t fp_root_kmax() noexcept { return sbn4::algo::min(fp_exp_kmax(false), fp_log_kmax()) - GUARD - 2; }
 int64_t fp_root_newton_kmax() noexcept { return fp_exp_kmax(false) - GUARD - 2; }
 
 // Newton where it was measured faster than exp / log (pinned, CPU 3, 4.55 GHz, 2026-11-06, bench/runs/2026-11-06_pow/
@@ -457,7 +457,7 @@ fxr exp_log_pow(run_ctx &r, limb *z, const fx &s, const fx &y, int64_t ye, bool 
     SBN4_INVARIANT(W.e <= 1, "fp pow: |y log x| below 2^64 within the format");
     if (W.e == 1 && W.d[nW - 1] >= (limb(1) << 40)) {
         const double c = 1.0 / (64.0 * 0.6931471805599453);
-        J = sbn4::max<int64_t>(0, int64_t(double(W.d[nW - 1]) * c) - (int64_t(1) << 15));
+        J = sbn4::algo::max<int64_t>(0, int64_t(double(W.d[nW - 1]) * c) - (int64_t(1) << 15));
         fxr o2{0, 0};
         ROOT_OK(fp_log_call(r.e, o2, b[1], TWO, 64 * (fp::log_top(TWO) - (M + 2)) + 2, r.tu, r.bs));
         if (!r.st.ok()) return fxr{0, 0};
@@ -497,7 +497,7 @@ status pow_pieces(fp_pow_route rt, int64_t k, int64_t ye, unsigned threads, cons
     const mul_limits lim{0, threads};
     bytes = 0;
     auto take = [&](const status &st, uint64_t b) -> status {
-        if (st.ok()) bytes = sbn4::max(bytes, b);
+        if (st.ok()) bytes = sbn4::algo::max(bytes, b);
         return st;
     };
     fp_plan p;
@@ -560,7 +560,7 @@ status pow_run(const exec &e, fxr &out, limb *z, const fx &x, const fx &y, int64
 
 }  // namespace
 
-int64_t fp_pow_kmax() noexcept { return sbn4::min(fp_exp_kmax(false), fp_log_kmax()) - PG - 4; }
+int64_t fp_pow_kmax() noexcept { return sbn4::algo::min(fp_exp_kmax(false), fp_log_kmax()) - PG - 4; }
 
 status fp_pow_query(int64_t k, const fx &y, const mul_limits &lim, fp_pow_plan &p, const tuning &tu,
                     const fp_exp_basis *basis) noexcept {

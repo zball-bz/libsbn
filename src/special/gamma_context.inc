@@ -20,7 +20,7 @@ struct ctx_shape {
     double jmax;         // the float stream's largest power base
 };
 // relative bits c_k needs: log2 |c_k| over its grid lk - 2
-double qbits(const ctx_shape &s, uint64_t k) noexcept { return sbn4::max(64.0, lc(k) - (lk_of(k, s.p, s.lz, s.N) - 2)); }
+double qbits(const ctx_shape &s, uint64_t k) noexcept { return sbn4::algo::max(64.0, lc(k) - (lk_of(k, s.p, s.lz, s.N) - 2)); }
 // the exact value's bits (numerator and denominator, about log2 |B_2k| + 64)
 double ebits(uint64_t k) noexcept { return lc(k) + std::log2(2.0 * double(k) * (2.0 * double(k) - 1)) + 64; }
 // a coefficient's limbs on its grid (|c_k| < 2^lc(k))
@@ -34,7 +34,7 @@ ctx_shape ctx_shape_of(int64_t p, unsigned threads, bool once) noexcept {
     s.N = n_for(p, s.lz);
     s.K0 = 1;
     while (s.K0 < s.N && ebits(s.K0) < qbits(s, s.K0)) ++s.K0;
-    s.K0 = sbn4::max<uint64_t>(s.K0, 2);
+    s.K0 = sbn4::algo::max<uint64_t>(s.K0, 2);
     s.Q = s.K0 < s.N ? int64_t(qbits(s, s.K0)) + 64 : 64;
     s.Lq = size_t(s.Q / 64) + 4;
     s.Lp = size_t((p + 128) / 64) + 4;
@@ -43,7 +43,7 @@ ctx_shape ctx_shape_of(int64_t p, unsigned threads, bool once) noexcept {
     s.coef_limbs += (once ? 2 : 3) * s.Lp;   // log sqrt(2 pi), pi (and Euler's constant)
     s.once = once;
     s.jmax = 1;
-    for (uint64_t k = s.K0; k < s.N; ++k) s.jmax = sbn4::max(s.jmax, std::exp2((qbits(s, k) + 32) / (2.0 * double(k))));
+    for (uint64_t k = s.K0; k < s.N; ++k) s.jmax = sbn4::algo::max(s.jmax, std::exp2((qbits(s, k) + 32) / (2.0 * double(k))));
     if (s.K0 > 2) {
         special::bernoulli_limits bl;
         bl.threads = threads;
@@ -99,15 +99,15 @@ constexpr uint64_t take_b(size_t n) noexcept { return uint64_t(n + slack) * 8 + 
 // pw: the relative bits the root's Q (and P / Q) holds, 0: exact
 void tree_shape(ptree &t, uint64_t lo, uint64_t hi, int64_t pw) noexcept {
     const double N = double(hi - lo);
-    t.K = pw > 0 ? sbn4::max<size_t>(size_t((double(pw) + 8 + std::log2(N + 1)) / 64) + 3, 12) : SIZE_MAX;
-    t.leaf = sbn4::clamp<uint64_t>(768 / uint64_t(std::bit_width(hi | 1)), 16, 64);   // (a leaf below 2^768: 12 limbs)
+    t.K = pw > 0 ? sbn4::algo::max<size_t>(size_t((double(pw) + 8 + std::log2(N + 1)) / 64) + 3, 12) : SIZE_MAX;
+    t.leaf = sbn4::algo::clamp<uint64_t>(768 / uint64_t(std::bit_width(hi | 1)), 16, 64);   // (a leaf below 2^768: 12 limbs)
     const double lh = hi - lo > 64 ? lf2(hi) : 0, l2h = std::log2(double(hi) + 1);
     uint64_t len = hi - lo;
     unsigned d = 0;
     for (;; ++d) {   // the rightmost node (hi - len, hi]: B bits
-        const double B = len <= 64 ? double(len) * l2h : sbn4::max(0.0, lh - lf2(hi - len));
-        t.LQ[d] = sbn4::min(size_t((B + 1) / 64) + 2, t.K);
-        t.LP[d] = sbn4::min(size_t((B + 6) / 64) + 2, t.K + 1);   // (P / Q <= 1 + ln hi < 2^5)
+        const double B = len <= 64 ? double(len) * l2h : sbn4::algo::max(0.0, lh - lf2(hi - len));
+        t.LQ[d] = sbn4::algo::min(size_t((B + 1) / 64) + 2, t.K);
+        t.LP[d] = sbn4::algo::min(size_t((B + 6) / 64) + 2, t.K + 1);   // (P / Q <= 1 + ln hi < 2^5)
         if (len <= t.leaf) break;
         len -= len / 2;
     }
@@ -117,12 +117,12 @@ void tree_shape(ptree &t, uint64_t lo, uint64_t hi, int64_t pw) noexcept {
     for (unsigned i = d + 1; i-- > 0;) {
         t.RQ[i] = t.LQ[i], t.RP[i] = t.LP[i];
         if (i == d) continue;
-        t.RQ[i] = sbn4::max(t.RQ[i], 2 * t.LQ[i + 1]);
+        t.RQ[i] = sbn4::algo::max(t.RQ[i], 2 * t.LQ[i + 1]);
         t.sQ.s[i] = plan::slot_of(t.LQ[i + 1], t.LQ[i + 1], r);
-        t.RP[i] = sbn4::max(t.RP[i], t.LP[i + 1] + t.LQ[i + 1] + 1);
+        t.RP[i] = sbn4::algo::max(t.RP[i], t.LP[i + 1] + t.LQ[i + 1] + 1);
         t.sP.s[i] = plan::slot_of(t.LP[i + 1], t.LQ[i + 1], r);
-        const uint64_t S = sbn4::max(plan::slot_room_bytes(t.sQ.s[i]), plan::slot_room_bytes(t.sP.s[i]));
-        f = 2 * take_b(t.RQ[i + 1]) + 2 * take_b(t.RP[i + 1]) + take_b(t.RP[i]) + sbn4::max(f, S);
+        const uint64_t S = sbn4::algo::max(plan::slot_room_bytes(t.sQ.s[i]), plan::slot_room_bytes(t.sP.s[i]));
+        f = 2 * take_b(t.RQ[i + 1]) + 2 * take_b(t.RP[i + 1]) + take_b(t.RP[i]) + sbn4::algo::max(f, S);
     }
     t.frame = f;
 }

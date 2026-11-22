@@ -57,7 +57,7 @@ void merge_exact(hctx &c, uint64_t a, uint64_t mid, hval &L, hval &R, hval &out,
     }
     // E += U_L (CD T_R + D_L E_R): with U_L's odd part their sum times u, else each at U_L's exponent
     if (c.odd > 1) {
-        const uint64_t yr = sbn4::max(cdr + R.room[T], ld + R.room[E]) + 1;
+        const uint64_t yr = sbn4::algo::max(cdr + R.room[T], ld + R.room[E]) + 1;
         value y = make(c, yr), z = make(c, ld + R.room[E]);
         product(c, y, yr, CD, cdr, R.v[T], R.room[T]);
         product(c, z, ld + R.room[E], L.v[D], ld, R.v[E], R.room[E]);
@@ -173,7 +173,7 @@ void merge_lcm(hctx &c, uint64_t a, uint64_t mid, uint64_t b, hval &L, hval &R, 
     }
     // E += U_L (CA T_R + A_L E_R): with U_L's odd part their sum times u, else each at U_L's exponent
     if (c.odd > 1) {
-        const uint64_t yr = sbn4::max(car + R.room[T], lm + R.room[E]) + 1;
+        const uint64_t yr = sbn4::algo::max(car + R.room[T], lm + R.room[E]) + 1;
         value y = make(c, yr), z = make(c, lm + R.room[E]);
         product(c, y, yr, CA, car, R.v[T], R.room[T]);
         product(c, z, lm + R.room[E], AL, lm, R.v[E], R.room[E]);

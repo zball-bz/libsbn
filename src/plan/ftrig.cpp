@@ -36,14 +36,14 @@ constexpr int64_t WTB = 24;   // with a basis: Babai's levels read up to 24 limb
 #ifndef TRIG_ATAN_STOP_SHIFT
 #define TRIG_ATAN_STOP_SHIFT 9
 #endif
-int64_t tstop(int64_t Wd) noexcept { return sbn4::max<int64_t>(1, Wd >> TRIG_STOP_SHIFT); }
+int64_t tstop(int64_t Wd) noexcept { return sbn4::algo::max<int64_t>(1, Wd >> TRIG_STOP_SHIFT); }
 // the top limb's pieces (exp's TOP_SPLIT {32, 32} to start; measured below)
 #ifndef TRIG_TOP_SPLIT
 #define TRIG_TOP_SPLIT 32, 32
 #endif
 constexpr int TSPLIT[] = {TRIG_TOP_SPLIT};
 constexpr int WIDE_SPLIT[] = {32, 32};   // (atan_wide's with units nf: w's top 32 bits with nf, then its low 32)
-int64_t astop(int64_t Wd) noexcept { return sbn4::max<int64_t>(1, Wd >> TRIG_ATAN_STOP_SHIFT); }
+int64_t astop(int64_t Wd) noexcept { return sbn4::algo::max<int64_t>(1, Wd >> TRIG_ATAN_STOP_SHIFT); }
 // sin, cos, tan: t halved to below 2^-TRIG_HALVE first (FLINT notab's trick: the costly top chunk shrinks), then
 // 1 - cos doubled back (one square each) and sin by one root, on ceil(2 HALVE / 64) more limbs (0: off). Measured
 // 2026-11-06 (README 9) against 8 .. 96: 32 best, 14-20 % faster than none at 505 .. 16384 (36 1 %, 24, 28, 40 2-7 % behind
@@ -108,8 +108,8 @@ tgeo tgeo_of(int64_t k, int fn, bool basis = false) noexcept {
     g.pm = 0;
     // the series' workspace (m + 4)(W + 3) + 8: r and t below B^-burst_stop (at most 2 + 64 (W - 1) / (64 burst_stop)
     // terms in u < B^-2 burst_stop)
-    const int64_t Rs = 128 * sbn4::min(tstop(g.Wd), astop(g.Wd));
-    const int mb = blocks_even(sbn4::max(sc_terms(g.Wd, Rs), atan_terms(g.Wd, Rs)) + 2, MMAX);
+    const int64_t Rs = 128 * sbn4::algo::min(tstop(g.Wd), astop(g.Wd));
+    const int mb = blocks_even(sbn4::algo::max(sc_terms(g.Wd, Rs), atan_terms(g.Wd, Rs)) + 2, MMAX);
     g.ws = int64_t(mb + 4) * (g.Wd + 3) + 8;
     g.arena = 2 * arena_of(g.Wd, g.cap) + 64;   // (the complex splitting: two T rooms a level; exp's bound twice)
     g.table = arena_table_of(g.Wd, g.cap);       // (the same powers of the real u)
@@ -178,13 +178,13 @@ status needs(const tgeo &t, const mul_limits &rest, const tuning &tu, slot &S, m
     fp_plan d{};
     status st = fp_div_query(g.Wd + 4, g.cap, rest, d, tu);
     if (!st.ok()) return st;
-    b = sbn4::max(b, d.frame_bytes);
+    b = sbn4::algo::max(b, d.frame_bytes);
     if constexpr (TRIG_HALVE > 0) {   // (the halved path's root)
         st = fp_sqrt_query(g.Wd + 4, g.Wd + 4, rest, d, tu);
         if (!st.ok()) return st;
-        b = sbn4::max(b, d.frame_bytes);
+        b = sbn4::algo::max(b, d.frame_bytes);
     }
-    b = sbn4::max(b, tchunks_bytes(t, tu, rule.threads));   // (the chunks' parts on a team, section 24)
+    b = sbn4::algo::max(b, tchunks_bytes(t, tu, rule.threads));   // (the chunks' parts on a team, section 24)
     bytes = b;
     return ok_status();
 }

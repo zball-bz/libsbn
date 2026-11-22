@@ -60,7 +60,7 @@ fx exp_grid(run_ctx &r, limb *z, const fx &s, int64_t g) noexcept {   // exp(s) 
 // the grid of a piece whose top is `top`: g, but its limbs within the quoted k + 1 .. k + 4 (a finer grid below k + 1: the
 // quoted shape; above k + 4 it never is, section 8)
 int64_t clamp_grid(const run_ctx &r, int64_t top, int64_t g) noexcept {
-    const int64_t gg = sbn4::min(g, top - (r.k + 1));
+    const int64_t gg = sbn4::algo::min(g, top - (r.k + 1));
     SBN4_INVARIANT(top - gg <= r.k + GUARD + 1, "fp hyperbolic: a piece within the quoted limbs");
     return gg;
 }
@@ -261,7 +261,7 @@ status pieces(fp_hyp_fn fn, int64_t k, unsigned threads, const tuning &tu, const
     bytes = 0;
     auto take = [&](const status &st, uint64_t b) -> bool {
         if (!st.ok()) return false;
-        bytes = sbn4::max(bytes, b);
+        bytes = sbn4::algo::max(bytes, b);
         return true;
     };
     for (int64_t kk = k + 1; kk <= k + GUARD + 1; ++kk) {
@@ -331,7 +331,7 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, fp_hyp_fn f
 
 }  // namespace
 
-int64_t fp_hyp_kmax() noexcept { return sbn4::min(fp_exp_kmax(true), fp_log_kmax()) - GUARD - 2; }
+int64_t fp_hyp_kmax() noexcept { return sbn4::algo::min(fp_exp_kmax(true), fp_log_kmax()) - GUARD - 2; }
 
 status fp_hyp_query(int64_t k, fp_hyp_fn fn, const mul_limits &lim, fp_hyp_plan &p, const tuning &tu,
                     const fp_exp_basis *basis) noexcept {

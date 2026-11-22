@@ -46,7 +46,7 @@ void settle_residue(const exec &e, limb *qc, size_t qcn, limb *Rout, const limb 
                     bool certain, const limb *b, size_t nb) noexcept {
     const size_t L = eng.L;
     if (certain || !(X[L - 1] >> 63)) {
-        const size_t m = sbn4::min(L, nb);
+        const size_t m = sbn4::algo::min(L, nb);
         exec_copy(e, Rout, X, m);
         if (m < nb) exec_zero(e, Rout + m, nb - m);
         return;
@@ -142,14 +142,14 @@ uint64_t block_count(size_t qn, size_t nb, residue_want want) noexcept {
         if (qn <= nb || (want != residue_want::remainder && 10 * uint64_t(qn) <= 11 * uint64_t(nb))) return 1;
         target = qn <= 2 * nb ? 3 * uint64_t(nb) / 5 : 3 * uint64_t(nb) / 4;
     } else if (nb < div_block_mid) {
-        target = sbn4::max<uint64_t>(nb, div_block_min);
+        target = sbn4::algo::max<uint64_t>(nb, div_block_min);
         if (qn <= 2 * target) return 1;
     } else if (nb < div_ring_min) {
         target = 3 * uint64_t(nb) / 2;
     } else {
         target = qn <= 3 * nb ? uint64_t(nb) / 2 : qn <= 6 * nb ? 2 * uint64_t(nb) / 3 : 3 * uint64_t(nb) / 4;
     }
-    return sbn4::max<uint64_t>(1, (2 * uint64_t(qn) + target) / (2 * target));
+    return sbn4::algo::max<uint64_t>(1, (2 * uint64_t(qn) + target) / (2 * target));
 }
 
 // hensel: a short quotient, a small area or a short divisor's mid-length quotient that the blocks would take (above
@@ -180,9 +180,9 @@ status single_quote(div_plan &p, const tuning &tu, int force, status *beyond) no
     residue_plan_for(p, qn + 1, tu, force);
     const mul_rule rule{&tu, p.threads, false, false, beyond};
     const uint64_t res = limbs_bytes(residue_limbs(p.res)) + limbs_bytes(nb) + residue_hold_bytes(p.res) +
-                         sbn4::max<uint64_t>(residue_prepare_bytes(p.res),
+                         sbn4::algo::max<uint64_t>(residue_prepare_bytes(p.res),
                                             residue_step_bytes(p.res, qn + 1, nb, rule));
-    p.frame_bytes = limbs_bytes(qn + 2) + sbn4::max(fpb, res);
+    p.frame_bytes = limbs_bytes(qn + 2) + sbn4::algo::max(fpb, res);
     return ok_status();
 }
 
@@ -202,13 +202,13 @@ status blocks_quote(div_plan &p, const tuning &tu, int force, status *beyond) no
     estimate_plan(p, s0, tu);
     const uint64_t prod = s + 3 <= size_t(fp_inline_max) ? 0   // the S kernel's high product (machine stack)
                           : p.yspec ? p.ysp.apply_bytes
-                          : sbn4::max(mul_need_of(s + 3, s + 2, false, rule).frame, mul_need_of(s + 3, s0 + 2, false, rule).frame);
-    const uint64_t step = sbn4::max(sbn4::max<uint64_t>(residue_prepare_bytes(p.res), p.yspec ? p.ysp.forward_bytes : 0),
-                                   sbn4::max(prod, residue_step_bytes(p.res, s + 1, nb, rule)));
+                          : sbn4::algo::max(mul_need_of(s + 3, s + 2, false, rule).frame, mul_need_of(s + 3, s0 + 2, false, rule).frame);
+    const uint64_t step = sbn4::algo::max(sbn4::algo::max<uint64_t>(residue_prepare_bytes(p.res), p.yspec ? p.ysp.forward_bytes : 0),
+                                   sbn4::algo::max(prod, residue_step_bytes(p.res, s + 1, nb, rule)));
     const uint64_t res = limbs_bytes(s + nb) + limbs_bytes(2 * s + 6) + limbs_bytes(s + 3) + limbs_bytes(residue_limbs(p.res)) +
                          limbs_bytes(nb) + residue_hold_bytes(p.res) +
                          (p.yspec ? p.ysp.table_bytes + take_bytes(p.ysp.spectrum_bytes) : 0) + step;
-    p.frame_bytes = limbs_bytes(s + 3) + sbn4::max(limbs_bytes(s + 2) + fpb, res);
+    p.frame_bytes = limbs_bytes(s + 3) + sbn4::algo::max(limbs_bytes(s + 2) + fpb, res);
     return ok_status();
 }
 
@@ -217,7 +217,7 @@ status blocks_quote(div_plan &p, const tuning &tu, int force, status *beyond) no
 status halves_quote(div_plan &p, const tuning &tu, status *beyond) noexcept {
     const size_t nb = size_t(p.nb), qn = size_t(p.na - p.nb + 1), h = size_t(p.s);
     const mul_rule rule{&tu, p.threads, false, false, beyond};
-    const uint64_t low = limbs_bytes(h) + limbs_bytes(sbn4::min(h, nb)) + bdiv_q_bytes(h, sbn4::min(h, nb), rule);
+    const uint64_t low = limbs_bytes(h) + limbs_bytes(sbn4::algo::min(h, nb)) + bdiv_q_bytes(h, sbn4::algo::min(h, nb), rule);
     uint64_t top = 0;
     if (h < qn) {
         uint64_t fpb = 0;
@@ -225,7 +225,7 @@ status halves_quote(div_plan &p, const tuning &tu, status *beyond) noexcept {
         if (!st.ok()) return st;
         top = limbs_bytes(qn - h + 1) + limbs_bytes(qn - h + 2) + fpb;
     }
-    p.frame_bytes = sbn4::max(low, top);
+    p.frame_bytes = sbn4::algo::max(low, top);
     return ok_status();
 }
 
@@ -277,7 +277,7 @@ void shift_down(limb *dst, const limb *src, size_t sn, size_t n, unsigned v) noe
 }
 
 void run_hensel(const div_plan &p, limb *q, const limb *a, const limb *b) noexcept {
-    const size_t na = size_t(p.na), nb = size_t(p.nb), qn = na - nb + 1, bn = sbn4::min(qn, nb);
+    const size_t na = size_t(p.na), nb = size_t(p.nb), qn = na - nb + 1, bn = sbn4::algo::min(qn, nb);
     limb bb[div_hensel_nb];   // min(qn, nb) <= div_hensel_nb (plan/div.hpp)
     size_t z = 0;
     while (!b[z]) ++z;
@@ -298,7 +298,7 @@ void run_halves(const div_plan &p, const exec &e, limb *q, const limb *a, const 
         size_t z = 0;
         while (!b[z]) ++z;
         const unsigned v = unsigned(__builtin_ctzll(b[z]));
-        const size_t bn = sbn4::min(h, nb);
+        const size_t bn = sbn4::algo::min(h, nb);
         limb *A = e.stack.take<limb>(h), *Bv = e.stack.take<limb>(bn);
         shift_down(A, a + z, na - z, h, v);
         shift_down(Bv, b + z, nb - z, bn, v);
@@ -449,7 +449,7 @@ status div_query_method(size_t na, size_t nb, residue_want want, div_method m, s
     }
     case div_method::halves:
         if (want != residue_want::exact) return unsupported();
-        p.s = s ? sbn4::min(s, qn) : halves_split(qn, nb) ? halves_split(qn, nb) : (qn + 1) / 2;
+        p.s = s ? sbn4::algo::min(s, qn) : halves_split(qn, nb) ? halves_split(qn, nb) : (qn + 1) / 2;
         st = halves_quote(p, tu, &beyond);
         break;
     case div_method::hensel:

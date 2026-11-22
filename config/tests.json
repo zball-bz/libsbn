@@ -29,6 +29,17 @@
    ]
   },
   {
+   "name": "algo_gate",
+   "sources": [
+    {
+     "path": "tests/gate/algo_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
+  },
+  {
    "name": "cpu_gate",
    "sources": [
     {

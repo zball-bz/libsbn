@@ -79,9 +79,9 @@ struct ctx {
                                           // contexts of its thread (an account's parts); a fork part's its own
     ctx(const series_facts &f, const series_tree &o, const exec *ex, unsigned threads,
         const plan::tuning &t = plan::default_tuning()) noexcept
-        : F(f), prog(merge_program_of(f.kind)), opt(o), e(ex), tu(&t), rule{&t, sbn4::max(threads, 1u), false},
-          leaf(sbn4::max<uint64_t>(o.leaf, 1)), route(o.route), width(sbn4::max(threads, 1u)) {}
-    void need_scratch(uint64_t bytes) noexcept { peak = sbn4::max(peak, at + bytes); }   // a callee's own takes
+        : F(f), prog(merge_program_of(f.kind)), opt(o), e(ex), tu(&t), rule{&t, sbn4::algo::max(threads, 1u), false},
+          leaf(sbn4::algo::max<uint64_t>(o.leaf, 1)), route(o.route), width(sbn4::algo::max(threads, 1u)) {}
+    void need_scratch(uint64_t bytes) noexcept { peak = sbn4::algo::max(peak, at + bytes); }   // a callee's own takes
     // an upper bound of one leaf's bits of any part at k <= kmax (the constants, the factors and a(k) at kmax): cheap
     uint64_t term_bits(uint64_t kmax) const noexcept {
         const series_term &t = F.term;
@@ -94,7 +94,7 @@ struct ctx {
                 const u128 v = u128(x->f[j].alpha) * kmax + (x->f[j].beta > 0 ? uint64_t(x->f[j].beta) : 0);
                 b += uint64_t(x->f[j].power) * (128 - (v >> 64 ? __builtin_clzll(uint64_t(v >> 64)) : 64 + __builtin_clzll(uint64_t(v) | 1)));
             }
-            best = sbn4::max(best, b);
+            best = sbn4::algo::max(best, b);
         }
         return best;
     }
@@ -102,7 +102,7 @@ struct ctx {
     limb *take(uint64_t limbs) noexcept {
         const uint64_t bytes = align64(limbs * 8);
         if (e) return static_cast<limb *>(e->stack.take(bytes, 64));
-        at += bytes, peak = sbn4::max(peak, at);
+        at += bytes, peak = sbn4::algo::max(peak, at);
         return nullptr;
     }
     struct mark {
@@ -162,7 +162,7 @@ struct level_table {
     alignas(level) unsigned char raw[sizeof(level) * max_levels];
     level *data() noexcept { return reinterpret_cast<level *>(raw); }
 };
-inline uint64_t level_lo(uint64_t len, unsigned l) noexcept { return sbn4::max<uint64_t>(len >> l, 1); }
+inline uint64_t level_lo(uint64_t len, unsigned l) noexcept { return sbn4::algo::max<uint64_t>(len >> l, 1); }
 inline uint64_t level_hi(uint64_t len, unsigned l) noexcept { return (len >> l) + ((len & ((uint64_t(1) << l) - 1)) != 0); }
 
 // v's trailing zeros into its exponent (an integer of the word batch into a value)

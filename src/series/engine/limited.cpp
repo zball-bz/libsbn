@@ -79,7 +79,7 @@ struct resident {
         const value a = r.s[x.id].v, b = r.s[y.id].v;
         value &o = r.fresh(out);
         if (r.c.e) sbn4::series::engine::add(o, a, b, r.c.e);
-        else o.n = sbn4::max(a.n, b.n) + 2;
+        else o.n = sbn4::algo::max(a.n, b.n) + 2;
     }
     static void scale(void *p, series_handle h, int64_t e) noexcept {
         value &v = of(p).s[h.id].v;
@@ -91,14 +91,14 @@ struct resident {
     static void truncate(void *p, series_handle h, uint64_t keep) noexcept {
         value &v = of(p).s[h.id].v;
         if (of(p).c.e) series_truncate(v, keep);
-        else v.n = sbn4::min(v.n, keep);
+        else v.n = sbn4::algo::min(v.n, keep);
     }
     static void assign(void *p, series_handle r, series_handle h, uint64_t keep) noexcept {
         resident &x = of(p);
         value v = x.s[h.id].v;
         value &o = x.fresh(r);
         if (!x.c.e) {
-            o.n = sbn4::min(v.n, keep);
+            o.n = sbn4::algo::min(v.n, keep);
             return;
         }
         series_truncate(v, keep);
@@ -120,7 +120,7 @@ struct resident {
         x.c.restore(k.mk);   // the room again from the same mark: the same base, keep limbs
         k.base = x.c.take(keep), k.room = keep;
         SBN4_INVARIANT(!x.c.e || k.base == base, "series: a compacted handle keeps its base");
-        k.v = x.c.e ? value{k.base, v.n, v.e2, v.neg, 0} : value{nullptr, sbn4::min(v.n, keep), 0, 0, 0};
+        k.v = x.c.e ? value{k.base, v.n, v.e2, v.neg, 0} : value{nullptr, sbn4::algo::min(v.n, keep), 0, 0, 0};
     }
     static void read(void *p, series_handle h, value &out) noexcept {
         if (of(p).c.e) copy(out, of(p).s[h.id].v);

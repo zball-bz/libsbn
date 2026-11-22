@@ -35,7 +35,7 @@ template <bool M> bool big_term(ctx<M> &c, const shared &S, const pn_plan &p, ui
                 fx E1t{nullptr, 0, 0};
                 if constexpr (M) {
                     const int64_t e1 = exp_need_max(S.v.Cd, p.leps_e1) + ((p.leps_e1 - 2) >> 6);   // its top bound
-                    for (int64_t d = 0; d < 2; ++d) kr = sbn4::max(kr, fp::root_need(fx{nullptr, e1 - d, 1}, k, lE));
+                    for (int64_t d = 0; d < 2; ++d) kr = sbn4::algo::max(kr, fp::root_need(fx{nullptr, e1 - d, 1}, k, lE));
                 } else {
                     E1t = trunc(S.E1, lt);
                     kr = fp::root_need(E1t, k, lE);
@@ -44,7 +44,7 @@ template <bool M> bool big_term(ctx<M> &c, const shared &S, const pn_plan &p, ui
                 if constexpr (M) {
                     if (c.mid) c.sub(c.mid->sub_max);
                     else
-                        for (int64_t kk = sbn4::max<int64_t>(kr - 1, 1); kk <= kr; ++kk) {
+                        for (int64_t kk = sbn4::algo::max<int64_t>(kr - 1, 1); kk <= kr; ++kk) {
                             plan::fp_root_plan rp;
                             if (!plan::fp_root_query(kk, k, ml, rp).ok()) return false;
                             c.sub(rp.frame_bytes);
@@ -77,7 +77,7 @@ template <bool M> bool big_term(ctx<M> &c, const shared &S, const pn_plan &p, ui
                             limb tt = t + d - 1;
                             if (!tt) continue;
                             const int64_t kk = fp::exp_need(fx{&tt, 1, 1}, lE);
-                            if (kk != seen[0] && kk != seen[1]) f = sbn4::max(f, exp_frame(kk, width));
+                            if (kk != seen[0] && kk != seen[1]) f = sbn4::algo::max(f, exp_frame(kk, width));
                             seen[d] = kk;
                         }
                         c.sub(f);
@@ -222,17 +222,17 @@ bigshape mid_shape(const numbers &v, const pn_plan &p) noexcept {
     for (unsigned r3 = 0; r3 < 2; ++r3)
         for (unsigned r2 = 0; r2 < 2; ++r2) {
             const bigshape b = big_shape(v, p.T, p.kbt + 1, 16, r3, r2, 15);
-            h.L = sbn4::max(h.L, b.L), h.rho = sbn4::max(h.rho, b.rho), h.lE = sbn4::min(h.lE, b.lE);
-            h.ehi = sbn4::max(h.ehi, b.ehi), h.fx = sbn4::max(h.fx, b.fx), h.nef = sbn4::max(h.nef, b.nef);
-            h.fw = sbn4::max(h.fw, b.fw), h.fc = sbn4::max(h.fc, b.fc), h.fq = sbn4::max(h.fq, b.fq);
+            h.L = sbn4::algo::max(h.L, b.L), h.rho = sbn4::algo::max(h.rho, b.rho), h.lE = sbn4::algo::min(h.lE, b.lE);
+            h.ehi = sbn4::algo::max(h.ehi, b.ehi), h.fx = sbn4::algo::max(h.fx, b.fx), h.nef = sbn4::algo::max(h.nef, b.nef);
+            h.fw = sbn4::algo::max(h.fw, b.fw), h.fc = sbn4::algo::max(h.fc, b.fc), h.fq = sbn4::algo::max(h.fq, b.fq);
         }
-    h.fw = sbn4::max(h.fw, cdiv64(h.rho + 4 + 64) + 1);
+    h.fw = sbn4::algo::max(h.fw, cdiv64(h.rho + 4 + 64) + 1);
     return h;
 }
 // the mid terms' slot: their products' operands at most (E W, P V, q R, its Z; cospi's x, T, U, s at fc + 6 limbs)
 plan::slot mid_slot(const pn_plan &p) noexcept {
     const bigshape h = mid_shape(numbers_of((u128(p.n_hi) << 64) | p.n_lo), p);
-    const size_t L = sbn4::max({h.nef, h.fw, h.fc + 6, h.fq + 1});
+    const size_t L = sbn4::algo::max({h.nef, h.fw, h.fc + 6, h.fq + 1});
     return plan::slot_of(L, L, mid_rule());
 }
 // the largest frame of a class plan a mid term may take: exp, roots (sqrt, cbrt, Newton's) and cos, sin at every class
@@ -240,18 +240,18 @@ plan::slot mid_slot(const pn_plan &p) noexcept {
 uint64_t mid_sub_max(const pn_plan &p, const bigshape &h, const numbers &v) noexcept {
     const plan::mul_limits ml{0, 1};
     const int64_t lE = h.lE - 1;
-    const uint64_t k_exp = sbn4::max<uint64_t>(p.kbt + 1, p.root_max + 1), k_root = sbn4::max<uint64_t>(p.kbt + 1, 2);
+    const uint64_t k_exp = sbn4::algo::max<uint64_t>(p.kbt + 1, p.root_max + 1), k_root = sbn4::algo::max<uint64_t>(p.kbt + 1, 2);
     const int64_t kx = k_exp <= p.kb ? exp_need_max(v.Cd / double(k_exp), lE) : 0;
     int64_t kr = 0;
     if (k_root <= p.root_max) {
         const int64_t e1 = exp_need_max(v.Cd, p.leps_e1) + ((p.leps_e1 - 2) >> 6);
-        for (int64_t d = 0; d < 2; ++d) kr = sbn4::max(kr, fp::root_need(fx{nullptr, e1 - d, 1}, k_root, lE));
+        for (int64_t d = 0; d < 2; ++d) kr = sbn4::algo::max(kr, fp::root_need(fx{nullptr, e1 - d, 1}, k_root, lE));
     }
     // (the fp trig runs below cospi's largest switch alone: fc < 1024)
-    const int64_t kc = -((-64 * sbn4::min<int64_t>(int64_t(h.fc), 1023) - 4 - 2) >> 6);
-    const int64_t top = class_up(sbn4::max({kx, kr, kc}));
+    const int64_t kc = -((-64 * sbn4::algo::min<int64_t>(int64_t(h.fc), 1023) - 4 - 2) >> 6);
+    const int64_t top = class_up(sbn4::algo::max({kx, kr, kc}));
     uint64_t m = 0;
-    auto at = [&](const status &s, uint64_t f) { m = sbn4::max(m, s.ok() ? f : UINT64_MAX / 8); };
+    auto at = [&](const status &s, uint64_t f) { m = sbn4::algo::max(m, s.ok() ? f : UINT64_MAX / 8); };
     for (int64_t K = class_up(plan::fp_inline_max + 1); K <= top; K = class_up(K + 1)) {
         if (K <= class_up(kx)) {
             plan::fp_exp_plan ep;
@@ -286,18 +286,18 @@ uint64_t mid_frame(const pn_plan &p, const shared &S) noexcept {
     for (unsigned i = 0; i < 4; ++i) hv.angle[i].num = 1, hv.angle[i].den = bs[i];
     // the fp trig's path (fc < 1024, the angle past cospi's switch there): the bound shape with fc at most 1023
     bigshape ht = h;
-    ht.fc = sbn4::min<size_t>(h.fc, 1023);
+    ht.fc = sbn4::algo::min<size_t>(h.fc, 1023);
     nt::hrr_value hvt = hv;
     hvt.count = 1, hvt.angle[0].den = 65537;
     uint64_t peak = 0;
-    for (uint64_t k : {p.kbt + 1, sbn4::max<uint64_t>(p.kbt + 1, 2), sbn4::max<uint64_t>(p.kbt + 1, p.root_max + 1)}) {
+    for (uint64_t k : {p.kbt + 1, sbn4::algo::max<uint64_t>(p.kbt + 1, 2), sbn4::algo::max<uint64_t>(p.kbt + 1, p.root_max + 1)}) {
         if (k > p.kb) continue;
         for (int trig = 0; trig < 2; ++trig) {
             ctx<true> c{1};
             c.mid = &mm;
             if (!big_term<true>(c, S, p, k, trig ? hvt : hv, nullptr, nullptr, p.rank_acc_limbs, trig ? &ht : &h) || c.failed)
                 return UINT64_MAX / 8;
-            peak = sbn4::max(peak, c.peak);
+            peak = sbn4::algo::max(peak, c.peak);
         }
     }
     return peak;

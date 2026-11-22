@@ -11,7 +11,7 @@ bool mag_gt(const fx &a, const fx &b) noexcept {
     if (!na) return false;
     if (!nb) return true;
     if (a.e != b.e) return a.e > b.e;
-    for (int64_t i = 1; i <= sbn4::max(na, nb); ++i) {
+    for (int64_t i = 1; i <= sbn4::algo::max(na, nb); ++i) {
         const limb x = i <= na ? a.d[na - i] : 0, y = i <= nb ? b.d[nb - i] : 0;
         if (x != y) return x > y;
     }
@@ -25,7 +25,7 @@ fx mag(const fx &a) noexcept { return fx{a.d, a.e, a.ns & ~fp::sign_bit}; }
 // exact on that grid (X, PI), their top cut limbs multiplied on the slot, the root on the fp route into cb (Wd + 6 limbs)
 status sqrt_one_minus(run_ctx &r, const fx &x, int64_t Wd, limb *cb, fx &cout) noexcept {
     ctx &c = r.c;
-    const int64_t nx = fp::len(x.ns), F = sbn4::min<int64_t>(2 * Wd + 4, nx - x.e);
+    const int64_t nx = fp::len(x.ns), F = sbn4::algo::min<int64_t>(2 * Wd + 4, nx - x.e);
     limb *t = r.x.X, *s = r.x.PI;   // (F + 1 <= 2 Wd + 5 limbs)
     for (int64_t j = 0; j <= F; ++j) s[j] = 0;
     for (int64_t i = 0; i < nx; ++i) {
@@ -94,7 +94,7 @@ status inverse_general(run_ctx &r, limb *z, const fx &bv, const fx &av, bool xne
     for (int64_t i = 0; i < na; ++i) o[i] = 0;
     if (!zb && !za) {
         const fx Y = mag(swap ? av : bv), X = mag(swap ? bv : av);
-        const int64_t D0 = sbn4::max<int64_t>(0, X.e - Y.e - 1);
+        const int64_t D0 = sbn4::algo::max<int64_t>(0, X.e - Y.e - 1);
         if (D0 < Wd) {
             const bool use_b = r.bs && D0 == 0 && Wd + 3 <= r.bs->v.head->L;
             const status st = use_b ? atan_basis(r, Y, X, Wd, o) : atan_core(r, Y, X, Wd, D0, o);

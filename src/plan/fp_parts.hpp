@@ -37,7 +37,7 @@ struct quotes {
             st = r, hard = true;
             return;
         }
-        bytes = sbn4::max(bytes, r.ok() ? frame : r.needed);
+        bytes = sbn4::algo::max(bytes, r.ok() ? frame : r.needed);
         if (!r.ok()) st = r;
     }
 };
@@ -156,9 +156,9 @@ inv_bufs inv_sizes(const int64_t *ns, int L, int64_t nb) noexcept {
     inv_bufs s{ns[L - 1], 0, 0, 0};
     for (int i = 1; i <= L; ++i) {
         const int64_t n = ns[i - 1], np = ns[i], w = np - n;
-        s.a = sbn4::max(s.a, nb <= n ? n + nb : np + 5);   // [b_K, 0] and two limbs: the middle product's spare
-        s.f = sbn4::max(s.f, w + 4);
-        s.h = sbn4::max(s.h, w + 2);
+        s.a = sbn4::algo::max(s.a, nb <= n ? n + nb : np + 5);   // [b_K, 0] and two limbs: the middle product's spare
+        s.f = sbn4::algo::max(s.f, w + 4);
+        s.h = sbn4::algo::max(s.h, w + 2);
     }
     return s;
 }
@@ -243,7 +243,7 @@ rsqrt_parts rsqrt_parts_of(fp_method ty, int64_t n, int64_t np, int64_t nx) noex
     if (ty == fp_method::halley) {
         const int64_t len = K - n + 3, lt = len - n + 3, second = nx <= n ? 2 * n + nx : K + n + 4;   // XA: and a spare
         r.at[0] = 0, r.at[1] = up8(2 * n), r.at[2] = 0, r.at[3] = up8(len), r.at[4] = 0;   // H: w + 4 <= len
-        r.need = sbn4::max(r.at[1] + second, r.at[3] + sbn4::max(2 * lt + 1, n + len - 1));
+        r.need = sbn4::algo::max(r.at[1] + second, r.at[3] + sbn4::algo::max(2 * lt + 1, n + len - 1));
     } else {
         const int64_t sn = nx <= n ? 2 * n : n + np + 6, second = nx <= n ? 2 * n + nx : nx < K ? K : 0;   // S: a spare
         r.at[0] = 0, r.at[1] = up8(sn), r.at[2] = r.at[3] = 0, r.at[4] = 0;   // H: w + 2 <= sn
@@ -256,8 +256,8 @@ rsqrt_bufs rsqrt_sizes(const int64_t *ns, const fp_method *ty, int L, int64_t nx
     rsqrt_bufs b{ns[L - 1], 0, 0};
     for (int i = 1; i <= L; ++i) {
         const int64_t n = ns[i - 1], np = ns[i], K = np + 3;
-        b.f = sbn4::max(b.f, ty[i] == fp_method::halley ? K - n + 3 : n + 2);
-        b.work = sbn4::max(b.work, rsqrt_parts_of(ty[i], n, np, nx).need);
+        b.f = sbn4::algo::max(b.f, ty[i] == fp_method::halley ? K - n + 3 : n + 2);
+        b.work = sbn4::algo::max(b.work, rsqrt_parts_of(ty[i], n, np, nx).need);
     }
     return b;
 }
@@ -279,7 +279,7 @@ struct div_bufs {
 };
 div_bufs div_sizes(int64_t k, int64_t nb, bool spec = false) noexcept {   // A: [b_K, 0] and the middle product's spare
     const int64_t h = (k + 4) / 2, K = k + 2, kt = k + 3 - h;
-    return {h, kt, h, h, sbn4::max(nb <= h ? nb + h : K + 3, k + 1), K - h + 2, spec ? 0 : kt, 0};
+    return {h, kt, h, h, sbn4::algo::max(nb <= h ? nb + h : K + 3, k + 1), K - h + 2, spec ? 0 : kt, 0};
 }
 // Y before the reciprocal (its result); the rest after it.
 uint64_t div_first_bytes(const div_bufs &s) noexcept { return opt_take(s.y); }
@@ -299,7 +299,7 @@ uint64_t spec_products_bytes(const spectrum_plan &sp, int64_t h) noexcept {
 }
 // The level's need beyond the hold: the forward, an application with its products' buffer, or the residual's `bytes`.
 uint64_t spec_level_need(const spectrum_plan &sp, int64_t h, uint64_t bytes) noexcept {
-    return sbn4::max(sbn4::max(spec_products_bytes(sp, h) + sp.apply_bytes, sp.forward_bytes), bytes);
+    return sbn4::algo::max(sbn4::algo::max(spec_products_bytes(sp, h) + sp.apply_bytes, sp.forward_bytes), bytes);
 }
 // Whether div / sqrt by m on `width` ranks hold y's spectrum (sp its plan).
 bool div_spec(fp_method m, int64_t k, int64_t nb, unsigned width, spectrum_plan &sp, const tuning &tu) noexcept {

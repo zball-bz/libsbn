@@ -39,13 +39,13 @@ int blocks_of(int N) noexcept {
 static int64_t table0(int64_t Wd, int64_t cap) noexcept {
     const uint64_t N0 = terms_bits(-NFOLD_BITS, Wd);
     int64_t t = 0;
-    for (int i = 0; (uint64_t(1) << i) < N0; ++i) t += sbn4::min(cap + 1, (int64_t(1) << i) + 1);
+    for (int i = 0; (uint64_t(1) << i) < N0; ++i) t += sbn4::algo::min(cap + 1, (int64_t(1) << i) + 1);
     return t;
 }
 static int64_t table1(int64_t Wd, int64_t cap) noexcept {
     const uint64_t N1 = terms_for(1, Wd);
     int64_t t = 0;
-    for (int j = 0; (uint64_t(1) << j) < N1; ++j) t += sbn4::min(cap + 1, ((Wd + 2) >> j) + 1);
+    for (int j = 0; (uint64_t(1) << j) < N1; ++j) t += sbn4::algo::min(cap + 1, ((Wd + 2) >> j) + 1);
     return t;
 }
 int64_t arena_of(int64_t Wd, int64_t cap, bool right_first, bool lazy, bool table) noexcept {
@@ -54,17 +54,17 @@ int64_t arena_of(int64_t Wd, int64_t cap, bool right_first, bool lazy, bool tabl
     auto stack = [&](uint64_t N, auto &&sn, int upto = DEPTH) {
         int64_t sum = 0;
         for (int d = 0; d < DEPTH && d <= upto; ++d) {
-            const uint64_t n = right_first ? N >> (d < 1 ? 1 : d) : d == 0 ? N : sbn4::min<uint64_t>(N, (2 * N) >> d);
+            const uint64_t n = right_first ? N >> (d < 1 ? 1 : d) : d == 0 ? N : sbn4::algo::min<uint64_t>(N, (2 * N) >> d);
             if (n <= 1) break;
             const int64_t q = qb(n, N);
-            sum += sbn4::min(cap + 2, q + sn(n, d) + 3) + sbn4::min(cap + 2, q + 1);
+            sum += sbn4::algo::min(cap + 2, q + sn(n, d) + 3) + sbn4::algo::min(cap + 2, q + 1);
         }
         return sum;
     };
     const uint64_t N0 = terms_bits(-NFOLD_BITS, Wd), N1 = terms_for(1, Wd);   // (N0: the folded chunk's, the largest)
     auto s0 = [](uint64_t n, int) { return int64_t(n) + NFOLD_EXTRA; };
     auto s1 = [&](uint64_t, int d) { return d == 0 ? 2 * (Wd + 2) : (4 * (Wd + 2)) >> d; };
-    if (!table) return sbn4::max(stack(N0, s0), stack(N1, s1));   // (a forked node's: the pending values alone)
+    if (!table) return sbn4::algo::max(stack(N0, s0), stack(N1, s1));   // (a forked node's: the pending values alone)
     if (lazy) {
         // (lean, docs/proofs/fp-exp.md 26: the table's entries of at most cap / 2 limbs, each the double of the one
         // before, so at most cap + one limb each; a merge with a later entry squares it on the arena's top, cap + 1
@@ -80,13 +80,13 @@ int64_t arena_of(int64_t Wd, int64_t cap, bool right_first, bool lazy, bool tabl
         int64_t t0 = 0;
         for (int i = 0; (uint64_t(1) << i) < N0 && (int64_t(1) << i) + 1 <= cap / 2; ++i) t0 += (int64_t(1) << i) + 1;
         const int64_t t1 = cap + DEPTH;
-        const int64_t a0 = t0 + sbn4::max(stack(N0, s0), d0 < 0 ? 0 : stack(N0, s0, d0) + cap + 1);
-        const int64_t a1 = t1 + sbn4::max(stack(N1, s1), stack(N1, s1, d1) + cap + 1);
-        return sbn4::max(a0, a1);
+        const int64_t a0 = t0 + sbn4::algo::max(stack(N0, s0), d0 < 0 ? 0 : stack(N0, s0, d0) + cap + 1);
+        const int64_t a1 = t1 + sbn4::algo::max(stack(N1, s1), stack(N1, s1, d1) + cap + 1);
+        return sbn4::algo::max(a0, a1);
     }
-    return sbn4::max(stack(N0, s0) + table0(Wd, cap), stack(N1, s1) + table1(Wd, cap));
+    return sbn4::algo::max(stack(N0, s0) + table0(Wd, cap), stack(N1, s1) + table1(Wd, cap));
 }
-int64_t arena_table_of(int64_t Wd, int64_t cap) noexcept { return sbn4::max(table0(Wd, cap), table1(Wd, cap)); }
+int64_t arena_table_of(int64_t Wd, int64_t cap) noexcept { return sbn4::algo::max(table0(Wd, cap), table1(Wd, cap)); }
 fxr tiny_cubic(ctx &c, limb *z, const fx &x, int64_t L2, int64_t k, int sq, limb d3, bool plus, limb *acc, limb *X2,
                limb *X3) noexcept {
     const int64_t G = L2 - 1, nx = fp::len(x.ns), nt = nx < k + 3 ? nx : k + 3, n = x.e - G + 1;
@@ -114,7 +114,7 @@ fxr tiny_cubic(ctx &c, limb *z, const fx &x, int64_t L2, int64_t k, int sq, limb
     // dropped limbs cost below B^(2 x.e - m2) |x| < B^(3 x.e - m2) <= B^(G - 1): m2 = 3 x.e - G + 1, or all of x^2 (a short
     // x with a small top limb has x^2's top limbs zero: its top nt alone lost x^3, 2026-11-05); m2 <= 2 x.e + k + 2 <= k / 3
     // + 5 limbs (tiny: x.e <= -k / 3 + 4 / 3)
-    const int64_t m2 = sbn4::min<int64_t>(2 * nt, sbn4::max<int64_t>(1, 3 * x.e - G + 1));
+    const int64_t m2 = sbn4::algo::min<int64_t>(2 * nt, sbn4::algo::max<int64_t>(1, 3 * x.e - G + 1));
     std::memcpy(X2, P + (2 * nt - m2), size_t(m2) * 8);
     mulx(c, P, X2, m2, xt, nt);
     const int64_t e3 = 3 * et + (2 * nt - m2), n3 = m2 + nt;   // x^3's value P B^e3
@@ -144,7 +144,7 @@ void mulx(ctx &c, limb *r, const limb *a, int64_t an, const limb *b, int64_t bn)
         bool sq;
         std::chrono::steady_clock::time_point m0;
         ~mtrace() {
-            const int k = sbn4::min(63, int(2 * std::log2(double(an + bn))));
+            const int k = sbn4::algo::min(63, int(2 * std::log2(double(an + bn))));
             tacc.meas[k] += std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - m0).count();
             tacc.pred[k] += mul_cost_ns(*c.tu, uint64_t(an), uint64_t(bn), c.rule.threads, c.rule.loaded ? c.busy : 0);
             ++tacc.cnt[k];
@@ -253,7 +253,7 @@ void babai(const fp_exp_basis &b, const limb *tw, int64_t Wd, double maxw, int64
     for (uint32_t li = 0; li < b.head->levels; ++li) {
         const level_view lv = level_of(b, li);
         if (!lv.sigma || lv.sigma + 127 >= 64 * (WL - 2)) break;
-        const int64_t wl = sbn4::min<int64_t>(Wd, (lv.sigma + 127) / 64 + 2);
+        const int64_t wl = sbn4::algo::min<int64_t>(Wd, (lv.sigma + 127) / 64 + 2);
         dot(a, tw + (Wd - wl), wl, cur, src);
         for (int j = 0; j < n; ++j) tau[j] = -double(b.omega[j]) * double(cur[j]);
         tau[n] = scaled_value(a, wl, lv.sigma);
@@ -325,15 +325,15 @@ void vadd_in(ctx &c, val &a, const val &b, int64_t room) noexcept {
         a.n = b.n, a.e = b.e;
         return;
     }
-    const int64_t top = sbn4::max(a.e + a.n, b.e + b.n), lo = sbn4::max(sbn4::min(a.e, b.e), top - c.cut - 1);
+    const int64_t top = sbn4::algo::max(a.e + a.n, b.e + b.n), lo = sbn4::algo::max(sbn4::algo::min(a.e, b.e), top - c.cut - 1);
     const int64_t n = top - lo + 1;
     SBN4_CHECKED_INVARIANT(n <= room, "fp exp: a sum within its room");
     // a's limbs from lo at their place (moved within its rooms), zeros around them, then + b's from lo
-    const int64_t as = sbn4::max<int64_t>(0, lo - a.e), ao = a.e + as - lo, an = a.n - as;
+    const int64_t as = sbn4::algo::max<int64_t>(0, lo - a.e), ao = a.e + as - lo, an = a.n - as;
     std::memmove(a.p + ao, a.p + as, size_t(an) * 8);
     for (int64_t i = 0; i < ao; ++i) a.p[i] = 0;
     for (int64_t i = ao + an; i < n; ++i) a.p[i] = 0;
-    const int64_t bs = sbn4::max<int64_t>(0, lo - b.e), bo = b.e + bs - lo, bc = b.n - bs;
+    const int64_t bs = sbn4::algo::max<int64_t>(0, lo - b.e), bo = b.e + bs - lo, bc = b.n - bs;
     if (bc > 0) {
         const limb cy = core::add_n(a.p + bo, a.p + bo, b.p + bs, size_t(bc));
         if (cy) core::add_1(a.p + bo + bc, size_t(n - bo - bc), cy);
@@ -349,17 +349,17 @@ void vadd(ctx &c, val &dst, const val &a, const val &b, int64_t room) noexcept {
         dst.n = s.n, dst.e = s.e;
         return;
     }
-    const int64_t top = sbn4::max(a.e + a.n, b.e + b.n), lo = sbn4::max(sbn4::min(a.e, b.e), top - c.cut - 1);
+    const int64_t top = sbn4::algo::max(a.e + a.n, b.e + b.n), lo = sbn4::algo::max(sbn4::algo::min(a.e, b.e), top - c.cut - 1);
     const int64_t n = top - lo + 1;
     SBN4_CHECKED_INVARIANT(n <= room, "fp exp: a sum within its room");
     // dst = x's limbs from lo (x: the operand reaching top), then + y's from lo, the carry up to dst's spare top limb
     const bool ax = a.e + a.n >= b.e + b.n;
     const val &x = ax ? a : b, &y = ax ? b : a;
-    const int64_t xs = sbn4::max<int64_t>(0, lo - x.e), xo = x.e + xs - lo;
+    const int64_t xs = sbn4::algo::max<int64_t>(0, lo - x.e), xo = x.e + xs - lo;
     for (int64_t i = 0; i < xo; ++i) dst.p[i] = 0;
     std::memcpy(dst.p + xo, x.p + xs, size_t(x.n - xs) * 8);
     dst.p[n - 1] = 0;
-    const int64_t ys = sbn4::max<int64_t>(0, lo - y.e), yo = y.e + ys - lo, yc = y.n - ys;
+    const int64_t ys = sbn4::algo::max<int64_t>(0, lo - y.e), yo = y.e + ys - lo, yc = y.n - ys;
     if (yc > 0) {
         const limb cy = core::add_n(dst.p + yo, dst.p + yo, y.p + ys, size_t(yc));
         if (cy) core::add_1(dst.p + yo + yc, size_t(n - yo - yc), cy);
@@ -369,7 +369,7 @@ void vadd(ctx &c, val &dst, const val &a, const val &b, int64_t room) noexcept {
     cut_to(dst, c.cut);
 }
 bool vdiff(ctx &c, val &dst, const val &a, const val &b) noexcept {
-    const int64_t top = sbn4::max(a.e + a.n, b.e + b.n), lo = sbn4::max(sbn4::min(a.e, b.e), top - c.cut - 1);
+    const int64_t top = sbn4::algo::max(a.e + a.n, b.e + b.n), lo = sbn4::algo::max(sbn4::algo::min(a.e, b.e), top - c.cut - 1);
     const int64_t n = top - lo;
     auto at = [](const val &v, int64_t p) -> limb {
         const int64_t i = p - v.e;
@@ -401,7 +401,7 @@ limb *powers(ctx &c, const val &u, uint64_t N, val *pw) noexcept {
     const int64_t L = u.n;
     pw[0] = val{a, L, 0};
     std::memcpy(a, u.p, size_t(L) * 8);
-    a += sbn4::min(c.g.cap + 1, L + 1);
+    a += sbn4::algo::min(c.g.cap + 1, L + 1);
     for (int np = 1; (uint64_t(1) << np) < N; ++np) {
         // lean (docs/proofs/fp-exp.md 26): the entries over half the cap are not kept; a merge squares the last kept
         // one up to its entry (the same squares, the same cuts)
@@ -411,7 +411,7 @@ limb *powers(ctx &c, const val &u, uint64_t N, val *pw) noexcept {
         }
         pw[np] = val{a, 0, 0};
         vmul(c, pw[np], pw[np - 1], pw[np - 1]);
-        a += sbn4::min(c.g.cap + 1, (int64_t(1) << np) * L + 1);
+        a += sbn4::algo::min(c.g.cap + 1, (int64_t(1) << np) * L + 1);
     }
     SBN4_CHECKED_INVARIANT(a <= c.b.ar + c.g.arena, "fp exp: the power table within the arena");
     return a;
@@ -442,7 +442,7 @@ struct real_ring {
         for (uint64_t i = b; i-- > a;) {
             const int64_t ob = B.sb * int64_t(len), o = ob >> 6;
             const unsigned r = unsigned(ob & 63);
-            const int64_t qm = qn + (r ? 1 : 0), xn = sbn4::max(tn, qm + o) + 1;
+            const int64_t qm = qn + (r ? 1 : 0), xn = sbn4::algo::max(tn, qm + o) + 1;
             SBN4_CHECKED_INVARIANT(xn + L <= leaf_limbs(c.g) && qn < qroom && qm <= 24, "fp exp: a leaf within its rooms");
             // T += Q 2^ob (xn limbs: one spare)
             for (int64_t j = tn; j < xn; ++j) Tp[j] = 0;
@@ -660,8 +660,8 @@ double chunk_cost(uint64_t N, int64_t sb, int64_t cap) noexcept {
     if (N <= 1) return 0.05;
     const double l2 = std::log2(double(N)), s = double(N) * (double(sb) + l2) / (64.0 * double(cap));
     double t = 0;
-    for (int j = 0; j < int(std::ceil(l2)); ++j) t += sbn4::min(std::ldexp(1.0, j), s);
-    return (1 + 8.0 / double(sbn4::max<int64_t>(sb, 1))) * t + 0.5;
+    for (int j = 0; j < int(std::ceil(l2)); ++j) t += sbn4::algo::min(std::ldexp(1.0, j), s);
+    return (1 + 8.0 / double(sbn4::algo::max<int64_t>(sb, 1))) * t + 0.5;
 }
 uint64_t chunk_out(const geo &g) noexcept { return take_bytes(uint64_t(g.cap + 2) * 8); }
 uint64_t chunks_frame(const geo &g, const tuning &tu, unsigned w, int64_t Dend, const task_args *const *ta, int nta,
@@ -738,7 +738,7 @@ int part_groups(const double *wt, int n, unsigned w, pgroup *g) noexcept {
 int chunk_split(cspec *cs, int n, unsigned w, unsigned &w0) noexcept {
     int ord[CHUNK_SPECS];
     for (int i = 0; i < n; ++i) ord[i] = i;
-    sbn4::stable_sort(ord, ord + n, [&](int a, int b) { return cs[a].wt > cs[b].wt; });
+    sbn4::algo::stable_sort(ord, ord + n, [&](int a, int b) { return cs[a].wt > cs[b].wt; });
     double wt[CHUNK_SPECS];
     for (int i = 0; i < n; ++i) wt[i] = cs[ord[i]].wt;
     pgroup g[CHUNK_SPECS];
@@ -746,7 +746,7 @@ int chunk_split(cspec *cs, int n, unsigned w, unsigned &w0) noexcept {
     SBN4_INVARIANT(k >= 2, "fp exp: two groups of chunks at least");
     int gi[CHUNK_SPECS];
     for (int j = 0; j < k; ++j) gi[j] = j;
-    sbn4::stable_sort(gi, gi + k, [&](int a, int b) { return g[a].r > g[b].r; });
+    sbn4::algo::stable_sort(gi, gi + k, [&](int a, int b) { return g[a].r > g[b].r; });
     bool in0[CHUNK_SPECS];
     unsigned r[2] = {0, 0};
     int n0 = 0;
@@ -780,7 +780,7 @@ void run_chunks(ctx &c, cspec *cs, int n, val &up, val &dn, int64_t Dend, const 
     int nbf = team ? bound_specs(c.g.Wd, Dend, TEAM_SPLIT, nsplit(TEAM_SPLIT), NFOLD, NFOLD_EXTRA, bf) : 0;
     if (nta) {   // (the tasks after the chunks, at the same positions in the run's list as in the bound family's)
         cspec run[CHUNK_SPECS];
-        const int at = team ? sbn4::max(n, nbf) : n;
+        const int at = team ? sbn4::algo::max(n, nbf) : n;
         for (int i = 0; i < at; ++i) {
             run[i] = i < n ? cs[i] : cspec{};   // (N 0: a position the run's chunks do not reach)
             if (i < n && cs[i].u.p == &cs[i].w) run[i].u.p = &run[i].w;

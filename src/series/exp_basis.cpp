@@ -61,7 +61,7 @@ bool exps(uint64_t m, const uint64_t *p, unsigned n, int s, int8_t *e) noexcept 
 bool pairs_of(unsigned n, const uint64_t *p, pairs &P) noexcept {
     P.n = n;
     std::memset(P.e, 0, sizeof P.e);
-    const unsigned nb = sbn4::min(n, TB);
+    const unsigned nb = sbn4::algo::min(n, TB);
     for (unsigned i = 0; i < nb; ++i) {
         const gen::exp_basis_pair &t = gen::exp_basis_pairs[gen::exp_basis_first[nb - 1] + i];
         P.u[i] = t.u, P.v[i] = t.v;
@@ -181,13 +181,13 @@ bool shape_of(unsigned n, int64_t k, const pairs &P, const inverse &X, shape &S)
         double s = 0;
         for (unsigned i = 0; i < S.nb; ++i) s += std::fabs(double(X.num[j][i]));
         err[j] = 1.25 * s / double(X.den[j]) + 1;
-        mx = sbn4::max(mx, err[j]);
+        mx = sbn4::algo::max(mx, err[j]);
     }
     for (unsigned j = S.nb; j < n; ++j) {
         double s = 1.25;
         for (unsigned l = 0; l < j; ++l) s += std::fabs(double(P.e[j][l])) * err[l];
         err[j] = s / std::fabs(double(P.e[j][j])) + 1;
-        mx = sbn4::max(mx, err[j]);
+        mx = sbn4::algo::max(mx, err[j]);
     }
     if (!(mx < 0x1p500)) return false;
     // within 2^-10 B^(L - k - 4): gl guard limbs with 2^(64 gl - 10) > mx
@@ -195,18 +195,18 @@ bool shape_of(unsigned n, int64_t k, const pairs &P, const inverse &X, shape &S)
     while (std::ldexp(1.0, int(64 * S.gl - 10)) <= mx) ++S.gl;
     S.L = k + 4 + S.gl;
     S.leps = -64 * S.L - 2;
-    S.wmax = sbn4::min<int64_t>(64 * (k + 2), plan::fp_exp_basis_wcap);
+    S.wmax = sbn4::algo::min<int64_t>(64 * (k + 2), plan::fp_exp_basis_wcap);
     // the levels: to sigma_max = n log2(16 wmax / sqrt(n)) - sum_j log2 omega_j + 32 (the lattice's determinant at
     // sigma is about 2^sigma prod_j omega_j: its reduced vectors' length 2^(sigma / n) (prod omega)^(1 / n) reaches a
     // weight of wmax there; docs/proofs/fp-exp.md 22), within the residuals' limbs
     double lo = 0;
     for (unsigned j = 0; j < n; ++j) lo += std::log2(double(S.omega[j]));
     double sm = double(n) * std::log2(16.0 * double(S.wmax) / std::sqrt(double(n))) - lo + 32;
-    sm = sbn4::min(sm, 64.0 * 22 - 128);
+    sm = sbn4::algo::min(sm, 64.0 * 22 - 128);
     const int64_t st = plan::fp_exp_basis_step;
-    S.levels = uint32_t(sbn4::max<int64_t>(1, (int64_t(std::ceil(sm)) + st - 1) / st));
+    S.levels = uint32_t(sbn4::algo::max<int64_t>(1, (int64_t(std::ceil(sm)) + st - 1) / st));
     S.sigma_max = int64_t(S.levels) * st;
-    S.wl = sbn4::min<int64_t>(S.L, (S.sigma_max + 127) / 64 + 2);
+    S.wl = sbn4::algo::min<int64_t>(S.L, (S.sigma_max + 127) / 64 + 2);
     return true;
 }
 
@@ -248,7 +248,7 @@ void add_scaled(limb *row, int64_t L, const limb *z, const fxr &r, int64_t a) no
     const int64_t nz = int64_t(fp::len(r.ns));
     const int64_t at = L + r.e - nz;   // z[0]'s position in the row
     const int64_t s = at < 0 ? -at : 0, o = at < 0 ? 0 : at;
-    const int64_t m = sbn4::min<int64_t>(nz - s, L + 1 - o);
+    const int64_t m = sbn4::algo::min<int64_t>(nz - s, L + 1 - o);
     if (m <= 0) return;
     const limb w = limb(a < 0 ? -a : a);
     if (a > 0) {
@@ -285,13 +285,13 @@ status exp_basis_query(unsigned n, int64_t k, const series_limits &lim, exp_basi
     for (unsigned j = 0; j < n; ++j) S.omega[j] = omega_of(j, S.p[j]);
     pairs P;
     if (!pairs_of(n, S.p, P)) return unsupported(spec::limit_exp_basis_primes.id, n, NMAX);
-    S.nb = sbn4::min(n, TB);
+    S.nb = sbn4::algo::min(n, TB);
     // (the inverse's work matrix on the machine stack here: 25 x 50 rationals, 40 KB)
     rat A[TB][2 * TB];
     inverse X;
     if (!inverse_of(P, S.nb, A, X) || !shape_of(n, k, P, X, S)) return unsupported(spec::limit_exp_basis_primes.id, n, NMAX);
     p.n = n, p.k = k, p.L = S.L, p.leps = S.leps, p.wmax = S.wmax, p.levels = S.levels;
-    p.threads = sbn4::max(lim.threads, 1u);
+    p.threads = sbn4::algo::max(lim.threads, 1u);
     p.bytes = plan::fp_exp_basis_bytes(n, S.L, S.levels);
     // each pair's constant: the frame and the result's room at the largest
     uint64_t cf = 0;
@@ -303,8 +303,8 @@ status exp_basis_query(unsigned n, int64_t k, const series_limits &lim, exp_basi
         if (const status s = constant_query(pair_formula(P.u[i], P.v[i], P.kind[i]), S.leps, sl, series_switches{}, cp);
             !s.ok())
             return s;
-        cf = sbn4::max(cf, cp.frame_bytes);
-        zroom = sbn4::max(zroom, cp.limbs);
+        cf = sbn4::algo::max(cf, cp.frame_bytes);
+        zroom = sbn4::algo::max(zroom, cp.limbs);
     }
     p.frame_bytes = own_bytes(own_of(n, S.nb, zroom, S.wl)) + cf;
     if (lim.memory_bytes && lim.memory_bytes < p.frame_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
@@ -318,7 +318,7 @@ void exp_basis_build(const exp_basis_plan &p, const exec &e, void *out) noexcept
     first_primes(n, S.p);
     for (unsigned j = 0; j < n; ++j) S.omega[j] = omega_of(j, S.p[j]);
     pairs P;
-    S.nb = sbn4::min(n, TB);
+    S.nb = sbn4::algo::min(n, TB);
     frame_scope scope(e.stack);
     // (the query's sizes: the same derivation; the constant plans are re-queried, pure and the same)
     int64_t zroom = 0;   // (the largest result room, as the query's)
@@ -331,7 +331,7 @@ void exp_basis_build(const exp_basis_plan &p, const exec &e, void *out) noexcept
         series_limits sl{0, p.threads};
         const status s = constant_query(pair_formula(P.u[i], P.v[i], P.kind[i]), S.leps, sl, series_switches{}, *cp);
         SBN4_INVARIANT(s.ok(), "exp basis: a pair's plan");
-        zroom = sbn4::max(zroom, cp->limbs);
+        zroom = sbn4::algo::max(zroom, cp->limbs);
     }
     limb *z = e.stack.take<limb>(size_t(zroom));
     int64_t *U = e.stack.take<int64_t>(size_t(n) * n);

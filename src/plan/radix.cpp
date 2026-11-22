@@ -100,13 +100,13 @@ bool parts_of(const format_shape &s, format_parts &p, bool decimal_ascii) noexce
             const uint64_t d = cr::fraction_digit_capacity(p.fb - 2, s.base);
             cap = d > cr::word_digits ? d - cr::word_digits : 0;
         }
-        p.D = sbn4::min(p.D, cap);
+        p.D = sbn4::algo::min(p.D, cap);
     }
     if (!p.bits && p.D && p.fb) {
         p.yn = size_t((p.fb + 63) / 64);
         p.pad = unsigned(64 * p.yn - p.fb);
         p.frac_view = !p.pad && p.fb <= 64 * s.limbs;
-        const size_t ny = sbn4::min<size_t>(p.yn, s.limbs + 1), L = cr::node_limbs(p.b, radix_fragments(p.D));
+        const size_t ny = sbn4::algo::min<size_t>(p.yn, s.limbs + 1), L = cr::node_limbs(p.b, radix_fragments(p.D));
         p.zero_fraction = p.yn - ny >= L;
     }
     if (p.int_bits) {
@@ -148,8 +148,8 @@ uint64_t format_frame(const format_shape &s, const format_parts &p, const mul_ru
     if (p.int_method == method::serial)   // its copy on the machine stack to radix_words_max_limbs
         need = (p.int_view || p.li <= radix_words_max_limbs ? 0 : limbs_bytes(p.li)) + radix_format_int_serial_bytes(s.base, p.li, rule);
     if (p.frac_method == method::tree)
-        need = sbn4::max(need, (p.frac_view ? 0 : limbs_bytes(p.yn)) + radix_format_fraction_bytes(s.base, p.D, p.yn, rule));
-    if (p.frac_method == method::serial) need = sbn4::max(need, limbs_bytes(cr::serial_fraction_words(p.yn, p.D, s.base)));
+        need = sbn4::algo::max(need, (p.frac_view ? 0 : limbs_bytes(p.yn)) + radix_format_fraction_bytes(s.base, p.D, p.yn, rule));
+    if (p.frac_method == method::serial) need = sbn4::algo::max(need, limbs_bytes(cr::serial_fraction_words(p.yn, p.D, s.base)));
     return need;
 }
 bool framed(const format_parts &p) noexcept {
@@ -299,7 +299,7 @@ format_layout format_layout_of(const format_shape &s) noexcept {
 size_t parse_limbs_of(const parse_shape &s) noexcept {
     cr::base_info b;
     if (!cr::base_info_of(s.base, b)) return 0;
-    if (b.odd == 1) return sbn4::max<size_t>(1, cr::limbs_for_bits(b.twos * s.integer_digits + s.bits));
+    if (b.odd == 1) return sbn4::algo::max<size_t>(1, cr::limbs_for_bits(b.twos * s.integer_digits + s.bits));
     return radix_parse_fraction_limbs(s.base, s.integer_digits, s.bits);
 }
 
@@ -319,7 +319,7 @@ status format_query(const format_shape &s, const uint8_t *alphabet, const mul_li
     (void)parts_of(s, p, q.digits.decimal_ascii);
     q.shape = s;
     q.layout = layout_of(s, p);
-    q.threads = format_threads(p, sbn4::max(1u, limits.threads));
+    q.threads = format_threads(p, sbn4::algo::max(1u, limits.threads));
     status beyond = ok_status();   // an inner product past the L tier (mul_rule)
     q.frame_bytes = format_frame(s, p, mul_rule{&tu, q.threads, false, false, &beyond});
     if (!beyond.ok()) return beyond;
@@ -349,7 +349,7 @@ status parse_query(const parse_shape &s, const uint8_t *alphabet, const mul_limi
     if (!cr::digit_plan_init(q.digits, s.base, alphabet)) return {code::unsupported, subject::none, 0, 0, 0};
     q.shape = s;
     q.limbs = parse_limbs_of(s);
-    q.threads = parse_threads(size_t(q.limbs), sbn4::max(1u, limits.threads));
+    q.threads = parse_threads(size_t(q.limbs), sbn4::algo::max(1u, limits.threads));
     status beyond = ok_status();   // an inner product past the L tier (mul_rule)
     q.frame_bytes = parse_frame(s, parse_method_of(s, q.digits), mul_rule{&tu, q.threads, false, false, &beyond});
     if (!beyond.ok()) return beyond;

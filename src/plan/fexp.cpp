@@ -69,7 +69,7 @@ geo geo_of(int64_t k, int method) noexcept {
         g.ws = int64_t(MMAX + 5) * (g.Wd + 3) + 8;
     } else if (method == M_BASIS) {   // (the reduction's as dioph's, P Q within the weight cap; the series' as burst's)
         g.WF = k + 3;
-        g.pm = sbn4::min<int64_t>(g.Wd, fp_exp_basis_wcap / 64) + 2;
+        g.pm = sbn4::algo::min<int64_t>(g.Wd, fp_exp_basis_wcap / 64) + 2;
         const int64_t Ds = burst_stop(g.Wd);
         g.ws = Ds >= g.Wd ? 1 : int64_t(blocks_of(sinh_terms(64 * Ds, g.Wd)) + 5) * (g.Wd + 3) + 8;
     } else if (method == M_LEAN) {   // (burst to the end: no series; the binary splitting right first)
@@ -273,7 +273,7 @@ status dioph_exp(ctx &c, limb *z, const fx &x, int64_t L2, int64_t k, fxr &out, 
     int64_t cr[PMAX] = {};
     bool tneg;   // t' = -acc (exp(t') = 1 / exp(acc))
     if (bs) {
-        babai(*bs, tw, Wd, double(sbn4::min<int64_t>(64 * Wd, fp_exp_basis_wcap)), cr);
+        babai(*bs, tw, Wd, double(sbn4::algo::min<int64_t>(64 * Wd, fp_exp_basis_wcap)), cr);
         dot(c.b.acc, tw, Wd, cr, src);
         tneg = negate_if(c.b.acc, Wd);
     } else {
@@ -476,8 +476,8 @@ status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mu
     uint64_t &into = fp_part ? fb : b;
     status short_st = ok_status();   // (a part short of room: its quote counted, the other parts still asked)
     auto take = [&](status st, const fp_plan &f) {
-        if (st.ok()) into = sbn4::max(into, f.frame_bytes);
-        else if (st.c == code::insufficient) into = sbn4::max(into, st.needed), short_st = st, st = ok_status();
+        if (st.ok()) into = sbn4::algo::max(into, f.frame_bytes);
+        else if (st.c == code::insufficient) into = sbn4::algo::max(into, st.needed), short_st = st, st = ok_status();
         return st;
     };
     fp_plan a{}, d{};
@@ -512,7 +512,7 @@ status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mu
             bound_tasks(g, Dend, E, S);
             if (tasks_repay(g, tu, &E, S, rule.threads)) ta[nta++] = &E, ta[nta++] = &S;
         }
-        b = sbn4::max(b, chunks_frame(g, tu, rule.threads, Dend, ta, nta, tie_k));
+        b = sbn4::algo::max(b, chunks_frame(g, tu, rule.threads, Dend, ta, nta, tie_k));
     }
     bytes = b;
     if (fp_part) *fp_part = fb;
@@ -521,7 +521,7 @@ status needs(const geo &g, const mul_limits &rest, const tuning &tu, slot &S, mu
 // lean's quote (section 26): the kept buffers, then the larger of the chunks' region with the slot's products and the
 // divisions (which run where the region was)
 uint64_t lean_quote(const geo &g, uint64_t slot_part, uint64_t fp_part) noexcept {
-    return long_bytes(g) + sbn4::max(take_bytes(chunk_region(g)) + slot_part, fp_part);
+    return long_bytes(g) + sbn4::algo::max(take_bytes(chunk_region(g)) + slot_part, fp_part);
 }
 
 
@@ -540,8 +540,8 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, co
     // the basis where the run's exp is within the plan's basis limbs (section 23)
     const bool dio = kp <= dmax || (m1 && !tiny && ke <= dmax);
     const bool bas = !dio && bk > 0 && ke <= bk;
-    const geo g = dio ? geo_of(sbn4::min(kp, dmax), M_DIOPH)
-                      : bas ? geo_of(sbn4::min(kp, bk), M_BASIS) : geo_of(kp, lean ? M_LEAN : M_BURST);
+    const geo g = dio ? geo_of(sbn4::algo::min(kp, dmax), M_DIOPH)
+                      : bas ? geo_of(sbn4::algo::min(kp, bk), M_BASIS) : geo_of(kp, lean ? M_LEAN : M_BURST);
     if (e.stack.room(1) < own_bytes(g)) return insufficient(0, 0);
     frame_scope scope(e.stack);
     frame::mark chunk_at{};
@@ -637,7 +637,7 @@ status fp_exp_query(int64_t k, bool m1, const mul_limits &lim, fp_exp_plan &p, c
         q.J = chunks_from_0(gs[0].Wd);
     }
     uint64_t own = 0;
-    for (int i = 0; i < ng; ++i) own = sbn4::max(own, own_bytes(gs[i]));
+    for (int i = 0; i < ng; ++i) own = sbn4::algo::max(own, own_bytes(gs[i]));
     const bool short_room = lim.memory_bytes && lim.memory_bytes < own;
     const mul_limits rest{!lim.memory_bytes ? 0 : short_room ? 1 : lim.memory_bytes - own ? lim.memory_bytes - own : 1,
                                 lim.threads};
@@ -650,7 +650,7 @@ status fp_exp_query(int64_t k, bool m1, const mul_limits &lim, fp_exp_plan &p, c
         int tk = 0;
         const status ri = needs(gs[i], rest, tu, S, rule, b, 0, nullptr, nullptr, true, &tk);
         if (i == 0 && gs[0].method == M_BURST) q.tie_k = uint8_t(tk);
-        bytes = sbn4::max(bytes, b);
+        bytes = sbn4::algo::max(bytes, b);
         if (!ri.ok()) r = ri;
     }
     if (!r.ok() && r.c != code::insufficient) return r;
@@ -669,7 +669,7 @@ status fp_exp_query(int64_t k, bool m1, const mul_limits &lim, fp_exp_plan &p, c
             for (int i = 0; i < ng && ok; ++i) {
                 uint64_t bl = 0, fl = 0;
                 ok = needs(gs[i], mul_limits{0, lim.threads}, tu, S, rule, bl, 0, nullptr, &fl, false).ok();
-                floor = sbn4::max(floor, own + fl);
+                floor = sbn4::algo::max(floor, own + fl);
             }
             if (ok && floor < last) {
                 for (int st = 1; st <= 7; ++st) {

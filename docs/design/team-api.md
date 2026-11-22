@@ -309,7 +309,7 @@
 - 代价：
   - 区域里 team 那一段按 2 MiB 取整：W8 从 2 MiB 变成 4 MiB，W16 从 4 MiB 变成 8 MiB。只占地址（MAP_NORESERVE，保护页从不触碰）；
     同样大小的区域，值栈相应少 2–4 MiB。W4 及以下不变。
-  - `lock_stack`：mlock 不接受含不可访问页的范围，所以仍在 team_prepare 之前锁，保护页也被锁定、提交：每个 worker 多 256 KiB 锁定内存。
+  - `lock_stack`：区域创建仅对值栈（`base + tables + team_bytes` 起）调用 `mlock`，不锁定 `team` 段（含控制块、worker 栈及 `PROT_NONE` 保护页），避免锁定并提交无用的保护页。
   - 区域里透明大页的 VMA 在 team 那段被保护页切开，worker 栈和控制块改用 4 KiB 页；表和值栈的 2 MiB 对齐不变。
   - team_prepare、region::create 的时间和 team 运行的 A/B：见 README。
 

@@ -40,7 +40,7 @@ uint64_t apply_need(core::pq16_shape s, const spectrum_use &u, uint64_t deficit,
     switch (u.mode) {
     case spectrum_mode::linear:   // the short product into r's top, then the ring into r[0 .. c)
         if (!deficit) return take_bytes(scratch_of(s, size_t(u.an), size_t(u.bn), false, width));
-        return sbn4::max(mullo_need(size_t(u.an), size_t(u.bn), size_t(deficit), false, rule).frame, ring);
+        return sbn4::algo::max(mullo_need(size_t(u.an), size_t(u.bn), size_t(deficit), false, rule).frame, ring);
     case spectrum_mode::ring:
         return ring;
     case spectrum_mode::middle:   // the ring's result, then the window; or the fold's assembly
@@ -63,7 +63,7 @@ bool admits(core::pq16_shape s, const spectrum_use &u, uint64_t &deficit, bool l
         if (t <= c) return listed ? core::pq16_code_supported(s, size_t(u.an), size_t(u.bn))
                                   : core::pq16_supported(s, size_t(u.an), size_t(u.bn));
         deficit = t - c;   // the fold: the low deficit limbs by a short product (below the longer operand)
-        if (deficit > c / fold_deficit_div || deficit >= sbn4::max(u.an, u.bn) || u.an > c || u.bn > c) return false;
+        if (deficit > c / fold_deficit_div || deficit >= sbn4::algo::max(u.an, u.bn) || u.an > c || u.bn > c) return false;
         return core::pq16_cyclic_code_supported(s, size_t(u.an), size_t(u.bn)) && core::pq16_fold_range(s, lo, hi) &&
                t >= lo && t <= hi;
     case spectrum_mode::ring:
@@ -93,7 +93,7 @@ bool plan_on(const gen::pq16_admitted &w, uint64_t ring, const spectrum_use *use
         uint64_t d = 0;
         if (!admits(s, uses[j], d, true)) return false;
         deficit += d;
-        if (cost) *cost += core::pq16::native_cost_of(s, size_t(sbn4::min(uses[j].an, c)), size_t(uses[j].bn));
+        if (cost) *cost += core::pq16::native_cost_of(s, size_t(sbn4::algo::min(uses[j].an, c)), size_t(uses[j].bn));
     }
     return true;
 }
@@ -194,7 +194,7 @@ status spectrum_query_dot(uint64_t an, uint64_t bn, spectrum_plan &p, const tuni
         double cost = 0;
         uint64_t deficit = 0;
         if (!plan_on(w, ring, &use, 1, &cost, deficit) || deficit) continue;
-        if (!core::pq16_dot_admits(s, size_t(sbn4::min(an, bn)))) continue;
+        if (!core::pq16_dot_admits(s, size_t(sbn4::algo::min(an, bn)))) continue;
         if (direct_n == UINT32_MAX) direct_n = w.nfull;
         if (pick < 0 || cost < best) pick = int(i), best = cost;
     }
@@ -215,7 +215,7 @@ status spectrum_query_dot_ring(uint64_t min_ring, uint64_t an, uint64_t bn, spec
         const auto &w = gen::pq16_envelope_worst[i];
         if (w.nfull > direct_n) break;   // the first shape that runs it and its points' peers, as query_pick
         const core::pq16_shape s{w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits, w.balanced};
-        const uint64_t c = core::pq16_ring_limbs(s), a = sbn4::min(an, c);
+        const uint64_t c = core::pq16_ring_limbs(s), a = sbn4::algo::min(an, c);
         if (c < min_ring || !core::pq16_dot_ring_admits(s, size_t(a), size_t(bn))) continue;
         if (direct_n == UINT32_MAX) direct_n = w.nfull;
         const double cost = core::pq16::native_cost_of(s, size_t(a), size_t(bn));
@@ -224,7 +224,7 @@ status spectrum_query_dot_ring(uint64_t min_ring, uint64_t an, uint64_t bn, spec
     if (pick < 0) return u;
     const auto &w = gen::pq16_envelope_worst[pick];
     const core::pq16_shape s{w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits, w.balanced};
-    const spectrum_use use{sbn4::min(an, core::pq16_ring_limbs(s)), bn, spectrum_mode::ring};
+    const spectrum_use use{sbn4::algo::min(an, core::pq16_ring_limbs(s)), bn, spectrum_mode::ring};
     fill_plan(w, 0, &use, 1, p, tu, 1);
     return ok_status();
 }
@@ -314,8 +314,8 @@ void fill_plan(const gen::pq16_admitted &w, uint64_t deficit, const spectrum_use
     for (unsigned j = 0; j < nuses; ++j) {
         uint64_t d = 0;
         (void)admits(s, uses[j], d, true);
-        q.apply_bytes = sbn4::max(q.apply_bytes, apply_need(s, uses[j], d, width, rule));
-        bn = sbn4::max(bn, uses[j].bn);
+        q.apply_bytes = sbn4::algo::max(q.apply_bytes, apply_need(s, uses[j], d, width, rule));
+        bn = sbn4::algo::max(bn, uses[j].bn);
     }
     if (width > 1) q.forward_bytes = take_bytes(core::pq16_forward_team_scratch_bytes(s, width));
     p = q;

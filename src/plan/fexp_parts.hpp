@@ -73,7 +73,7 @@ template <class F>
 void top_pieces(limb t, limb nf, int64_t D, const int *sp, int nsp, F &&emit) noexcept {
     int64_t d = nf || !t ? 0 : __builtin_clzll(t);
     for (int si = 0; si < nsp; ++si) {
-        const int w = int(sbn4::min<int64_t>(sp[si], 64 - d));
+        const int w = int(sbn4::algo::min<int64_t>(sp[si], 64 - d));
         if (w <= 0) break;
         const limb ui = (t >> (64 - d - w)) & (w == 64 ? ~limb(0) : (limb(1) << w) - 1);
         if (d == 0 && nf) emit(ui | nf << w, int64_t(w), -int64_t(bitw(nf)), true);

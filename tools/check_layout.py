@@ -24,15 +24,19 @@ INLINE_ASM = re.compile(r'\b(?:asm|__asm__)\s*(?:volatile|__volatile__)?\s*\(\s*
 AVX512_IN_X86 = re.compile(r'%zmm\d|%k[1-7]\b|\{1to\d+\}|\bv(pmadd52|rsqrt14|rcp14|cvtusi2|cvtsd2usi|cvttsd2usi|fixupimm|getexp|scalef)\w*|\b_mm512_|\b__m512|\b__mmask')
 INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.M)
 SYS_INCLUDE = re.compile(r'^\s*#\s*include\s*<([^>]+)>', re.M)
-# Non-cxx layers must not include STL container/algorithm/heap-allocating headers:
-# std::array<T, N> and zero-allocation language/ABI headers (<cstdint>, <cstddef>,
-# <type_traits>, <bit>, <atomic>, <utility>, <new>, <cstring>, <cmath>, <initializer_list>)
-# are allowed; algorithms live in common/algo.hpp.
-BANNED_STL_HEADERS = {
-    'algorithm', 'numeric', 'vector', 'string', 'map', 'unordered_map',
-    'set', 'unordered_set', 'deque', 'list', 'forward_list', 'memory',
-    'functional', 'iostream', 'sstream', 'fstream',
+# Explicit allowlist of system headers in src/ (zero-allocation C++/C/POSIX/ISA headers only).
+# Non-cxx layers must not pull STL containers/algorithms/allocating headers; algorithms live in
+# common/algo.hpp (sbn4::algo). src/cxx/ additionally allows <string>, <string_view>, <compare>,
+# and <mimalloc.h> for its public C++ boundary.
+ALLOWED_SYS_HEADERS = {
+    'array', 'atomic', 'bit', 'cfloat', 'chrono', 'climits', 'cmath', 'cpuid.h',
+    'cstddef', 'cstdint', 'cstdio', 'cstdlib', 'cstring', 'ctime', 'fcntl.h',
+    'immintrin.h', 'initializer_list', 'limits', 'linux/futex.h', 'math.h', 'new',
+    'pthread.h', 'sanitizer/asan_interface.h', 'sched.h', 'stddef.h', 'stdint.h',
+    'stdio.h', 'stdlib.h', 'string.h', 'sys/mman.h', 'sys/stat.h', 'sys/syscall.h',
+    'time.h', 'type_traits', 'unistd.h', 'utility', 'x86intrin.h',
 }
+ALLOWED_CXX_HEADERS = ALLOWED_SYS_HEADERS | {'compare', 'mimalloc.h', 'string', 'string_view'}
 COMMENT = re.compile(r'//[^\n]*|/\*.*?\*/', re.S)
 # contract 02 "一套状态码": the public layers' headers return one status type (sbn4::status, common/status.hpp) and declare
 # no other
@@ -94,14 +98,11 @@ def check():
                     to = inc.split('/')[0]
                     if me in RANK and to in RANK and RANK[to] > RANK[me] and (me, to) not in ALLOWED_UP:
                         out.append((rel, f'include upwards ({me} -> {to}): {inc}'))
-                if me != 'cxx':
-                    for hdr in SYS_INCLUDE.findall(s):
-                        if hdr in BANNED_STL_HEADERS:
-                            out.append((rel, f'banned STL header outside cxx/: <{hdr}>'))
-                else:
-                    for hdr in SYS_INCLUDE.findall(s):
-                        if hdr in BANNED_STL_HEADERS and hdr != 'string':
-                            out.append((rel, f'banned STL container/algorithm header in cxx/: <{hdr}>'))
+                allowed = ALLOWED_CXX_HEADERS if me == 'cxx' else ALLOWED_SYS_HEADERS
+                for hdr in SYS_INCLUDE.findall(s):
+                    if hdr not in allowed:
+                        scope = 'cxx/' if me == 'cxx' else 'non-cxx src/'
+                        out.append((rel, f'disallowed system header in {scope}: <{hdr}>'))
     # the build table's isa matches each file's directory
     import json
     for e in json.load(open(os.path.join(ROOT, 'config', 'sources.json')))['entries']:

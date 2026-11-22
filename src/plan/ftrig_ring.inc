@@ -53,7 +53,7 @@ struct rot_ring {
                 qp = qs, qm = qn + 1;
             }
             // X = Q 2^ob + (-1)^rneg R: its magnitude, xneg
-            const int64_t xn0 = sbn4::max(qm + o, rn) + 1;
+            const int64_t xn0 = sbn4::algo::max(qm + o, rn) + 1;
             SBN4_CHECKED_INVARIANT(xn0 + B.u.n <= leaf_limbs(c.g) && qn < qroom && qm <= 26, "fp trig: a leaf within its rooms");
             bool xneg = false;
             for (int64_t j = 0; j < xn0; ++j) X[j] = 0;

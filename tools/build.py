@@ -31,8 +31,9 @@ WRAPPED = ['malloc', 'calloc', 'realloc', 'free', 'aligned_alloc', 'posix_memali
            'mmap', 'munmap', 'mprotect', 'mlock', 'madvise']
 TLS_RELOCATIONS = ('TPOFF', 'TLSGD', 'TLSLD', 'DTPOFF', 'TLSDESC', 'DTPMOD')
 NO_TLS_LAYERS = {'common', 'core', 'plan'}
-HEAP_ALLOC_EXACT = {'malloc', 'calloc', 'realloc', 'free', 'aligned_alloc', 'posix_memalign'}
-HEAP_ALLOC_PREFIXES = ('_Znw', '_Zna', '_Zdl', '_Zda')
+HEAP_ALLOC_EXACT = {'malloc', 'calloc', 'realloc', 'free', 'aligned_alloc', 'posix_memalign',
+                    'memalign', 'valloc', 'strdup', 'strndup'}
+HEAP_ALLOC_PREFIXES = ('_Znw', '_Zna', '_Zdl', '_Zda', 'mi_')
 VARIANTS = {'native': [], 'checked': ['-DSBN4_CHECKED=1'],
             'asan': ['-DSBN4_CHECKED=1', '-fsanitize=address', '-fno-omit-frame-pointer'],
             'tsan': ['-DSBN4_CHECKED=1', '-fsanitize=thread', '-fno-omit-frame-pointer'],

@@ -19,12 +19,12 @@ void div_exact(hctx &c, value &q, uint64_t qr, const value &a, uint64_t ar, cons
             c.take(gn);   // g^-1 mod B^gn
             const auto kb = c.save();
             const plan::mul_need bi{plan::binvert_bytes(gn, gn, c.rule), 1, 0};
-            c.peak = sbn4::max(c.peak, c.at + bi.frame);
+            c.peak = sbn4::algo::max(c.peak, c.at + bi.frame);
             limb *pr = c.take(2 * gn);   // a block's product
             (void)pr;
             const plan::mul_need lo = plan::mullo_need(gn, gn, gn, false, c.rule), mu = plan::mul_need_of(gn, gn, false, c.rule);
-            c.peak = sbn4::max(c.peak, c.at + sbn4::max(lo.frame, mu.frame));
-            c.stack = sbn4::max({c.stack, lo.stack, mu.stack});
+            c.peak = sbn4::algo::max(c.peak, c.at + sbn4::algo::max(lo.frame, mu.frame));
+            c.stack = sbn4::algo::max({c.stack, lo.stack, mu.stack});
             c.restore(kb);
         }
         c.restore(k);
@@ -53,12 +53,12 @@ void div_exact(hctx &c, value &q, uint64_t qr, const value &a, uint64_t ar, cons
     plan::binvert(*c.e, ginv, g, gn, gn, c.rule);
     limb *pr = c.take(2 * gn);
     for (uint64_t i = 0; i < qn; i += gn) {
-        const uint64_t kk = sbn4::min(gn, qn - i);
+        const uint64_t kk = sbn4::algo::min(gn, qn - i);
         plan::mullo(*c.e, q.p + i, r + i, kk, ginv, kk, kk, false, c.rule);   // the block: r's low limbs g^-1
         if (i + kk >= qn) break;
         // r -= q_i g B^i: the limbs from i + kk below qn (the rest only checks: exact)
         plan::mul_by_rule(*c.e, pr, g, gn, q.p + i, kk, false, c.rule);
-        const uint64_t top = sbn4::min(qn, i + kk + gn), m = top - (i + kk);
+        const uint64_t top = sbn4::algo::min(qn, i + kk + gn), m = top - (i + kk);
         const limb bw = core::sub_n(r + i + kk, r + i + kk, pr + kk, m);
         if (bw && top < qn) core::sub_1(r + top, qn - top, bw);
     }
@@ -77,7 +77,7 @@ void div_exact(hctx &c, value &q, uint64_t qr, const value &a, uint64_t ar, cons
 // g of a merge of at most 64 terms: the odd primes to 61, constant divisors (g below 2^81: at most the odd part of
 // lcm(1 .. 32), 4.6e12, times each prime of (32, 64) once, 2.4e11)
 template <uint64_t... P> u128 lcm_g_short(uint64_t lim, uint64_t a, uint64_t mid, uint64_t b) noexcept {
-    const uint64_t shorter = sbn4::min(mid - a, b - mid);
+    const uint64_t shorter = sbn4::algo::min(mid - a, b - mid);
     u128 g = 1;
     auto one = [&](auto pc) {
         constexpr uint64_t p = decltype(pc)::value;
@@ -95,7 +95,7 @@ template <uint64_t... P> u128 lcm_g_short(uint64_t lim, uint64_t a, uint64_t mid
     return g;
 }
 uint64_t lcm_g(hctx &c, limb *gp, uint64_t gr, uint64_t a, uint64_t mid, uint64_t b) noexcept {
-    const uint64_t lim = sbn4::min<uint64_t>(c.lcm, b - a), np = odd_primes_upto(lim), wn = np + 2;
+    const uint64_t lim = sbn4::algo::min<uint64_t>(c.lcm, b - a), np = odd_primes_upto(lim), wn = np + 2;
     if (b - a <= 64 && gr >= 2) {
         if (!c.e) return 0;
         const u128 g = lcm_g_short<3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61>(lim, a, mid, b);
@@ -106,7 +106,7 @@ uint64_t lcm_g(hctx &c, limb *gp, uint64_t gr, uint64_t a, uint64_t mid, uint64_
     limb *buf = c.take(wn), *tmp = c.take(wn);
     uint8_t *flag = reinterpret_cast<uint8_t *>(c.take((np + 7) / 8 + 1));
     if (!c.e) {   // the account: the runs, a product's frame at most
-        c.peak = sbn4::max(c.peak, c.at + plan::mul_need_of(wn, wn, false, c.rule).frame);
+        c.peak = sbn4::algo::max(c.peak, c.at + plan::mul_need_of(wn, wn, false, c.rule).frame);
         c.restore(k);
         return 0;
     }
@@ -140,7 +140,7 @@ uint64_t lcm_g(hctx &c, limb *gp, uint64_t gr, uint64_t a, uint64_t mid, uint64_
         ++end;
         while (sp >= 2 && st[sp - 1].level == st[sp - 2].level) merge_top();
     };
-    const uint64_t shorter = sbn4::min(mid - a, b - mid);
+    const uint64_t shorter = sbn4::algo::min(mid - a, b - mid);
     limb acc = 1;
     for (uint64_t i = 0; i < np; ++i) {
         if (!flag[i]) continue;

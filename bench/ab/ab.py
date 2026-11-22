@@ -130,7 +130,10 @@ def arm(args):
         sh(cpus + py + ['bench', '--only', args.driver], cwd=tree)
         nd = Path(tempfile.mkdtemp(prefix='ab-nd-'))
         sh(cpus + py + ['ndjson', '--out', str(nd)], cwd=tree, stdout=subprocess.DEVNULL)
-        src = re.search(r'tuning_source = "([^"]*)"', (tree / 'src/gen/tuning_default.hpp').read_text()).group(1)
+        tdef = tree / 'src/gen/znver5/tuning_default.hpp'
+        if not tdef.exists():
+            tdef = tree / 'src/gen/tuning_default.hpp'
+        src = re.search(r'tuning_source = "([^"]*)"', tdef.read_text()).group(1)
         routes = subprocess.run([str(nd / 'tune'), 'show', str(tree / src)], check=True, capture_output=True,
                                 text=True).stdout
         shutil.rmtree(nd)

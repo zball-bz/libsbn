@@ -38,7 +38,7 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
     const unbal_kernel k = unbal_kernel(u.kernel);
     const size_t m = size_t(u.m ? u.m : 1) * bn;
     const unsigned pw = w > 1 && unbal_team(u.team) == unbal_team::product ? w : 1;
-    const unsigned pw16 = sbn4::min(pw, 8u);   // PQ16's team split: 2, 4, 8 ranks
+    const unsigned pw16 = sbn4::algo::min(pw, 8u);   // PQ16's team split: 2, 4, 8 ranks
     br.pw = 1;
     br.caller_only = false;
     auto even = [&](size_t cmax) {   // q chunks of c or c - 1 limbs
@@ -67,14 +67,14 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
     }
     if (k == unbal_kernel::u52) {
         if (bn > core::u52_max_limbs) return false;
-        size_t cmax = sbn4::min(m, core::u52_max_limbs);
+        size_t cmax = sbn4::algo::min(m, core::u52_max_limbs);
         if (w > 1) {   // chunks per rank: as long as a worker's stack holds, else on the caller
             // and at least one per rank of 8 at most, each at least bn (2026-10-28: chunks of m bn left an <= 2048 at bn
             // 45-75 in one, the product on one rank or by the total on the team, 1.3-1.6x what a 2-chunk team took past
             // 2048; on the 16 class more ranks only where the chunks of m bn are more: filled to 16 at an 16384, bn 45-128
             // took 1.6-1.9x the 8-12 ranks of those)
-            const size_t fill = sbn4::min(w, 8u);
-            cmax = sbn4::min(cmax, sbn4::max<size_t>(bn, (an + fill - 1) / fill));
+            const size_t fill = sbn4::algo::min(w, 8u);
+            cmax = sbn4::algo::min(cmax, sbn4::algo::max<size_t>(bn, (an + fill - 1) / fill));
             size_t c = cmax;
             while (c > 1 && u52_chunk_stack(c, bn) > blocked_worker_stack) c -= c / 8 + 1;
             if (u52_chunk_stack(c, bn) <= blocked_worker_stack) cmax = c;
@@ -111,7 +111,7 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
     core::pq16_shape ps{};
     size_t pq = 0;
     double pcost = 0;
-    for (unsigned mm = sbn4::max<unsigned>(u.m, 1); mm; mm = mm / 2 >= 2 ? mm / 2 : 0) {
+    for (unsigned mm = sbn4::algo::max<unsigned>(u.m, 1); mm; mm = mm / 2 >= 2 ? mm / 2 : 0) {
         core::pq16_shape s{};
         const mul_tier t0 = route_total(size_t(mm) * bn, bn, false, tu, &s, pw16, false);   // on the team: that width's
         if (t0 != mul_tier::pq16 && t0 != mul_tier::pq16_fold) continue;
@@ -127,7 +127,7 @@ bool blocked_setup(size_t an, size_t bn, const unbal_entry &u, const tuning &tu,
         if (route_direct(c + bn, tu, pw16, cs) && core::pq16_ring_limbs(cs) < ring0) s = cs;
         const double cost = core::pq16::native_cost_of(s, c, bn) * double(5 * q + 2);
         if (!pq || cost < pcost) ps = s, pq = q, pcost = cost;
-        if (mm == sbn4::max<unsigned>(u.m, 1) && (q >= 4 || ring0 > 8192)) break;
+        if (mm == sbn4::algo::max<unsigned>(u.m, 1) && (q >= 4 || ring0 > 8192)) break;
     }
     if (!pq) return false;
     br.q = pq;
@@ -165,18 +165,18 @@ mul_need blocked_need(size_t bn, const blocked_route &br) noexcept {
                                : br.kernel == unbal_kernel::ntt48 ? br.ntt.stack_bytes + 4096
                                                                   : 0;
         return {shared + take_bytes(uint64_t(br.q) * bn * sizeof(limb)) + take_bytes(br.width * blocked_slice(bn, br)),
-                br.width, sbn4::max<uint64_t>(mul_worker_stack_bytes, stack)};
+                br.width, sbn4::algo::max<uint64_t>(mul_worker_stack_bytes, stack)};
     }
     // On the caller (each chunk's product on pw ranks): u52 and PQ16 write each chunk into r, the previous chunk's top
     // bn limbs set aside (S) and added back; NTT48 into an aligned T.
     if (br.kernel == unbal_kernel::ntt48)
         return {ntt48_frame_takes(br.ntt) + take_bytes(ntt48_spectrum_bytes(br.ntt)) +
                     take_bytes(uint64_t(br.c + bn) * sizeof(limb)) + (br.d ? take_bytes(uint64_t(br.c) * sizeof(limb)) : 0),
-                br.pw, br.pw > 1 ? sbn4::max<uint64_t>(mul_worker_stack_bytes, br.ntt.stack_bytes + 4096) : 0};
+                br.pw, br.pw > 1 ? sbn4::algo::max<uint64_t>(mul_worker_stack_bytes, br.ntt.stack_bytes + 4096) : 0};
     const uint64_t t = br.q > 1 ? take_bytes(uint64_t(bn) * sizeof(limb)) : 0;
     if (br.kernel == unbal_kernel::u52) return {t, 1};
     const spectrum_plan &sp = br.sp;
-    return {sp.table_bytes + take_bytes(sp.spectrum_bytes) + t + sbn4::max(sp.apply_bytes, sp.forward_bytes), br.pw,
+    return {sp.table_bytes + take_bytes(sp.spectrum_bytes) + t + sbn4::algo::max(sp.apply_bytes, sp.forward_bytes), br.pw,
             br.pw > 1 ? mul_worker_stack_bytes : 0};
 }
 

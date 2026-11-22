@@ -64,7 +64,7 @@ double fold_apply(const blocked_costs &bc, unsigned i, uint64_t c, uint64_t bn) 
     const uint64_t t = c + bn;
     if (!f.base_ns || t <= uint64_t(f.ring) + 1 || t > f.fold_hi || c > f.ring || bn >= f.ring || t - f.ring > bn) return 0;
     const cost_line &m = query(bc.mullo, t - f.ring);
-    return double(f.base_ns) + sbn4::max(0.0, double(m.base) + double(m.per_limb) * double(t - f.ring));
+    return double(f.base_ns) + sbn4::algo::max(0.0, double(m.base) + double(m.per_limb) * double(t - f.ring));
 }
 // The cheapest chunks for an x bn by the measured costs (F + q A; b's spectrum once, q applications): each frontier
 // shape (the least cost per limb at this bn, the hull tangent's neighbourhood) with its chunks at capacity (q = ceil(an
@@ -89,7 +89,7 @@ bool blocked_plan(uint64_t an, uint64_t bn, const blocked_costs &bc, double w, b
             // toward the next row's short side by log2 bn (2026-10-28: a row's costs taken up to its next one put
             // the chunks 2-5 % low: the transforms grow with bn)
             const blocked_ntt_row *next = ri + 1 < bc.nntt ? &bc.ntt[ri + 1] : nullptr;
-            const double u = next && bn > row.bn ? sbn4::min(1.0, std::log2(double(bn) / row.bn) / std::log2(double(next->bn) / row.bn)) : 0;
+            const double u = next && bn > row.bn ? sbn4::algo::min(1.0, std::log2(double(bn) / row.bn) / std::log2(double(next->bn) / row.bn)) : 0;
             auto point = [&](unsigned j, double &a, double &f) {   // false: not measured
                 a = row.apply[j], f = row.forward[j];
                 if (!(a > 0)) return false;
@@ -161,7 +161,7 @@ bool blocked_plan(uint64_t an, uint64_t bn, const blocked_costs &bc, double w, b
         evened(q);
         if (folds && bc.fold[f.shape[k]].base_ns) {   // its fold window's chunks: fewer of them
             const blocked_fold_cost &g = bc.fold[f.shape[k]];
-            const uint64_t uf = sbn4::min<uint64_t>(g.fold_hi > bn ? g.fold_hi - bn : 0, g.ring);
+            const uint64_t uf = sbn4::algo::min<uint64_t>(g.fold_hi > bn ? g.fold_hi - bn : 0, g.ring);
             if (uf > u) {
                 const uint64_t qf = (an + uf - 1) / uf;
                 if (qf < q) folded(f.shape[k], qf);
@@ -172,7 +172,7 @@ bool blocked_plan(uint64_t an, uint64_t bn, const blocked_costs &bc, double w, b
     if (q0 && q0 <= 8)   // few chunks, a wide wedge: every q to 2 q0 + 2 (4851 x 240: a band's ring of 2048 in 3
         for (uint64_t q = 5; q <= 2 * q0 + 2; ++q) evened(q);   // chunks for one of 1216 in 5, 1.08x)
     if (w >= 40000 && q0)
-        for (uint64_t q = sbn4::max<uint64_t>(q0, 6) - 1, e = sbn4::min(3 * q0, q0 + 16); q <= e; ++q)
+        for (uint64_t q = sbn4::algo::max<uint64_t>(q0, 6) - 1, e = sbn4::algo::min(3 * q0, q0 + 16); q <= e; ++q)
             if (q > (q0 <= 8 ? 2 * q0 + 2 : 4)) evened(q);
     return best.q != 0;
 }
@@ -186,7 +186,7 @@ bool blocked_team_plan(uint64_t an, uint64_t bn, const blocked_costs &bc, const 
     best = {0, 0, 0};
     auto rounds = [&](uint64_t r) {
         uint64_t q = r * w;
-        if (r == 1 && q * bn > an) q = sbn4::max<uint64_t>(2, an / bn);
+        if (r == 1 && q * bn > an) q = sbn4::algo::max<uint64_t>(2, an / bn);
         if (r < 1 || q < 2 || q * bn > an) return;
         const uint32_t h = query(tc.holder, (an + q - 1) / q + bn);
         if (h >= bc.nshape || !tc.shape[h].round_ns) return;

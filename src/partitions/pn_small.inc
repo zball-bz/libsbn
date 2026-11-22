@@ -212,7 +212,7 @@ inline void small_any(const phase_c &C, const exec &ex, size_t cap, uint64_t k, 
 // the roots' table: the primes to min(N, pn_root_max), filled in slices on the ranks before phase C (docs/design/
 // partitions.md 4.6); a larger prime's root (at most one per k past sqrt N) by sqrtmod as before
 constexpr uint64_t pn_root_max = uint64_t(1) << 22;
-constexpr uint64_t root_entries(uint64_t N) noexcept { return sbn4::min(N, pn_root_max) / 2 + 1; }
+constexpr uint64_t root_entries(uint64_t N) noexcept { return sbn4::algo::min(N, pn_root_max) / 2 + 1; }
 struct roots_job {
     uint32_t *root;
     uint64_t entries;
@@ -247,7 +247,7 @@ void phase_c_rank(void *ctx_, unsigned rank, unsigned) {
                 return;
             }
             // (mid terms in chunks of about a / 256, never past the last; small ones of a / 32, at least 256)
-            const uint64_t size = a <= P.kb ? sbn4::max<uint64_t>(a / 256, 4) : sbn4::max<uint64_t>(a / 32, 256);
+            const uint64_t size = a <= P.kb ? sbn4::algo::max<uint64_t>(a / 256, 4) : sbn4::algo::max<uint64_t>(a / 32, 256);
             b = a + size > P.N + 1 ? P.N + 1 : a + size;
             if (a <= P.kb && b > P.kb + 1) b = P.kb + 1;
         } while (!C.next.compare_exchange_weak(a, b, std::memory_order_relaxed));

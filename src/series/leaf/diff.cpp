@@ -120,7 +120,7 @@ void diff_open(ctx &c, uint64_t a, uint64_t b, diff_gen &g) noexcept {
         p.tab = c.take((d + 1) * W * g.lanes);
         p.cur = g.lanes == 8 ? p.tab : c.take(8 * W);
         g.parts |= 1u << x;
-        dmax = sbn4::max(dmax, d), wmax = sbn4::max(wmax, W);
+        dmax = sbn4::algo::max(dmax, d), wmax = sbn4::algo::max(wmax, W);
     }
     if (g.parts) g.scratch = c.take(leaf_room(c.F) + 2 * (dmax + 1) * wmax + wmax);
 }

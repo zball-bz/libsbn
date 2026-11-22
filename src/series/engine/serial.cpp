@@ -16,7 +16,7 @@ void simulate(const ctx &c, uint64_t a, uint64_t b, uint64_t a0, const uint8_t *
               uint8_t *d, uint8_t *rec, uint32_t &at) noexcept {
     const uint64_t L = c.cp->lanes, V = c.cp->vec_bytes;
     if (b - a <= c.leaf) {
-        const uint64_t skip = a < c.F.factored ? sbn4::min(b, c.F.factored) - a : 0;   // the explicit first leaf
+        const uint64_t skip = a < c.F.factored ? sbn4::algo::min(b, c.F.factored) - a : 0;   // the explicit first leaf
         cancel_chain(*c.cp, eq + (a - a0) * L, er + (a - a0) * L, uint32_t(b - a), uint32_t(skip), u, d,
                      rec + uint64_t(at++) * V);
         return;
@@ -48,8 +48,8 @@ uint64_t level_room(const ctx &c, part x, uint64_t a, uint64_t b, uint64_t hi, u
     if (root) return series_exact_room(c.F, x, a, b, c.memo);
     uint64_t bits = series_bits(c.F, x, b - hi, b, c.memo);
     const bool first = c.F.term.first.present && a == c.F.term.begin;
-    if (first) bits = sbn4::max(bits, series_bits(c.F, x, a, a + hi, c.memo));
-    const uint64_t tw = sbn4::min(bits, series_twos_min(c.F, x, first ? lo - 1 : lo));
+    if (first) bits = sbn4::algo::max(bits, series_bits(c.F, x, a, a + hi, c.memo));
+    const uint64_t tw = sbn4::algo::min(bits, series_twos_min(c.F, x, first ? lo - 1 : lo));
     return (bits - tw) / 64 + 4;
 }
 // The room of a value the engine itself allocates (a fork's children, a serial subtree's levels below its root): a
@@ -60,7 +60,7 @@ uint64_t level_room(const ctx &c, part x, uint64_t a, uint64_t b, uint64_t hi, u
 uint64_t store_room(const ctx &c, part x, uint64_t a, uint64_t b, uint64_t hi, uint64_t lo, bool root) noexcept {
     const uint64_t r = level_room(c, x, a, b, hi, lo, root);
     if (x != part::d || c.F.kind != recipe::hyper || !c.opt.shared) return r;
-    return sbn4::max(r, level_room(c, part::t, a, b, hi, lo, root));
+    return sbn4::algo::max(r, level_room(c, part::t, a, b, hi, lo, root));
 }
 merge_slots slots_at(const ctx &c, const uint64_t *lr, const uint64_t *rr, const plan::mul_need *need) noexcept {
     merge_slots m{};
@@ -121,7 +121,7 @@ unsigned levels_of(const ctx &c, uint64_t a, uint64_t b, level *lv, bool slots, 
         for (unsigned x = 0; x < 3; ++x) {
             if (x == 2 && !common) continue;
             bits[x] = series_bits(c.F, part(x), b - hi, b, c.memo);
-            if (first && n) bits[x] = sbn4::max(bits[x], series_bits(c.F, part(x), a, a + hi, c.memo));
+            if (first && n) bits[x] = sbn4::algo::max(bits[x], series_bits(c.F, part(x), a, a + hi, c.memo));
         }
         // the rooms as level_room / store_room give them (the root's: the caller's, exact; own: a fork's, store_room's)
         for (unsigned x = 0; x < 3; ++x) {
@@ -130,10 +130,10 @@ unsigned levels_of(const ctx &c, uint64_t a, uint64_t b, level *lv, bool slots, 
                 continue;
             }
             const uint64_t tw = n == 0 ? series_twos(c.F, part(x), a, b, c.memo)
-                                       : sbn4::min(bits[x], series_twos_min(c.F, part(x), first ? lo - 1 : lo));
+                                       : sbn4::algo::min(bits[x], series_twos_min(c.F, part(x), first ? lo - 1 : lo));
             L.room[x] = (bits[x] - tw) / 64 + 4;
         }
-        if (shared && (n || own)) L.room[1] = sbn4::max(L.room[1], L.room[0]);
+        if (shared && (n || own)) L.room[1] = sbn4::algo::max(L.room[1], L.room[0]);
         L.hi = hi, L.merges = hi > c.leaf, L.batches = lo <= c.leaf, L.words = 0;
         for (unsigned x = 0; x < 3; ++x)   // the exact batches' integers: the level's longest batch at its end bounds
             L.work[x] = !L.batches || (x == 2 && !common) ? 1 : bits[x] / 64 + 3;   // every node there
@@ -178,7 +178,7 @@ void snode(ctx &c, const level *lv, unsigned l, uint64_t a, uint64_t b, unsigned
     if (memo) {
         k = &memo[(uint64_t(l) * 8 + need) * 2 + (b - a == L.hi)];
         if (*k != UINT64_MAX) {
-            c.peak = sbn4::max(c.peak, c.at + *k);
+            c.peak = sbn4::algo::max(c.peak, c.at + *k);
             return;
         }
         at0 = c.at, peak0 = c.peak, c.peak = c.at;
@@ -187,7 +187,7 @@ void snode(ctx &c, const level *lv, unsigned l, uint64_t a, uint64_t b, unsigned
     if (c.cancel_on && !cc && b - a <= c.cp->rows) {   // a cancelling node
         if (c.e) {
             const uint32_t Ln = c.cp->lanes;
-            const uint64_t f0 = sbn4::min(sbn4::max(a, c.F.factored), b), z = f0 - a;
+            const uint64_t f0 = sbn4::algo::min(sbn4::algo::max(a, c.F.factored), b), z = f0 - a;
             std::memset(c.rows_q, 0, z * Ln), std::memset(c.rows_r, 0, z * Ln);
             if (b > f0) cancel_rows(c.feed, uint32_t(b - f0), c.rows_q + z * Ln, c.rows_r + z * Ln);
             alignas(64) uint8_t u[cancel_vec_bytes], d[cancel_vec_bytes];
@@ -240,7 +240,7 @@ void snode(ctx &c, const level *lv, unsigned l, uint64_t a, uint64_t b, unsigned
         merge(c, Lv, Rv, a, m, b, need, out, L.room, slots_at(c, C.room, C.room, L.merge), true, l || c.own_root);
         c.restore(mk);
     }
-    if (memo) *k = c.peak - at0, c.peak = sbn4::max(peak0, c.peak);
+    if (memo) *k = c.peak - at0, c.peak = sbn4::algo::max(peak0, c.peak);
 }
 // With the tree's cancellation, the subtree's feed (its factored terms in order, as its leaves come) and the scratch
 // of its cancelling nodes (their rows and records).
@@ -278,7 +278,7 @@ void serial_root(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out,
     uint8_t *const q0 = c.rows_q, *const r0 = c.rows_r;
     uint8_t *const rec0 = c.rec;
     c.cancel_on = false, c.feed = nullptr;
-    if (const uint64_t from = sbn4::max(a, c.F.factored); c.cp && from < b) {
+    if (const uint64_t from = sbn4::algo::max(a, c.F.factored); c.cp && from < b) {
         const uint64_t rows = uint64_t(c.cp->rows) * c.cp->lanes;
         limb *fs = c.take(c.cp->feed_bytes / 8), *rq = c.take((rows + 7) / 8), *rr = c.take((rows + 7) / 8);
         limb *rc = c.take((cancel_records(c.cp->rows, c.leaf) * c.cp->vec_bytes + 7) / 8);
@@ -293,7 +293,7 @@ void serial_root(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out,
     if (!replay) snode(c, lv, 0, a, b, need, out, nullptr, nullptr);
     else {
         uint64_t memo[max_levels * 16];   // (indexed (level 8 + need) 2 + longer: the table's levels only)
-        sbn4::fill(memo, memo + nlv * 16, UINT64_MAX);
+        sbn4::algo::fill(memo, memo + nlv * 16, UINT64_MAX);
         snode(c, lv, 0, a, b, need, out, memo, nullptr);
     }
     c.cancel_on = on0, c.feed = feed0, c.rows_q = q0, c.rows_r = r0, c.rec = rec0;

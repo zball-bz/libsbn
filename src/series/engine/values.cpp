@@ -42,7 +42,7 @@ void add(value &r, const value &x, const value &y, const exec *e) noexcept {
     r.e2 = B.e2;
     while (n && !r.p[n - 1]) --n;
     // the sum of magnitudes, or the difference with the larger one's sign (|B| > |A 2^s| implies B.n >= n)
-    const uint64_t m = sbn4::max(n, B.n);
+    const uint64_t m = sbn4::algo::max(n, B.n);
     for (uint64_t i = n; i < m; ++i) r.p[i] = 0;
     if (A.neg == B.neg) {
         if (e) r.p[m] = plan::exec_add_on(*e, r.p, m, B.p, B.n);

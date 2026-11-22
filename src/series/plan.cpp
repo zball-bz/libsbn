@@ -22,7 +22,7 @@ status insufficient(uint64_t needed, uint64_t limit) noexcept {
 double chain_bits(const series_plan &p) noexcept { return p.bits + 1; }
 
 uint64_t exact_limbs(const series_facts &F, uint64_t a, uint64_t b, bounds_memo *mm) noexcept {
-    return sbn4::max(series_exact_room(F, part::t, a, b, mm), series_exact_room(F, part::d, a, b, mm));
+    return sbn4::algo::max(series_exact_room(F, part::t, a, b, mm), series_exact_room(F, part::d, a, b, mm));
 }
 
 // The end of the block from a (series/plan.hpp): the exact suffix where it holds, else the least m whose exact values
@@ -37,7 +37,7 @@ uint64_t block_end(const series_plan &p, uint64_t a, bounds_memo *mm) noexcept {
     auto enough = [&](uint64_t m) {
         const uint64_t w = series_kept_words(F, cb, m, 1, mm);
         const double kept = w == UINT64_MAX ? 1e300 : double(w);
-        return double(exact_limbs(F, a, m, mm)) >= sbn4::max(p.sw.block_fraction * kept, double(p.block_floor));
+        return double(exact_limbs(F, a, m, mm)) >= sbn4::algo::max(p.sw.block_fraction * kept, double(p.block_floor));
     };
     if (!enough(p.end)) return p.end;
     uint64_t lo = a + 1, hi = p.end;
@@ -77,8 +77,8 @@ void quote(series_plan &p, const uint64_t *cut, bounds_memo *mm, status *beyond)
     if (m == 1 && (p.small.on & 2)) {
         p.small.chain_room = p.n_room;
         const uint64_t kept = series_kept_words(p.F, cb, cut[0], 1, mm);
-        p.small.chain_words = sbn4::min(kept, series_exact_room(p.F, part::t, cut[0], cut[1], mm));
-        p.small.chain_words_d = sbn4::min(kept, series_exact_room(p.F, part::d, cut[0], cut[1], mm));
+        p.small.chain_words = sbn4::algo::min(kept, series_exact_room(p.F, part::t, cut[0], cut[1], mm));
+        p.small.chain_words_d = sbn4::algo::min(kept, series_exact_room(p.F, part::d, cut[0], cut[1], mm));
         p.small.on = 1;
     } else {
         p.small = series_small{};
@@ -92,31 +92,31 @@ status series_query(const series_facts &F, double bits, const series_limits &lim
                     series_plan &p) noexcept {
     SBN4_COUNT_QUERY(series);
     reset_value(p);
-    p.F = F, p.sw = sw, p.bits = bits, p.threads = sbn4::max(lim.threads, 1u);
+    p.F = F, p.sw = sw, p.bits = bits, p.threads = sbn4::algo::max(lim.threads, 1u);
     if (!(bits > 0) || bits > double(uint64_t(1) << 50)) return unsupported_terms();
     bounds_memo memo;   // the node bounds and tails the terms, the ladder's steps and their accounts ask for again
     p.end = series_terms(F, chain_bits(p), &memo);
     if (!p.end) return unsupported_terms();
-    p.end = sbn4::max(p.end, F.term.begin + 1);
+    p.end = sbn4::algo::max(p.end, F.term.begin + 1);
     if (!p.sw.tree.leaf) p.sw.tree.leaf = series_auto_leaf(F, p.end, p.sw.tree.words, bits, sw.leaf_rule);
     // the ladder within the memory limit: the switches as given, then half blocks, then no forks, then both
     // (bsplit.md 4.2's memory allowance: the faster plan where the memory holds it; 2026-11-02 at 10^7 digits half
     // blocks took 16-37 % less and 2-8 % longer on 8 ranks, no forks a quarter less on 8 ranks and 3.6-3.9x longer)
     uint64_t cut[series_max_blocks + 1];
-    const double fractions[2] = {sw.block_fraction, sbn4::min(double(sw.block_fraction), 0.5)};
+    const double fractions[2] = {sw.block_fraction, sbn4::algo::min(double(sw.block_fraction), 0.5)};
     const uint8_t forks[2] = {sw.tree.forks, 0};
     uint64_t least = UINT64_MAX;
     for (unsigned step = 0; step < 4; ++step) {
         p.sw.block_fraction = fractions[step & 1], p.sw.tree.forks = forks[step >> 1];
         if (step && p.sw.block_fraction == fractions[(step - 1) & 1] && p.sw.tree.forks == forks[(step - 1) >> 1]) continue;
-        p.block_floor = sbn4::max<uint64_t>(sw.block_min_limbs * p.threads, 1);
+        p.block_floor = sbn4::algo::max<uint64_t>(sw.block_min_limbs * p.threads, 1);
         unsigned m;
         while ((m = blocks_of(p, cut, &memo)) > series_max_blocks) p.block_floor *= 2;   // (cut: written to the limit)
         p.blocks = m;
         status beyond = ok_status();   // a product past the L tier (plan::mul_rule)
         quote(p, cut, &memo, &beyond);
         if (!beyond.ok()) return beyond;
-        least = sbn4::min(least, p.frame_bytes);
+        least = sbn4::algo::min(least, p.frame_bytes);
         if (!lim.memory_bytes || p.frame_bytes <= lim.memory_bytes) return ok_status();
     }
     return insufficient(least, lim.memory_bytes);

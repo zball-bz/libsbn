@@ -54,7 +54,7 @@ inline uint64_t a_value_limbs(const series_term &t, uint64_t k, limb *A, bool &n
             continue;
         }
         if (aneg == s) {   // |A| += |C|
-            const uint64_t n = sbn4::max(an, cn);
+            const uint64_t n = sbn4::algo::max(an, cn);
             for (uint64_t j = an; j < n; ++j) A[j] = 0;
             unsigned char c = 0;
             for (uint64_t j = 0; j < n; ++j) c = machine::addc(c, A[j], j < cn ? C[j] : 0, A[j]);

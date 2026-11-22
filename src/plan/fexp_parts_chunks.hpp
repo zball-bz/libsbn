@@ -43,8 +43,8 @@ constexpr double TASK_S_WIDE = 0.2, TASK_E_WIDE = 1.08;
 inline double task_sqr_ns(const tuning &tu, int64_t n, unsigned w, unsigned bz) noexcept {
     double s = SQR_COST * part_mul_ns(tu, n, n, w, bz);
     if (w > 8) {
-        const double x = sbn4::clamp((std::log2(2.0 * double(n)) - 19.0) / 1.5, 0.0, 1.0);
-        s = sbn4::max(s, SQR_COST * part_mul_ns(tu, n, n, 8, bz) * (1.0 - 0.43 * x));
+        const double x = sbn4::algo::clamp((std::log2(2.0 * double(n)) - 19.0) / 1.5, 0.0, 1.0);
+        s = sbn4::algo::max(s, SQR_COST * part_mul_ns(tu, n, n, 8, bz) * (1.0 - 0.43 * x));
     }
     return s;
 }
@@ -86,8 +86,8 @@ double task_time(const geo &g, const tuning &tu, const task_args &a, unsigned w,
     const int nb = (N + 1 + m - 1) / m;
     for (int b = nb - 1; b >= 0; --b) {   // (the blocks: a product each but the first, the terms' scalar steps)
         const int64_t drop = (int64_t(b) * m * a.sR) / 64, Wb = W - drop > 1 ? W - drop : 1;
-        if (b < nb - 1) t += mul(Wb - sbn4::min(zl(m), Wb - 1));
-        for (int i = 0; i < m; ++i) sc += double(Wb - sbn4::min(zl(i), Wb - 1));
+        if (b < nb - 1) t += mul(Wb - sbn4::algo::min(zl(m), Wb - 1));
+        for (int i = 0; i < m; ++i) sc += double(Wb - sbn4::algo::min(zl(i), Wb - 1));
     }
     t += 2 * sqr(W) + mul(W) + TASK_SQRT_M * part_mul_ns(tu, W, W, w, bz) + mul(g.cap);
     const double f = busy > 1 && ld ? std::sqrt(team_load_factor(uint64_t(W), 1, busy)) : 1.0;
@@ -125,7 +125,7 @@ struct pctx {
                                           : fp_sqrt_query(g.Wd + 1, g.Wd + 1, mul_limits{0, w}, d, tu);
             f = (st.ok() ? d.frame_bytes : UINT64_MAX / 16) + 1;
         }
-        const uint64_t slot = q.slot_at(w, EXP_LOADED), fr = sbn4::max(f - 1, slot);
+        const uint64_t slot = q.slot_at(w, EXP_LOADED), fr = sbn4::algo::max(f - 1, slot);
         return a.kind == 1 ? take_bytes(uint64_t(g.cap + 8) * 8) + fr : fr;
     }
     tshape shape(const cspec &x) const noexcept {
@@ -162,7 +162,7 @@ struct pctx {
             t.need_u = task_need(*cs[j].ta, w);
             uint64_t dyn = 0;
             t.best = task_time<R>(g, tu, *cs[j].ta, w, ld, busy, sm, &pool, id, t.serial, dyn);
-            t.need = sbn4::max(dyn, t.need_u);
+            t.need = sbn4::algo::max(dyn, t.need_u);
             if (ncr < 256) cr[ncr++] = t;
             e = &t;
         } else if (!e) {
@@ -213,7 +213,7 @@ int chunk_halves(pctx<R> &X, int lo, int hi, unsigned w0) noexcept {
         uint64_t need = 0;
         ord[i] = i, t[i] = X.chunk_ns(lo + i, w0, true, 0, need);
     }
-    sbn4::stable_sort(ord, ord + n, [&](int a, int b) { return t[a] > t[b]; });
+    sbn4::algo::stable_sort(ord, ord + n, [&](int a, int b) { return t[a] > t[b]; });
     double load[2] = {0, 0};
     bool in0[CHUNK_SPECS];
     int n0 = 0;
@@ -259,7 +259,7 @@ int chunk_flat(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room) noexcept {
         }
     int ord[CHUNK_SPECS];
     for (int i = 0; i < n; ++i) ord[i] = i;
-    sbn4::stable_sort(ord, ord + n, [&](int a, int b) { return t[a][0] > t[b][0]; });
+    sbn4::algo::stable_sort(ord, ord + n, [&](int a, int b) { return t[a][0] > t[b][0]; });
     struct grp { int k; double load; int m; int at[CHUNK_SPECS]; };
     grp g[CHUNK_SPECS];
     auto pack = [&](double T) -> int {   // (the groups within T, or -1)
@@ -306,7 +306,7 @@ int chunk_flat(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room) noexcept {
     }
     int gi[CHUNK_SPECS];
     for (int j = 0; j < ng; ++j) gi[j] = j;
-    sbn4::stable_sort(gi, gi + ng, [&](int a, int b) { return g[a].k != g[b].k ? g[a].k > g[b].k : g[a].load > g[b].load; });
+    sbn4::algo::stable_sort(gi, gi + ng, [&](int a, int b) { return g[a].k != g[b].k ? g[a].k > g[b].k : g[a].load > g[b].load; });
     const unsigned w0 = w / 2;
     unsigned hr[2] = {0, 0};
     double hl[2] = {0, 0};
@@ -365,7 +365,7 @@ double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool to
     if (w <= 1) {   // (lean's buffers, its chunks one after the other)
         double ns = 0;
         uint64_t need = 0, most = slot;   // (a task's frame past the buffers)
-        for (int j = lo; j < hi; ++j) ns += X.chunk_ns(j, 1, true, 0, need) + X.fold_ns(1, true), most = sbn4::max(most, need);
+        for (int j = lo; j < hi; ++j) ns += X.chunk_ns(j, 1, true, 0, need) + X.fold_ns(1, true), most = sbn4::algo::max(most, need);
 #ifdef EXP_PLAN_DEBUG
         for (int j = lo; j < hi; ++j)
             std::fprintf(stderr, "dbg leaf [%d,%d) j %d: chunk %.3f fold %.3f wt %.3f\n", lo, hi, j, X.chunk_ns(j, 1, true, 0, need) / 1e6,
@@ -401,9 +401,9 @@ double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool to
                 ns += X.chunk_ns(j, w, !top, one && room > keep ? room - keep : room > own ? room - own : 0,
                                  room > own ? room - own : 0, need, fr) +
                       (n == 1 ? 0 : X.fold_ns(w, !top));
-                most = sbn4::max(most, need), froot = fr;
+                most = sbn4::algo::max(most, need), froot = fr;
             }
-            const uint64_t b = one && froot ? sbn4::max(own + slot, keep + sbn4::max(slot, most)) : own + sbn4::max(slot, most);
+            const uint64_t b = one && froot ? sbn4::algo::max(own + slot, keep + sbn4::algo::max(slot, most)) : own + sbn4::algo::max(slot, most);
             if (b <= room) cd[nc++] = cand{ns, b, one ? pkind::one : pkind::serial, -1, -1};
         }
         // leaf (the real ring's): its chunks one after the other, their trees unforked on all its ranks, on lean's
@@ -414,7 +414,7 @@ double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool to
             uint64_t most = slot;
             for (int j = lo; j < hi; ++j) {
                 ns += X.chunk_serial_ns(j, w, true) + X.fold_ns(w, true);
-                if (X.cs[j].ta) most = sbn4::max(most, X.task_need(*X.cs[j].ta, w));
+                if (X.cs[j].ta) most = sbn4::algo::max(most, X.task_need(*X.cs[j].ta, w));
             }
             const uint64_t b = X.q.bufs_leaf() + most;
             if (b <= room) cd[nc++] = cand{ns, b, pkind::leaf, -1, -1};
@@ -434,7 +434,7 @@ double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool to
                 uint64_t need = 0;
                 bool fr = false;
                 ns += X.chunk_ns(j, w, false, room - accs, room - accs, need, fr);
-                most = sbn4::max(most, need);
+                most = sbn4::algo::max(most, need);
             }
             const unsigned mark = P.count;
             int ci = -1;
@@ -442,7 +442,7 @@ double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool to
             X.tie = 0;
             const double tr = part_plan<R>(X, lo, hi - nt, w, room - accs, true, P, ci);
             X.tie = tie0;
-            const uint64_t b = accs + sbn4::max(tr < inf ? P.n[ci].bytes : room, most);
+            const uint64_t b = accs + sbn4::algo::max(tr < inf ? P.n[ci].bytes : room, most);
 #ifdef EXP_PLAN_TRACE
             std::fprintf(stderr, "tasks apart [%d,%d) w %u: %.3f ms (tasks %.3f + rest %.3f), %.1f MB\n", lo, hi, w, (ns + tr) / 1e6,
                          ns / 1e6, tr / 1e6, double(b) / 1e6);
@@ -480,7 +480,7 @@ double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool to
             b0 = take_bytes(P.n[i0].bytes), b1 = take_bytes(P.n[i1].bytes);
         }
         gt[how][0] = t0, gt[how][1] = t1;
-        return t0 < inf && t1 < inf && b0 + b1 <= rest ? sbn4::max(t0, t1) : inf;
+        return t0 < inf && t1 < inf && b0 + b1 <= rest ? sbn4::algo::max(t0, t1) : inf;
     };
     if (n >= 2 && pf != 1 && accs + merge <= room) {
         const bool p2 = (w & (w - 1)) == 0;
@@ -494,10 +494,10 @@ double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool to
             const double ns = t + X.fold_ns(w, !top) + EXP_FORK_NS;
 #ifdef EXP_PLAN_TRACE
             if (top) std::fprintf(stderr, "split %d [%d,%d) w %u: %.3f ms, %.1f MB\n", how, lo, hi, w, ns / 1e6,
-                                  double(accs + sbn4::max(b0 + b1, merge)) / 1e6);
+                                  double(accs + sbn4::algo::max(b0 + b1, merge)) / 1e6);
 #endif
             // (the tasks in the parts only where TASKS_MARGIN ahead of them apart)
-            if (t < inf && ns < TASKS_MARGIN * tasks_ns) cd[nc++] = cand{ns, accs + sbn4::max(b0 + b1, merge), pkind::split, how, -1};
+            if (t < inf && ns < TASKS_MARGIN * tasks_ns) cd[nc++] = cand{ns, accs + sbn4::algo::max(b0 + b1, merge), pkind::split, how, -1};
         }
     }
     for (int i = 0; i < n; ++i) X.cs[lo + i] = save[i];
@@ -505,8 +505,8 @@ double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool to
     double tmin = inf, tother = inf;
     bool split_in = false;
     for (int i = 0; i < nc; ++i) {
-        tmin = sbn4::min(tmin, cd[i].ns);
-        if (cd[i].k != pkind::tasks) tother = sbn4::min(tother, cd[i].ns);
+        tmin = sbn4::algo::min(tmin, cd[i].ns);
+        if (cd[i].k != pkind::tasks) tother = sbn4::algo::min(tother, cd[i].ns);
         split_in = split_in || cd[i].k == pkind::split;
     }
     const bool apart = tasks_ns < inf && !split_in && tasks_ns <= tother;
@@ -514,7 +514,7 @@ double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool to
     int s = -1;
     for (int i = 0; i < nc; ++i) {
         if ((cd[i].k == pkind::tasks) != apart) continue;
-        if (cd[i].ns <= sbn4::max((1 + tie) * tmin, dl) && (s < 0 || cd[i].b < cd[s].b || (cd[i].b == cd[s].b && cd[i].ns < cd[s].ns))) s = i;
+        if (cd[i].ns <= sbn4::algo::max((1 + tie) * tmin, dl) && (s < 0 || cd[i].b < cd[s].b || (cd[i].b == cd[s].b && cd[i].ns < cd[s].ns))) s = i;
     }
     if (s < 0) {
         P.count = mark;
@@ -528,11 +528,11 @@ double part_plan_(pctx<R> &X, int lo, int hi, unsigned w, uint64_t room, bool to
         uint64_t b0, b1;
         const double over = X.fold_ns(w, !top) + EXP_FORK_NS, dn = dl > over ? dl - over : 0;
         const double t0 = gt[C.how][0], t1 = gt[C.how][1];
-        const double t = EXP_SLACK ? group(C.how, i0, i1, w0, b0, b1, sbn4::max(t1, dn), sbn4::max(t0, dn))
+        const double t = EXP_SLACK ? group(C.how, i0, i1, w0, b0, b1, sbn4::algo::max(t1, dn), sbn4::algo::max(t0, dn))
                                    : group(C.how, i0, i1, w0, b0, b1);   // (again: its nodes and its order)
         pnode &N = P.n[idx];
         N.kind = pkind::split, N.w0 = w0, N.child[0] = i0, N.child[1] = i1;
-        N.bytes = accs + sbn4::max(b0 + b1, merge);
+        N.bytes = accs + sbn4::algo::max(b0 + b1, merge);
         return t < inf ? t + over : C.ns;
     }
     P.count = mark;   // (the tasks' rest plan, if chosen, lies below mark)
@@ -618,10 +618,10 @@ void chunks_part(typename R::cx &rc, cspec *cs, const pplan &P, int idx, typenam
     exec_fork(*c.e, N.w0, size_t(P.n[N.child[0]].bytes), size_t(P.n[N.child[1]].bytes), chunk_fork_part<R>, &j);
 #ifdef EXP_FORK_TRACE
     {
-        const double tot = fork_now() - f0, pl = P.n[N.child[0]].ns, pr = P.n[N.child[1]].ns, pm = sbn4::max(pl, pr);
+        const double tot = fork_now() - f0, pl = P.n[N.child[0]].ns, pr = P.n[N.child[1]].ns, pm = sbn4::algo::max(pl, pr);
         const unsigned w = N.w, w0 = N.w0, w1 = w - w0;
         const double idle = (tot - j.took[0]) * w0 + (tot - j.took[1]) * w1, pidle = (pm - pl) * w0 + (pm - pr) * w1;
-        ++facc.part_n, facc.part_in += uint64_t(tot * w), facc.part_idle += uint64_t(sbn4::max(idle, 0.0)),
+        ++facc.part_n, facc.part_in += uint64_t(tot * w), facc.part_idle += uint64_t(sbn4::algo::max(idle, 0.0)),
             facc.part_pidle += uint64_t(pidle);
         if (fork_lines())
             std::fprintf(stderr, "  pfork [%d,%d) w %u (%u+%u) chunks %d+%d: took %.3f ms, parts %.3f / %.3f (pred %.3f / %.3f), idle %.1f%%\n",
@@ -660,7 +660,7 @@ int cheap_part(part_quote<R> &q, cspec *cs, int lo, int hi, unsigned w, uint64_t
             if (i1 >= 0) {
                 pnode &N = P.n[idx];
                 N.kind = pkind::split, N.w0 = w0, N.child[0] = i0, N.child[1] = i1;
-                N.bytes = accs + sbn4::max(take_bytes(P.n[i0].bytes) + take_bytes(P.n[i1].bytes), merge);
+                N.bytes = accs + sbn4::algo::max(take_bytes(P.n[i0].bytes) + take_bytes(P.n[i1].bytes), merge);
                 return idx;
             }
             P.count = mark;
@@ -678,8 +678,8 @@ int cheap_part(part_quote<R> &q, cspec *cs, int lo, int hi, unsigned w, uint64_t
         const tnode &root = T.n[tree_plan<R>(C, F, x.N, w, EXP_TREE_LW, true, true, T)];
         if (root.kind != tkind::serial) {
             const uint64_t tail = q.arena() + R::NW_TAIL * q.lw(), keep = own - tail + take_bytes(uint64_t(q.g.table) * 8);
-            const uint64_t b = root.kind == tkind::fork && q.g.table ? sbn4::max(own + slot, keep + sbn4::max(slot, root.dyn))
-                                                                    : own + sbn4::max(slot, root.dyn);
+            const uint64_t b = root.kind == tkind::fork && q.g.table ? sbn4::algo::max(own + slot, keep + sbn4::algo::max(slot, root.dyn))
+                                                                    : own + sbn4::algo::max(slot, root.dyn);
             if (b <= room) P.n[idx].bytes = b;
         }
     }

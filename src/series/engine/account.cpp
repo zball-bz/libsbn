@@ -11,7 +11,7 @@ double product_ns(const plan::tuning &tu, uint64_t an, uint64_t bn, unsigned thr
 }
 // the sums' and copies' passes: about 0.5 ns a limb on one rank, on up to exec_copy_width from exec_copy_min
 double pass_ns(uint64_t limbs, unsigned threads) noexcept {
-    const unsigned w = limbs >= exec_copy_min ? sbn4::min(threads, exec_copy_width) : 1;
+    const unsigned w = limbs >= exec_copy_min ? sbn4::algo::min(threads, exec_copy_width) : 1;
     return 0.5 * double(limbs) / double(w);
 }
 // a merge's products and sums at children's rooms lr, rr
@@ -25,7 +25,7 @@ double merge_ns(const ctx &c, const uint64_t *lr, const uint64_t *rr, unsigned n
             if (q >= 0) {
                 const merge_product &mp = c.prog.prod[q];
                 const uint64_t an = operand_room(mp.a, lr, rr), bn = operand_room(mp.b, lr, rr);
-                ns += product_ns(*c.tu, an, bn, threads), sum = sbn4::max(sum, an + bn);
+                ns += product_ns(*c.tu, an, bn, threads), sum = sbn4::algo::max(sum, an + bn);
             }
         if (o.prod[1] >= 0 || o.plus != operand::none) ns += pass_ns(2 * sum, threads);
     }

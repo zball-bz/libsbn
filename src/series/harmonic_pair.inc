@@ -16,16 +16,16 @@ struct pair_plan {
 bool pair_of(const hctx &c, uint64_t an0, uint64_t an1, uint64_t bn, pair_plan &s) noexcept {
     s = pair_plan{};
     if (c.rule.threads > 1) return false;
-    const uint64_t an = sbn4::max(an0, an1), hi = sbn4::max(an, bn), lo = sbn4::min({an0, an1, bn});
-    if (lo <= 8 || plan::mul_inline_s(hi, sbn4::min(an, bn), c.rule.tu == &plan::default_tuning())) return false;
+    const uint64_t an = sbn4::algo::max(an0, an1), hi = sbn4::algo::max(an, bn), lo = sbn4::algo::min({an0, an1, bn});
+    if (lo <= 8 || plan::mul_inline_s(hi, sbn4::algo::min(an, bn), c.rule.tu == &plan::default_tuning())) return false;
     core::pq16_shape shape{};
     plan::ntt48_plan q{};
-    const plan::mul_tier t = plan::mul_rule_route(hi, sbn4::min(an, bn), c.rule, shape, q);
+    const plan::mul_tier t = plan::mul_rule_route(hi, sbn4::algo::min(an, bn), c.rule, shape, q);
     if (t != plan::mul_tier::pq16 && t != plan::mul_tier::pq16_fold) return false;
     const plan::spectrum_use uses[2] = {{an0, bn, plan::spectrum_mode::linear}, {an1, bn, plan::spectrum_mode::linear}};
     if (!plan::spectrum_query_on(shape, uses, 2, s.sp, *c.rule.tu, 1).ok()) return false;
     s.bytes = (s.sp.table_bytes + 63) / 64 * 64 + (s.sp.spectrum_bytes + 63) / 64 * 64 +
-              sbn4::max(s.sp.forward_bytes, s.sp.apply_bytes) + 4 * 64;
+              sbn4::algo::max(s.sp.forward_bytes, s.sp.apply_bytes) + 4 * 64;
     return true;
 }
 // The pair where it runs (true); the account (no exec) quotes it at the rooms and returns false (the products' account
@@ -37,7 +37,7 @@ bool shared_pair(hctx &c, value &r0, uint64_t r0r, value &a0, uint64_t a0r, valu
     pair_plan bound;
     if (!pair_of(c, a0r, a1r, br, bound)) return false;
     if (!c.e) {
-        c.peak = sbn4::max(c.peak, c.at + bound.bytes);
+        c.peak = sbn4::algo::max(c.peak, c.at + bound.bytes);
         return false;
     }
     if (!a0.n || !a1.n || !b.n || a0.n + b.n > r0r || a1.n + b.n > r1r) return false;
@@ -81,7 +81,7 @@ int64_t top_of(const value &v) noexcept {   // the bit above the top: e2 + bit l
 // drop v's limbs below the bit `floor` (the value's own grid: e2 moves up)
 void cut_below(value &v, int64_t floor) noexcept {
     if (!v.n || floor <= v.e2) return;
-    const uint64_t drop = sbn4::min<uint64_t>(v.n, uint64_t((floor - v.e2) / 64));
+    const uint64_t drop = sbn4::algo::min<uint64_t>(v.n, uint64_t((floor - v.e2) / 64));
     if (!drop) return;
     std::memmove(v.p, v.p + drop, (v.n - drop) * 8);
     v.n -= drop, v.e2 += int64_t(64 * drop);

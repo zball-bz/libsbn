@@ -14,7 +14,7 @@ status read_angle(run_ctx &r, const sval &U, const sval &V, int64_t D, int64_t L
     const int64_t F = D + L + 2, mq = F + 3;
     un = 0;
     if (!V.v.n) return ok_status();
-    const int64_t nu = sbn4::min(U.v.n, mq), nv = sbn4::min(V.v.n, mq);
+    const int64_t nu = sbn4::algo::min(U.v.n, mq), nv = sbn4::algo::min(V.v.n, mq);
     const val A{V.v.p + (V.v.n - nv), nv, V.v.e + V.v.n - nv};
     val Bc{c.b.lx, nu, U.v.e + U.v.n - nu};
     std::memcpy(Bc.p, U.v.p + (U.v.n - nu), size_t(nu) * 8);
@@ -110,7 +110,7 @@ status atan_rest(run_ctx &r, sval &U, sval &V, limb *A, int64_t Wd, int64_t D0, 
 // U, V: the operands' top cut limbs
 void load_uv(run_ctx &r, sval &U, sval &V, const fx &Y, const fx &X) noexcept {
     auto load = [&](sval &T, const fx &f) {
-        const int64_t nf = fp::len(f.ns), nn = sbn4::min(nf, r.c.cut);
+        const int64_t nf = fp::len(f.ns), nn = sbn4::algo::min(nf, r.c.cut);
         std::memcpy(T.v.p, f.d + (nf - nn), size_t(nn) * 8);
         T.v.n = nn, T.v.e = f.e - nn, T.neg = false;
     };

@@ -98,14 +98,14 @@ status atan_team(run_ctx &r, sval &U, sval &V, limb *A, int64_t Wd, int64_t Dt, 
                  limb *out) noexcept {
     ctx &c = r.c;
     // (P: the copies' limbs below their tops, cut P + 3 <= Wd + 3 = the run's cut: room in s and sh)
-    const int64_t na = Wd + 2, Dend = team_stop(astop(Wd), Wd, *c.e, ATAN_TEAM_STOP), P = sbn4::min<int64_t>(Wd, 2 * sbn4::max(Dend, D0) + 8),
+    const int64_t na = Wd + 2, Dend = team_stop(astop(Wd), Wd, *c.e, ATAN_TEAM_STOP), P = sbn4::algo::min<int64_t>(Wd, 2 * sbn4::algo::max(Dend, D0) + 8),
                   saved = c.cut;
     cspec cs[CHUNK_SPECS];
     int n = 0;
     // the low copy (the series' s, sh: free until atan_rest's series)
     sval UL{val{r.x.s, 0, 0}, U.neg}, VL{val{r.x.sh, 0, 0}, V.neg};
     auto low = [&](sval &L, const sval &F) {
-        const int64_t m = sbn4::min<int64_t>(F.v.n, P + 3);
+        const int64_t m = sbn4::algo::min<int64_t>(F.v.n, P + 3);
         std::memcpy(L.v.p, F.v.p + (F.v.n - m), size_t(m) * 8);
         L.v.n = m, L.v.e = F.v.e + (F.v.n - m), L.neg = F.neg && m;
     };
@@ -153,7 +153,7 @@ status atan_team(run_ctx &r, sval &U, sval &V, limb *A, int64_t Wd, int64_t Dt, 
     val Dn{r.x.Dn, 0, 0};   // (the factors' scale: it cancels in V / U)
     Dn.p[0] = 1, Dn.n = 1;
     run_tchunks(r, cs, n, U, V, Dn);
-    return atan_rest(r, U, V, A, Wd, sbn4::max(D0, Dend), out);
+    return atan_rest(r, U, V, A, Wd, sbn4::algo::max(D0, Dend), out);
 }
 
 // ---- exp(i t), t in [0, 2) on Wd fraction limbs (v: Wd + 1 limbs, the units on top; consumed): the bit-burst (section 11)

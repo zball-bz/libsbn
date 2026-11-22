@@ -68,7 +68,7 @@ fx tab_t(const fx &u, int64_t lu, int64_t a, int n, limb *S, limb *U, limb *P, l
     const int64_t hu = u.e, nu = fp::len(u.ns);
     const bool uneg = (u.ns & fp::sign_bit) != 0;
     {
-        const int64_t k = sbn4::min(nu, NU);
+        const int64_t k = sbn4::algo::min(nu, NU);
         std::memset(U, 0, size_t(NU - k) * 8);
         std::memcpy(U + (NU - k), u.d + (nu - k), size_t(k) * 8);
     }
@@ -176,7 +176,7 @@ fx tab_d(const fx &u, int64_t lu, int64_t a, int n, limb *S, limb *U, limb *P, l
     const int64_t hu = u.e, nu = fp::len(u.ns);
     const bool uneg = (u.ns & fp::sign_bit) != 0;
     {
-        const int64_t k = sbn4::min(nu, NU);
+        const int64_t k = sbn4::algo::min(nu, NU);
         std::memset(U, 0, size_t(NU - k) * 8);
         std::memcpy(U + (NU - k), u.d + (nu - k), size_t(k) * 8);
     }
@@ -302,7 +302,7 @@ void rf_jet(const fx &v, uint64_t r, int K, limb *ws, limb *az, limb *adz, fx &A
     int64_t ea = 0;
     bool first = true;
     for (uint64_t j0 = 0; j0 < r; j0 += 4) {
-        const int mb = int(sbn4::min<uint64_t>(4, r - j0));
+        const int mb = int(sbn4::algo::min<uint64_t>(4, r - j0));
         limb a[5] = {1, 0, 0, 0, 0};
         for (int t = 0; t < mb; ++t) {
             const limb ct = j0 + limb(t);
@@ -387,7 +387,7 @@ template <int K> fx rf_small(const fx &v, uint64_t r, limb *bz) noexcept {
     int64_t ea = 0;   // the product = A 2^ea (A's top limb normalized)
     bool first = true;
     for (uint64_t j0 = 0; j0 < r; j0 += 4) {
-        const int mb = int(sbn4::min<uint64_t>(4, r - j0));
+        const int mb = int(sbn4::algo::min<uint64_t>(4, r - j0));
         limb a[5] = {1, 0, 0, 0, 0};
         for (int t = 0; t < mb; ++t) {   // a(y) *= (y + j0 + t)
             const limb ct = j0 + limb(t);
@@ -472,7 +472,7 @@ fx rf_fix(const fx &v, uint64_t r, int K, limb *ws, limb *bz) noexcept {
     int64_t ea = 0;
     bool first = true;
     for (uint64_t j0 = 0; j0 < r; j0 += 4) {
-        const int mb = int(sbn4::min<uint64_t>(4, r - j0));
+        const int mb = int(sbn4::algo::min<uint64_t>(4, r - j0));
         limb a[5] = {1, 0, 0, 0, 0};
         for (int t = 0; t < mb; ++t) {
             const limb ct = j0 + limb(t);
@@ -523,14 +523,14 @@ inline constexpr int64_t tab_rmax_limit = int64_t(1) << 14;   // (rf_small's coe
 // psi's (its jet makes the table route dearer, Stirling cheap for large x): with a context X = 31 (pw / 64)^0.35 (31 ..
 // 100 measured at 64 .. 2240 bits), without one 800 (700 .. 1300 measured)
 #ifdef SBN4_GAMMA_TAB_RMAX
-int64_t tab_rmax(int64_t, bool, bool) noexcept { return sbn4::min<int64_t>(SBN4_GAMMA_TAB_RMAX, tab_rmax_limit - 1); }
+int64_t tab_rmax(int64_t, bool, bool) noexcept { return sbn4::algo::min<int64_t>(SBN4_GAMMA_TAB_RMAX, tab_rmax_limit - 1); }
 #else
 int64_t tab_rmax(int64_t pw, bool ctx, bool psi) noexcept {
     if (!ctx) return psi ? 800 : 2500;
     static constexpr int64_t T[] = {48, 66, 90, 124, 169, 231, 316, 432};   // 66 (2^k / 64)^0.45, k = 5 .. 12
     static constexpr int64_t TP[] = {25, 31, 40, 50, 64, 82, 104, 132};     // 31 (2^k / 64)^0.35
     const int64_t *t = psi ? TP : T;
-    const int64_t q = sbn4::clamp<int64_t>(pw, 32, 4095), k = int64_t(std::bit_width(uint64_t(q))) - 1;
+    const int64_t q = sbn4::algo::clamp<int64_t>(pw, 32, 4095), k = int64_t(std::bit_width(uint64_t(q))) - 1;
     return t[k - 5] + (t[k - 4] - t[k - 5]) * (q - (int64_t(1) << k)) / (int64_t(1) << k);
 }
 #endif
@@ -546,7 +546,7 @@ tab_shape tab_shape_of(const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *
     const bool psi = fn == gamma_fn::digamma, absl = psi || fn == gamma_fn::lgamma;   // (absolute targets)
     c.lres = psi ? lres_psi_split(sp) : lres_of(fn, sp.uzero ? lgam2(double(sp.r)) : lg_split(sp));
     if (c.lres + 2 < double(leps)) return c.use = true, c.zero = true, c;
-    c.pw = sbn4::max<int64_t>(16, absl ? -leps + 8 : int64_t(std::ceil(c.lres - double(leps))) + 8);
+    c.pw = sbn4::algo::max<int64_t>(16, absl ? -leps + 8 : int64_t(std::ceil(c.lres - double(leps))) + 8);
     {   // (Stirling's working bits are pw + 4; psi's context needs pw + 8)
         const int64_t X = tab_rmax(c.pw, ctx && ctx->p >= c.pw + (psi ? 8 : 4), psi);
         if (sp.r > X || sp.r < -X) return c;
@@ -559,9 +559,9 @@ tab_shape tab_shape_of(const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *
         if (sp.uzero && c.a + 8 > tg::rgamma_prec + tg::rgamma_guard - 1) return c;
     }
     const double mag = 16 + (sp.uzero ? 0.0 : std::log2(double(std::abs(sp.lgu)) + 2));   // log|u|, log rf below 2^mag
-    c.Lw = size_t((double(c.pw) + 64 + mag + sbn4::max(0.0, c.lres)) / 64) + 6;
+    c.Lw = size_t((double(c.pw) + 64 + mag + sbn4::algo::max(0.0, c.lres)) / 64) + 6;
     if (sp.uzero) return c.use = true, c;   // x = r >= 1: R = 1, rf exact
-    c.lu = sbn4::max<int64_t>(1, -sp.lgu - 1);
+    c.lu = sbn4::algo::max<int64_t>(1, -sp.lgu - 1);
     c.n = tab_terms(c.a, c.lu);
     if (!c.n) return c;
     if (c.n >= 2 && c.a + tab_guard(c.n) - c.lu > tg::rgamma_prec + tg::rgamma_guard - 1) return c;
@@ -572,12 +572,12 @@ tab_shape tab_shape_of(const fx &x, int64_t leps, gamma_fn fn, const gamma_ctx *
     // u~: |psi(x)| <= 1/|u| + 1.97 + 2.7 + ln|r| = Psi (|psi(1 + u)| <= 1.97, sum 1/(k -+ u) <= 2.7 + ln|r|); |u - u~| Psi
     // within 2^-(pw + 2) (relative) or 2^(leps - 5) (log2 Psi <= max(-lgu, 5) + 1: ln|r| + 4.7 < 2^5 for |r| < 2^14)
     static_assert(tab_rmax_limit <= (int64_t(1) << 14));
-    const int64_t lpsi = sbn4::max<int64_t>(-sp.lgu, 5) + 1;
+    const int64_t lpsi = sbn4::algo::max<int64_t>(-sp.lgu, 5) + 1;
     c.ug = (fn == gamma_fn::lgamma ? leps - 5 : -c.pw - 2) - lpsi;
     // psi: |psi'(x)| <= 1/u^2 + 1.65 + 4.9 (the reflection's sum 1/(k -+ u)^2 <= 2 zeta(2) + 4 for |u| <= 1/2) <=
     // 2^(max(-2 lgu, 3) + 1); |u - u~| psi' within 2^(leps - 6)
-    if (psi) c.ug = leps - 6 - (sbn4::max<int64_t>(-2 * sp.lgu, 3) + 1);
-    c.Lu = size_t(sbn4::max<int64_t>(0, (sp.lgu - c.ug) / 64)) + 3;
+    if (psi) c.ug = leps - 6 - (sbn4::algo::max<int64_t>(-2 * sp.lgu, 3) + 1);
+    c.Lu = size_t(sbn4::algo::max<int64_t>(0, (sp.lgu - c.ug) / 64)) + 3;
     c.use = true;
     return c;
 }
@@ -611,7 +611,7 @@ template <bool M> bool run_tab(mem<M> &m, const exec &e, const tab_shape &c, con
     }
     // t = R(u~) - 1
     const int64_t g = c.n >= 2 ? tab_guard(c.n) : 0;
-    const int64_t L0 = sbn4::max<int64_t>(1, (c.a + g + 63) >> 6), L1 = sbn4::max<int64_t>(1, (c.a + g - c.lu + 63) >> 6);
+    const int64_t L0 = sbn4::algo::max<int64_t>(1, (c.a + g + 63) >> 6), L1 = sbn4::algo::max<int64_t>(1, (c.a + g - c.lu + 63) >> 6);
     limb *S = m.take(size_t(L1) + 3), *U = m.take(size_t(L0) + 2), *P = m.take(size_t(L1) + 2), *tz = m.take(size_t(L0) + 2);
     fx t{nullptr, 0, 0};
     if constexpr (!M) {
@@ -629,13 +629,13 @@ template <bool M> bool run_tab(mem<M> &m, const exec &e, const tab_shape &c, con
     if constexpr (!M) {
         R = ops::add(rz, one, t, -64 * L0 - 64);
         if (c.m) {
-            const int64_t gv = sbn4::max<int64_t>(64 * (u.e - int64_t(fp::len(u.ns))) - 64, fn == gamma_fn::digamma ? leps - 24 : -c.pw - 40);
+            const int64_t gv = sbn4::algo::max<int64_t>(64 * (u.e - int64_t(fp::len(u.ns))) - 64, fn == gamma_fn::digamma ? leps - 24 : -c.pw - 40);
             v = sp.uzero ? one : ops::add(vz, one, u, gv, sp.r <= -1);
         }
     }
     if (fn == gamma_fn::digamma) {   // psi(x) = -D / R + H (r >= 1), -D / R - 1/u + H (r <= 0) (proof 14.1)
-        const int64_t gd = tab_guard_d(sbn4::max(c.nd, 2));
-        const int64_t Ld = sbn4::max<int64_t>(1, (c.a + gd + 63) >> 6);
+        const int64_t gd = tab_guard_d(sbn4::algo::max(c.nd, 2));
+        const int64_t Ld = sbn4::algo::max<int64_t>(1, (c.a + gd + 63) >> 6);
         limb *Sd = m.take(size_t(Ld) + 4), *Ud = m.take(size_t(Ld) + 2), *Pd = m.take(size_t(Ld) + 2), *Cd = m.take(size_t(Ld) + 4),
              *dz = m.take(size_t(Ld) + 4);
         limb *ws = c.m >= 2 ? m.take(size_t(16 * (c.Kj + 2) + 16)) : nullptr, *az = m.take(size_t(c.Kj) + 3), *adz = m.take(size_t(c.Kj) + 4);

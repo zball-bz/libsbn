@@ -82,7 +82,7 @@ void word_batch(ctx &c, const uint64_t *rooms, uint64_t a, uint64_t b, unsigned 
         uint64_t *yn = n[cur ^ 1];
         const uint32_t *xs = sg[cur];
         uint32_t *ys = sg[cur ^ 1];
-        const uint64_t m = sbn4::max(xn[0], common ? xn[2] : 1) + 2;
+        const uint64_t m = sbn4::algo::max(xn[0], common ? xn[2] : 1) + 2;
         SBN4_INVARIANT(m <= accr[0] && xn[1] + 1 <= accr[1] && (!common || xn[2] + 1 <= accr[2]), "series: a word batch in its rooms");
         if (common) ys[0] = word_mac(Y[0], m, X[0], xn[0], xs[0] ^ w.dn, w.d, X[2], xn[2], xs[2] ^ w.tn, w.t);
         else ys[0] = word_mac(Y[0], m, X[0], xn[0], xs[0] ^ w.dn, w.d, &one, 1, w.tn, w.t);

@@ -155,7 +155,7 @@ void plan_spectra(tree_shape &t, const mul_rule &rule) noexcept {
     if (!any) return;
     unsigned order[max_classes];   // by decreasing size: a class's parents come first
     for (unsigned j = 0; j < t.count; ++j) order[j] = j, t.nodes[j] = 0;
-    sbn4::sort(order, order + t.count, [&](unsigned x, unsigned y) { return t.c[x].n > t.c[y].n; });
+    sbn4::algo::sort(order, order + t.count, [&](unsigned x, unsigned y) { return t.c[x].n > t.c[y].n; });
     t.nodes[0] = 1;
     for (unsigned i = 0; i < t.count; ++i) {
         const node_class &k = t.c[order[i]];
@@ -172,7 +172,7 @@ void plan_spectra(tree_shape &t, const mul_rule &rule) noexcept {
             if (k.leaf || k.power != j) continue;
             uses[nu++] = {uint64_t(k.an), uint64_t(k.p), spectrum_mode::middle};
             total += t.nodes[i];
-            an = sbn4::max(an, k.an), p = k.p;
+            an = sbn4::algo::max(an, k.an), p = k.p;
         }
         if (total < 2 || (total < 4 && p < 1024) || p < stored_min_limbs) continue;   // two small uses do not repay it
         const tree_shape::mid_entry &mp = t.mid[mid_of(t, an, p, 1, rule)];
@@ -203,10 +203,10 @@ void subtree_frames(tree_shape &t, const mul_rule &rule) noexcept {
         t.widths[t.nwidths++] = w;
         if (w >= 2) todo[n++] = w / 2, todo[n++] = w - w / 2;
     }
-    sbn4::sort(t.widths, t.widths + t.nwidths);
+    sbn4::algo::sort(t.widths, t.widths + t.nwidths);
     unsigned order[max_classes];
     for (unsigned j = 0; j < t.count; ++j) order[j] = j;
-    sbn4::sort(order, order + t.count, [&](unsigned x, unsigned y) { return t.c[x].n < t.c[y].n; });
+    sbn4::algo::sort(order, order + t.count, [&](unsigned x, unsigned y) { return t.c[x].n < t.c[y].n; });
     const uint64_t overhead = part_overhead(t);
     for (unsigned wi = 0; wi < t.nwidths; ++wi) {
         const unsigned w = t.widths[wi];
@@ -222,9 +222,9 @@ void subtree_frames(tree_shape &t, const mul_rule &rule) noexcept {
                 const unsigned w0 = w / 2, w1 = w - w0;
                 const uint64_t b0 = overhead + t.sub[k.left][width_index(t, w0)];
                 const uint64_t b1 = overhead + t.sub[k.right][width_index(t, w1)];
-                bytes = own + sbn4::max(mid, take_bytes(b0) + take_bytes(b1));
+                bytes = own + sbn4::algo::max(mid, take_bytes(b0) + take_bytes(b1));
             } else {
-                bytes = sbn4::max(t.sub[k.left][wi], own + sbn4::max(mid, t.sub[k.right][wi]));
+                bytes = sbn4::algo::max(t.sub[k.left][wi], own + sbn4::algo::max(mid, t.sub[k.right][wi]));
             }
         }
     }
@@ -259,7 +259,7 @@ uint64_t padded_bytes(const tree_shape &t) noexcept { return t.F > t.asked ? tak
 // (s0 itself, 2^i for the small nodes) by radix_power. half[j]: the index of P(m / 2), or -1.
 void power_order(const tree_shape &t, unsigned *order, int *half) noexcept {
     for (unsigned j = 0; j < t.powers; ++j) order[j] = j;
-    sbn4::sort(order, order + t.powers, [&](unsigned x, unsigned y) { return t.power_m[x] < t.power_m[y]; });
+    sbn4::algo::sort(order, order + t.powers, [&](unsigned x, unsigned y) { return t.power_m[x] < t.power_m[y]; });
     for (unsigned j = 0; j < t.powers; ++j) {
         half[j] = -1;
         const uint64_t m = t.power_m[j];
@@ -278,7 +278,7 @@ uint64_t exact_guard_bytes(const tree_shape &t, size_t yn, const mul_rule &rule)
     const int64_t e = int64_t(64) * int64_t(yn) - int64_t(64) * t.b.twos * int64_t(t.F);
     if (e <= 0) return 0;
     const size_t pc = cr::power_limbs(t.b, t.F), k = size_t((e + 63) / 64);
-    return limbs_bytes(pc) + sbn4::max(radix_power_bytes(t.b, t.F, rule), limbs_bytes(k + 1) + mullo_need(yn, pc, k, false, rule).frame);
+    return limbs_bytes(pc) + sbn4::algo::max(radix_power_bytes(t.b, t.F, rule), limbs_bytes(k + 1) + mullo_need(yn, pc, k, false, rule).frame);
 }
 uint64_t exact_guard(const exec &e, const tree_shape &t, const limb *y, size_t yn, uint64_t b8, const mul_rule &rule) noexcept {
     const int64_t bits = int64_t(64) * int64_t(yn) - int64_t(64) * t.b.twos * int64_t(t.F);
@@ -403,7 +403,7 @@ uint64_t part_overhead(const tree_shape &t) noexcept {
     for (unsigned j = 0; j < t.batches; ++j) {
         const node_class &k = t.c[t.batch_class[j]];
         bytes += batch_bytes(k);
-        scratch = sbn4::max<uint64_t>(scratch, cr::fraction_block_tree_scratch_bytes(unsigned(k.L), unsigned(k.n)));
+        scratch = sbn4::algo::max<uint64_t>(scratch, cr::fraction_block_tree_scratch_bytes(unsigned(k.L), unsigned(k.n)));
     }
     return bytes + take_bytes(scratch);
 }
@@ -414,7 +414,7 @@ void part_setup(part &q) noexcept {
         const node_class &k = t.c[t.batch_class[j]];
         q.batches[j].values = q.e.stack.take<limb>(batch_lanes * ((k.L + 7) & ~size_t(7)));
         q.batches[j].count = 0;
-        scratch = sbn4::max(scratch, cr::fraction_block_tree_scratch_bytes(unsigned(k.L), unsigned(k.n)));
+        scratch = sbn4::algo::max(scratch, cr::fraction_block_tree_scratch_bytes(unsigned(k.L), unsigned(k.n)));
     }
     q.leaf_space = frame(q.e.stack.take(scratch, 64), scratch);
 }
@@ -524,16 +524,16 @@ void tree_bytes(const tree_shape &t, const mul_rule &rule, uint64_t &kept, uint6
     kept = 0;
     for (unsigned j = 0; j < t.powers; ++j) {
         kept += limbs_bytes(power_room(t, j, half));
-        build = sbn4::max(build, half[j] < 0 ? radix_power_bytes(t.b, t.power_m[j], rule)
+        build = sbn4::algo::max(build, half[j] < 0 ? radix_power_bytes(t.b, t.power_m[j], rule)
                                             : radix_power_square_bytes(t.b, t.power_m[half[j]], rule));
     }
     kept += part_overhead(t) + 4 * limbs_bytes(root.leaves);
     for (unsigned j = 0; j < t.powers; ++j)
         if (t.stored[j]) {
             kept += t.sp[j].table_bytes + take_bytes(t.sp[j].spectrum_bytes);
-            build = sbn4::max(build, t.sp[j].forward_bytes);
+            build = sbn4::algo::max(build, t.sp[j].forward_bytes);
         }
-    transient = sbn4::max(build, subtree_bytes(t, 0, rule.threads ? rule.threads : 1));
+    transient = sbn4::algo::max(build, subtree_bytes(t, 0, rule.threads ? rule.threads : 1));
 }
 
 // The tree's setup: powers (ascending: the ladder by squares), stored spectra, the root part's batches and scratch,
@@ -622,11 +622,11 @@ int_root int_root_of(const tree_shape &t, const mul_rule &rule, bool frames = tr
         for (size_t nb = q.nb_lo; nb <= q.nb_hi; ++nb) {
             const fp::fx A{nullptr, int64_t(na), uint64_t(na)}, Bv{nullptr, int64_t(nb), uint64_t(nb)};
             const int64_t k = fp::div_need(A, Bv, q.leps);
-            q.k = sbn4::max(q.k, k);
+            q.k = sbn4::algo::max(q.k, k);
             if (frames && k > fp_inline_max && int64_t(nb) > fp_short_limbs) {
                 fp_plan fpp{};
                 if (fp_div_query(k, int64_t(nb), mul_limits{0, rule.threads}, fpp, *rule.tu).ok())
-                    q.fp_frame = sbn4::max(q.fp_frame, fpp.frame_bytes);
+                    q.fp_frame = sbn4::algo::max(q.fp_frame, fpp.frame_bytes);
             }
         }
     return q;
@@ -660,12 +660,12 @@ void recip_root_run(const exec &e, limb *Y, const tree_shape &t, const limb *a, 
 // top limb the integer B^(tF) above it): k limbs from one below Y.
 size_t root_room(const tree_shape &t, const mul_rule &rule) noexcept {
     const size_t L = t.c[0].L;
-    return recip_root(t) ? L : sbn4::max(L + 1, size_t(int_root_of(t, rule, false).k));
+    return recip_root(t) ? L : sbn4::algo::max(L + 1, size_t(int_root_of(t, rule, false).k));
 }
 uint64_t int_root_bytes(const tree_shape &t, size_t an, const mul_rule &rule) noexcept {
     if (recip_root(t)) return recip_root_bytes(t, an, rule);
     const int_root q = int_root_of(t, rule);
-    return limbs_bytes(q.ab) + limbs_bytes(q.pc + 1) + sbn4::max(radix_power_bytes(t.b, t.F, rule), q.fp_frame);
+    return limbs_bytes(q.ab) + limbs_bytes(q.pc + 1) + sbn4::algo::max(radix_power_bytes(t.b, t.F, rule), q.fp_frame);
 }
 // Y (in room, root_room limbs) = the root; returns Y.
 limb *int_root_run(const exec &e, limb *room, const tree_shape &t, const limb *a, size_t an, const mul_rule &rule) noexcept {
@@ -713,7 +713,7 @@ uint64_t radix_format_fraction_bytes(unsigned base, uint64_t digits, size_t yn, 
     uint64_t kept, transient;
     tree_bytes(t, rule, kept, transient);
     return kept + (yn < t.c[0].L ? limbs_bytes(t.c[0].L) : 0) + padded_bytes(t) + mid_plans_bytes() +
-           sbn4::max(transient, exact_guard_bytes(t, yn, rule));
+           sbn4::algo::max(transient, exact_guard_bytes(t, yn, rule));
 }
 
 uint64_t radix_format_fraction(const exec &e, uint8_t *out, const limb *y, size_t yn, uint64_t digits,
@@ -755,7 +755,7 @@ uint64_t radix_format_int_bytes(unsigned base, size_t an, const mul_rule &rule) 
     uint64_t kept, transient;
     tree_bytes(t, rule, kept, transient);
     return kept + limbs_bytes(root_room(t, rule)) + padded_bytes(t) + mid_plans_bytes() +
-           sbn4::max(transient, int_root_bytes(t, an, rule));
+           sbn4::algo::max(transient, int_root_bytes(t, an, rule));
 }
 
 size_t radix_format_int(const exec &e, uint8_t *out, const limb *a, size_t an, const cr::DigitPlan &dp,
@@ -801,7 +801,7 @@ uint64_t radix_format_int_serial_bytes(unsigned base, size_t an, const mul_rule 
     root_shape(t, base, an);
     const size_t L = t.c[0].L;
     return limbs_bytes(root_room(t, rule)) +
-           sbn4::max(int_root_bytes(t, an, rule), limbs_bytes(cr::serial_fraction_words(L, 64 * t.F, base)));
+           sbn4::algo::max(int_root_bytes(t, an, rule), limbs_bytes(cr::serial_fraction_words(L, 64 * t.F, base)));
 }
 
 size_t radix_format_int_serial(const exec &e, uint8_t *out, const limb *a, size_t an, const cr::DigitPlan &dp,

@@ -188,7 +188,7 @@ status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_pl
     SBN4_COUNT_QUERY_KEY(ntt48, 2, an, bn, square, np);
     uint32_t limit = ntt48_limit_root_order;
     if (np >= 4 && np <= 10) {
-        const size_t t = an + (square ? an : bn), longer = sbn4::max(an, square ? an : bn);
+        const size_t t = an + (square ? an : bn), longer = sbn4::algo::max(an, square ? an : bn);
         for (int l = 26; l >= 4; --l) {
             ntt48_plan p;
             if (!of(np).query(an, bn, square, p, &limit, 64 + l, 1)) {
@@ -242,7 +242,7 @@ status ntt48_query_ring_at(size_t an, size_t bn, unsigned np, unsigned row_log, 
     ntt48_plan p;
     if (np >= 4 && np <= 10 && row_log >= 4 && row_log <= 26 &&
         of(np).query(an, bn, square, p, &limit, 64 + int(row_log), width < 1 ? 1 : width) &&
-        ntt48_ring_limbs(p) >= sbn4::max(an, bn)) {
+        ntt48_ring_limbs(p) >= sbn4::algo::max(an, bn)) {
         out = p;
         return ok_status();
     }

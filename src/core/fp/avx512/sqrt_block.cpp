@@ -84,7 +84,7 @@ struct Geo { unsigned dn, qb, sd, c, rb, ob; };
 inline Geo geo(unsigned n) {
     const unsigned p = 64 * n;
     Geo g;
-    g.dn = sbn4::max(3u, (p + 415) / 416);
+    g.dn = sbn4::algo::max(3u, (p + 415) / 416);
     g.qb = (p + 1 + guard + 415) / 416;
     g.sd = 416 * g.dn - p;
     g.c = g.dn - 3;
@@ -439,7 +439,7 @@ inline bool est1s(const sb_limb *V18, const sb_limb *uw, sb_limb *qd) {
 // the cold extra digit on a canonical R: R -= (D_m + 1) B8^(2(L-m)) (blocks >= c), D_m + 2
 [[gnu::noinline, gnu::cold]] inline void extra(sb_limb *R, sb_limb *D, const Geo &g, unsigned m) {
     QV_CNT(2);
-    const unsigned off = g.L - m, lo = sbn4::max(g.L - m, g.cb > off ? g.cb - off : 0u);
+    const unsigned off = g.L - m, lo = sbn4::algo::max(g.L - m, g.cb > off ? g.cb - off : 0u);
     const int64_t b = sub_digits(R + 8 * size_t(lo + off - g.cb), D + 8 * size_t(lo), 8 * size_t(g.L + 1 - lo));
     sub_borrow(R, 8 * size_t(g.L + 1 + off - g.cb), b, 8 * size_t(g.RB));
     if (2 * off >= g.cb) sub_borrow(R, 8 * size_t(2 * off - g.cb), 1, 8 * size_t(g.RB));
@@ -516,7 +516,7 @@ inline void sqrt_qv(uint64_t *z, const uint64_t *X, uint64_t n, uint64_t k, unsi
     }
     uint64_t a[16];                                                     // the seed: floor(sqrt(t) B^16 / 2^(c/2))
     {
-        const uint64_t nn = sbn4::min<uint64_t>(n, 34);
+        const uint64_t nn = sbn4::algo::min<uint64_t>(n, 34);
         const fx x{X + (n - nn), 0, nn};
         sbn4_fp_sqrt(a, &x, 64 * (0 - 16) + 2);
     }
@@ -558,7 +558,7 @@ inline void sqrt_qv(uint64_t *z, const uint64_t *X, uint64_t n, uint64_t k, unsi
         if (__builtin_expect(q[8] != 0, 0)) { extra(R, D, g, m); q[8] = 0; }
         const sb_vec b0 = sb_load((sb_cpvec)q);
         sb_store((sb_pvec)(D + 8 * size_t(j)), b0);
-        const unsigned o = sbn4::max(2 * j, g.cb), len = h - o + 1;
+        const unsigned o = sbn4::algo::max(2 * j, g.cb), len = h - o + 1;
         sb_limb *np = R + 8 * size_t(o - g.cb);
         const sb_vec cy = u::block_submul_vec(np, D + 8 * size_t(o - j), len, b0);
         unsigned bw = 0;
@@ -590,7 +590,7 @@ inline void sqrt_qv(uint64_t *z, const uint64_t *X, uint64_t n, uint64_t k, unsi
         sb_store((sb_pvec)(D + 8 * size_t(j)), b0);
         sb_store((sb_pvec)(D + 8 * size_t(j) + 8), b1);
         if (!last) {
-            const unsigned o = sbn4::max(2 * j, g.cb), len = h - o, ar = sbn4::max(o, h - 5) - o;
+            const unsigned o = sbn4::algo::max(2 * j, g.cb), len = h - o, ar = sbn4::algo::max(o, h - 5) - o;
             upd_top_s(R + 8 * size_t(o - g.cb), D + 8 * size_t(o - j), len, ar, b0, b1, D[8 * size_t(g.L)] ? b0 : sb_zero());
             if (m + 4 <= g.L && est2s(V, R + 8 * size_t(h - 2 - g.cb) - 2, nxt)) detail::low_dec_v<17>(nxt);
             if (ar) detail::upd_rest(R + 8 * size_t(o - g.cb), D + 8 * size_t(o - j), ar, b0, b1);

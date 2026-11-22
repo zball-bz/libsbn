@@ -51,8 +51,8 @@ void window_limbs(limb *E, limb *W, size_t m, limb t) noexcept {
 // limb j < k.
 uint64_t upper_bytes(size_t un, size_t k, size_t n, const mul_rule &rule) noexcept {
     if (un >= n && k >= 2) return limbs_bytes(n - k + 1) + window_plan(n, k, rule).frame_bytes;
-    const size_t ul = sbn4::min(un, n);
-    return limbs_bytes(n) + mullo_need(sbn4::max(ul, k), sbn4::min(ul, k), n, false, rule).frame;
+    const size_t ul = sbn4::algo::min(un, n);
+    return limbs_bytes(n) + mullo_need(sbn4::algo::max(ul, k), sbn4::algo::min(ul, k), n, false, rule).frame;
 }
 template <class Known>
 void upper(const exec &ex, limb *E, const limb *u, size_t un, const limb *v, size_t k, size_t n, Known known,
@@ -66,7 +66,7 @@ void upper(const exec &ex, limb *E, const limb *u, size_t un, const limb *v, siz
         return;
     }
     limb *P = ex.stack.take<limb>(n);
-    const size_t ul = sbn4::min(un, n);
+    const size_t ul = sbn4::algo::min(un, n);
     if (ul >= k) mullo(ex, P, u, ul, v, k, n, false, rule);
     else mullo(ex, P, v, k, u, ul, n, false, rule);
     std::memcpy(E, P + k, (n - k) * sizeof(limb));
@@ -80,8 +80,8 @@ uint64_t binvert_bytes(size_t m, size_t bn, const mul_rule &rule, size_t school_
     uint64_t bytes = limbs_bytes(ms[L - 1]);
     for (size_t i = L - 1; i-- > 0;) {
         const size_t n = ms[i], k = ms[i + 1];
-        bytes = sbn4::max(bytes, 2 * limbs_bytes(n - k) +
-                                    sbn4::max(upper_bytes(bn, k, n, rule), mullo_need(k, n - k, n - k, false, rule).frame));
+        bytes = sbn4::algo::max(bytes, 2 * limbs_bytes(n - k) +
+                                    sbn4::algo::max(upper_bytes(bn, k, n, rule), mullo_need(k, n - k, n - k, false, rule).frame));
     }
     return bytes;
 }
@@ -96,7 +96,7 @@ void binvert(const exec &ex, limb *x, const limb *b, size_t bn, size_t m, const 
         limb *r = ex.stack.take<limb>(n);
         std::memset(r, 0, n * sizeof(limb));
         r[0] = 1;
-        core::bdiv_q_school(x, r, b, sbn4::min(bn, n), n, core::binvert_limb(b[0]));
+        core::bdiv_q_school(x, r, b, sbn4::algo::min(bn, n), n, core::binvert_limb(b[0]));
     }
     for (size_t i = L - 1; i-- > 0;) {   // k -> n limbs: b x = 1 + E B^k (mod B^n), x[k .. n) = -(x E) mod B^(n - k)
         const size_t n = ms[i], k = ms[i + 1];
@@ -111,9 +111,9 @@ void binvert(const exec &ex, limb *x, const limb *b, size_t bn, size_t m, const 
 
 uint64_t bdiv_q_bytes(size_t h, size_t bn, const mul_rule &rule, size_t school_max) noexcept {
     if (h <= school_max || bn <= bdiv_school_bn) return limbs_bytes(h);
-    const size_t h1 = (h + 1) / 2, h2 = h - h1, bh = sbn4::min(bn, h);
-    const uint64_t second = limbs_bytes(h2) + sbn4::max(upper_bytes(bh, h1, h, rule), mullo_need(h2, h1, h2, false, rule).frame);
-    return limbs_bytes(h1) + sbn4::max({binvert_bytes(h1, bn, rule, school_max), mullo_need(h1, h1, h1, false, rule).frame, second});
+    const size_t h1 = (h + 1) / 2, h2 = h - h1, bh = sbn4::algo::min(bn, h);
+    const uint64_t second = limbs_bytes(h2) + sbn4::algo::max(upper_bytes(bh, h1, h, rule), mullo_need(h2, h1, h2, false, rule).frame);
+    return limbs_bytes(h1) + sbn4::algo::max({binvert_bytes(h1, bn, rule, school_max), mullo_need(h1, h1, h1, false, rule).frame, second});
 }
 
 void bdiv_q(const exec &ex, limb *q, const limb *a, const limb *b, size_t bn, size_t h, const mul_rule &rule,
@@ -123,12 +123,12 @@ void bdiv_q(const exec &ex, limb *q, const limb *a, const limb *b, size_t bn, si
     if (h <= school_max || bn <= bdiv_school_bn) {
         limb *r = ex.stack.take<limb>(h);
         std::memcpy(r, a, h * sizeof(limb));
-        core::bdiv_q_school(q, r, b, sbn4::min(bn, h), h, core::binvert_limb(b[0]));
+        core::bdiv_q_school(q, r, b, sbn4::algo::min(bn, h), h, core::binvert_limb(b[0]));
         return;
     }
     // Karp-Markstein: x = b^-1 mod B^h1, q0 = a x mod B^h1; a - q0 b = 0 (mod B^h1), so the next limbs are
     // ((a - q0 b) / B^h1) x mod B^h2
-    const size_t h1 = (h + 1) / 2, h2 = h - h1, bh = sbn4::min(bn, h);
+    const size_t h1 = (h + 1) / 2, h2 = h - h1, bh = sbn4::algo::min(bn, h);
     limb *x = ex.stack.take<limb>(h1);
     binvert(ex, x, b, bn, h1, rule, school_max);
     mullo(ex, q, a, h1, x, h1, h1, false, rule);

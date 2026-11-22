@@ -31,15 +31,15 @@ ig_shape ig_shape_of(const fx &x, int64_t leps, gamma_fn fn) noexcept {
     c.lx = l2fx(x);
     c.lres = lres_of(fn, lg_pos(x));
     if (c.lres + 2 < double(leps)) return c.use = true, c.zero = true, c;
-    c.pw = sbn4::max<int64_t>(16, fn == gamma_fn::lgamma ? -leps + 12 : int64_t(std::ceil(c.lres - double(leps))) + 12);
-    if (c.xv > sbn4::max(4.0 * double(c.pw), 4096.0)) return c;
-    const double xv = c.xv, lgx = (c.lx < -60 ? -c.lx * ln2 : ::lgamma(sbn4::max(xv, 1e-300))) - 0.01;   // ln Gamma(x), lower
+    c.pw = sbn4::algo::max<int64_t>(16, fn == gamma_fn::lgamma ? -leps + 12 : int64_t(std::ceil(c.lres - double(leps))) + 12);
+    if (c.xv > sbn4::algo::max(4.0 * double(c.pw), 4096.0)) return c;
+    const double xv = c.xv, lgx = (c.lx < -60 ? -c.lx * ln2 : ::lgamma(sbn4::algo::max(xv, 1e-300))) - 0.01;   // ln Gamma(x), lower
     // N: Gamma(x, N) <= N^(x-1) e^-N max(1, 1 / (1 - (x-1)/N)) below 2^-(pw + 6) Gamma(x)
     auto tail_n = [&](double N) {
         const double t = (xv - 1) * std::log(N) - N - (xv > 1 ? std::log1p(-(xv - 1) / N) : 0.0);
         return t - lgx <= -(double(c.pw) + 6) * ln2 - 1.0;
     };
-    double N = sbn4::max(std::ceil(2 * xv) + 2, std::floor(double(c.pw) * ln2));
+    double N = sbn4::algo::max(std::ceil(2 * xv) + 2, std::floor(double(c.pw) * ln2));
     while (!tail_n(N)) N += 1 + std::floor(N / 64);
     c.N = uint64_t(N);
     // K: sum_{k >= K} t_k <= t_K / (1 - N / (x + K + 1)) below 2^-(pw + 6) S, S >= Gamma(x) e^N N^-x / 2, ln t_K = K ln N -
@@ -58,11 +58,11 @@ ig_shape ig_shape_of(const fx &x, int64_t leps, gamma_fn fn) noexcept {
     c.K = uint64_t(hi);
     c.wp = c.pw + int64_t(std::ceil(std::log2(double(c.K) / ig_m + 2))) + 16;
     c.F = 64 * ((c.wp + 64 + 63) / 64);
-    c.lv = size_t(c.F / 64) + size_t(sbn4::max(0.0, double(ig_m) * std::log2(xv + 1)) / 64) + 2;
+    c.lv = size_t(c.F / 64) + size_t(sbn4::algo::max(0.0, double(ig_m) * std::log2(xv + 1)) / 64) + 2;
     c.cl = size_t((double(ig_m) * std::log2(2.0 * (N + double(c.K) + ig_m)) + 8) / 64) + 2;
     c.Lw = size_t((double(c.wp) + 64 + std::log2(N + 2) + 32) / 64) + 6;
     // x~ = x on the grid keeping psi(x) dx within 2^-(pw + 8) (relative): keep = pw + 8 + log2(max(x, 1) (1 + log2 max(x, 2)))
-    const double keep = double(c.pw) + 8 + sbn4::max(0.0, std::log2(sbn4::max(xv, 1.0) * (1 + std::log2(sbn4::max(xv, 2.0)))));
+    const double keep = double(c.pw) + 8 + sbn4::algo::max(0.0, std::log2(sbn4::algo::max(xv, 1.0) * (1 + std::log2(sbn4::algo::max(xv, 2.0)))));
     c.xl = ifloor(c.lx - keep);
     c.use = true;
     return c;
@@ -146,7 +146,7 @@ template <bool M> bool run_ig(mem<M> &m, const exec &e, const ig_shape &c, const
             const fx af = int_fx(aw, cl);
             const fx t1 = o.mul(T1, Av, Q, top(Av) + top(Q) - wp);
             const fx t2 = o.mul(T2, af, P, top(af) + top(P) - wp);
-            P = ops::add(pb[pc], t1, t2, sbn4::max(top(t1), top(t2)) - wp);
+            P = ops::add(pb[pc], t1, t2, sbn4::algo::max(top(t1), top(t2)) - wp);
             Q = o.mul(qb[pc], Bv, Q, top(Bv) + top(Q) - wp);
             pc ^= 1;
             jtop = j0 - 1;

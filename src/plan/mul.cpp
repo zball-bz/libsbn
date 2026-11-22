@@ -73,7 +73,7 @@ struct mul_route {
 mul_route route_rule(size_t an, size_t bn, bool square, const mul_rule &rule, unsigned wide = 0) noexcept {
     mul_route out{mul_tier::basecase, {}, 1, {}};
     unsigned w = team_width_for(uint64_t(an) + bn, rule.threads);
-    unsigned uw = wide > 8 && w > 1 ? sbn4::min(wide, 16u) : w;
+    unsigned uw = wide > 8 && w > 1 ? sbn4::algo::min(wide, 16u) : w;
     unbal_entry u{};
     out.tier = route_mul(an, bn, square, *rule.tu, &out.shape, w, &u, uw);
     // an unbalanced shape its width leaves to the small dispatch (one rank: u52, past its range the basecase rows): the
@@ -89,8 +89,8 @@ mul_route route_rule(size_t an, size_t bn, bool square, const mul_rule &rule, un
     if (out.tier == mul_tier::blocked && (!blocked_setup(an, bn, u, *rule.tu, uw, out.blk) || out.blk.q < 2))
         out.tier = route_total(an, bn, square, *rule.tu, &out.shape, w);
     if (out.tier == mul_tier::blocked) {
-        out.blk.width = out.blk.pw > 1 || out.blk.caller_only ? 1 : unsigned(sbn4::min<size_t>(uw, out.blk.q));
-        out.width = sbn4::max(out.blk.width, out.blk.pw);
+        out.blk.width = out.blk.pw > 1 || out.blk.caller_only ? 1 : unsigned(sbn4::algo::min<size_t>(uw, out.blk.q));
+        out.width = sbn4::algo::max(out.blk.width, out.blk.pw);
     }
     // A table in use passed tuning_check (the default: tuning_gate; the tuner builds its passes' tables from the shapes'
     // capacities), so each PQ16 entry runs every split of its interval and each fold entry's interval lies in its fold
@@ -193,7 +193,7 @@ void run_route(const exec &e, limb *r, const limb *a, size_t an, const limb *b, 
 }  // namespace
 
 size_t mul_worker_stack_max() noexcept {
-    return sbn4::max<size_t>({mul_worker_stack_bytes, size_t(160) << 10, mullo_rows_stack_bytes(mullo_rows_max)});
+    return sbn4::algo::max<size_t>({mul_worker_stack_bytes, size_t(160) << 10, mullo_rows_stack_bytes(mullo_rows_max)});
 }
 
 status mul_query(size_t an, size_t bn, bool square, const mul_limits &limits, mul_plan &p, const tuning &tu) noexcept {
@@ -255,7 +255,7 @@ status mul_query(size_t an, size_t bn, bool square, const mul_limits &limits, mu
         if (rt.tier == mul_tier::blocked) {
             p.chunk = rt.blk.c;
             p.kernel = uint8_t(rt.blk.kernel);
-            p.wide = uint8_t(i == 0 && limits.threads > 8 && rule.threads > 1 ? sbn4::min(limits.threads, 16u) : 0);
+            p.wide = uint8_t(i == 0 && limits.threads > 8 && rule.threads > 1 ? sbn4::algo::min(limits.threads, 16u) : 0);
             if (rt.blk.kernel == unbal_kernel::ntt48) p.ntt = rt.blk.ntt;
             if (rt.blk.kernel == unbal_kernel::pq16) {
                 const spectrum_plan &sp = rt.blk.sp;
@@ -266,7 +266,7 @@ status mul_query(size_t an, size_t bn, bool square, const mul_limits &limits, mu
                 p.bits = sp.bits;
                 p.balanced = sp.balanced;
                 p.table_bytes = sp.table_bytes;
-                p.scratch_bytes = sbn4::max(sp.apply_bytes, sp.forward_bytes);
+                p.scratch_bytes = sbn4::algo::max(sp.apply_bytes, sp.forward_bytes);
             }
         }
         return ok_status();
@@ -332,7 +332,7 @@ bool mul_blocked_team_on(const exec &e, limb *r, const limb *a, size_t an, const
     const unbal_entry u{uint32_t(i) | uint32_t(q) << 8, uint8_t(unbal_kernel::pq16), 0, 0, 0};
     if (q < 2 || q > (size_t(1) << 24) || an < q || width < 2 || e.team.width < width || !blocked_setup(an, bn, u, tu, width, br))
         return false;
-    br.width = unsigned(sbn4::min<size_t>(width, q));
+    br.width = unsigned(sbn4::algo::min<size_t>(width, q));
     blocked_run(e, r, a, an, b, bn, br, tu);
     return true;
 }
@@ -400,7 +400,7 @@ status mul_ntt48_fold(const exec &e, limb *r, const limb *a, size_t an, const li
 status mul_ntt48(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, bool square) noexcept {
     ntt48_plan p;
     const uint64_t room = e.stack.room(1);
-    const unsigned threads = e.team.t ? sbn4::min(e.team.width, ntt48_max_width) : 1;
+    const unsigned threads = e.team.t ? sbn4::algo::min(e.team.width, ntt48_max_width) : 1;
     const status s = ntt48_quote(an, bn, square, room ? room : 1, p, threads);
     if (!s.ok()) return s;
     ntt48_run(e, p, r, a, b);
@@ -581,11 +581,11 @@ double mul_cost_ns(const tuning &tu, uint64_t an, uint64_t bn, unsigned threads,
     }
     if (!tab->count) return f * 0.4 * double(T) * std::log2(double(T));
     constexpr uint64_t lo = 3 * tune_bcost_bn_lo;
-    if (T < lo) return f * sbn4::max(cost_line_at(*tab, lo), 1.0) * double(T) * double(T) / double(lo * lo);
+    if (T < lo) return f * sbn4::algo::max(cost_line_at(*tab, lo), 1.0) * double(T) * double(T) / double(lo * lo);
     const uint64_t hi = tab->count >= 2 ? tab->key[tab->count - 2] : lo;   // the last finite key
     if (T > hi && hi > lo)
         return f * cost_line_at(*tab, hi) * double(T) / double(hi) * std::log2(double(T)) / std::log2(double(hi));
-    return f * sbn4::max(cost_line_at(*tab, T), 1.0);
+    return f * sbn4::algo::max(cost_line_at(*tab, T), 1.0);
 }
 
 }  // namespace sbn4::plan

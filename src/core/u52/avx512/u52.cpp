@@ -222,7 +222,7 @@ void mulmid_u52(limb *r, const limb *a, size_t an, const limb *b, size_t bn) noe
         auto *part = f.take_unchecked<uint64_t>(count + 16);
         std::memset(R, 0, (count + 2) * 8);
         for (size_t at = 0; at < na;) {
-            const size_t m = sbn4::min(size_t(512), na - at);
+            const size_t m = sbn4::algo::min(size_t(512), na - at);
             std::memset(part, 0, (count + 16) * 8);
             mulmid_basecase(part, A + at, B - G + na - at - m, int64_t(m), int64_t(m + count - 1));
             __int128 carry = 0;

@@ -94,7 +94,7 @@ uint64_t leaf_room(const series_facts &F) noexcept {
     for (const struct product *x : {&t.P, &t.Q, &t.R}) {
         uint64_t b = cb[i++] + (x == &t.P ? a_bits(t) : 0);
         for (unsigned j = 0; j < x->nf; ++j) b += 128ull * x->f[j].power;
-        bits = sbn4::max(bits, b);
+        bits = sbn4::algo::max(bits, b);
     }
     return 2 * (bits / 64 + 3) + 4;
 }

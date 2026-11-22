@@ -51,7 +51,7 @@ bool cancel_query(const series_facts &F, uint64_t k0, uint64_t k1, uint32_t span
     std::memset(&p, 0, sizeof p);
     const series_term &t = F.term;
     if (!series_cancels(F) || k0 < F.factored || k1 < k0 + cancel_min_terms || span < 2 || !vectors) return false;
-    vectors = sbn4::min(vectors, cancel_max_vectors);
+    vectors = sbn4::algo::min(vectors, cancel_max_vectors);
     // the cancelling primes' bound: max |a c d + b c - a e| over Q's factors a k + b, R's c j + e, 1 <= d < 2 span
     // (linear in d: its ends); a pair where it vanishes for some d leaves every prime open
     i128 B = 2;
@@ -62,15 +62,15 @@ bool cancel_query(const series_facts &F, uint64_t k0, uint64_t k1, uint32_t span
             const i128 a = t.Q.f[i].alpha, b = t.Q.f[i].beta, c = t.R.f[j].alpha, e = t.R.f[j].beta;
             const i128 s = a * c, r = b * c - a * e, x1 = s + r, x2 = s * dmax + r;
             if (((x1 <= 0 && x2 >= 0) || (x1 >= 0 && x2 <= 0)) && r % s == 0 && -r / s >= 1 && -r / s <= dmax) open = true;
-            B = sbn4::max({B, x1 < 0 ? -x1 : x1, x2 < 0 ? -x2 : x2});
+            B = sbn4::algo::max({B, x1 < 0 ? -x1 : x1, x2 < 0 ? -x2 : x2});
         }
-    p.bound = open ? UINT64_MAX : uint64_t(sbn4::min<i128>(B, i128(UINT64_MAX)));
+    p.bound = open ? UINT64_MAX : uint64_t(sbn4::algo::min<i128>(B, i128(UINT64_MAX)));
     p.rows = 2 * span;
     // the forms: Q's and R's distinct linear factors, primitive ones (a common factor of alpha and beta would be the
     // constant's: such a form is left out, an under-count)
     auto form = [&](const linear_factor &f, bool q) {
         const uint64_t b = f.beta < 0 ? uint64_t(-(f.beta + 1)) + 1 : uint64_t(f.beta);
-        if (sbn4::gcd(f.alpha, b) != 1) return;
+        if (sbn4::algo::gcd(f.alpha, b) != 1) return;
         uint32_t i = 0;
         while (i < p.nforms && !(p.alpha[i] == f.alpha && p.beta[i] == f.beta)) ++i;
         if (i == p.nforms) {
@@ -79,7 +79,7 @@ bool cancel_query(const series_facts &F, uint64_t k0, uint64_t k1, uint32_t span
             p.largest[i] = v >> 64 ? UINT64_MAX : uint64_t(v);
         }
         const uint32_t e = (q ? p.pq[i] : p.pr[i]) + f.power;
-        (q ? p.pq[i] : p.pr[i]) = uint8_t(sbn4::min<uint32_t>(e, 255));
+        (q ? p.pq[i] : p.pr[i]) = uint8_t(sbn4::algo::min<uint32_t>(e, 255));
     };
     for (unsigned i = 0; i < t.Q.nf; ++i) form(t.Q.f[i], true);
     for (unsigned i = 0; i < t.R.nf; ++i) form(t.R.f[i], false);
@@ -105,15 +105,15 @@ bool cancel_query(const series_facts &F, uint64_t k0, uint64_t k1, uint32_t span
     uint32_t sq = 0, sr = 0;
     for (uint32_t f = 0; f < p.nforms; ++f) sq += p.pq[f], sr += p.pr[f];
     uint32_t wide = nconst;
-    while (wide < nc && uint64_t(p.rows) * sbn4::max(sq, sr) >= uint64_t(cancel_wide_sum) * (cand[wide] - 1)) ++wide;
-    const uint32_t n16 = sbn4::min<uint32_t>(vectors, (wide + 31) / 32);
-    const uint32_t in16 = sbn4::min(nc, 32 * n16), rest = nc - in16;   // a wide group's lanes all used
-    const uint32_t n8 = sbn4::min<uint32_t>(vectors - n16, (rest + 63) / 64);
+    while (wide < nc && uint64_t(p.rows) * sbn4::algo::max(sq, sr) >= uint64_t(cancel_wide_sum) * (cand[wide] - 1)) ++wide;
+    const uint32_t n16 = sbn4::algo::min<uint32_t>(vectors, (wide + 31) / 32);
+    const uint32_t in16 = sbn4::algo::min(nc, 32 * n16), rest = nc - in16;   // a wide group's lanes all used
+    const uint32_t n8 = sbn4::algo::min<uint32_t>(vectors - n16, (rest + 63) / 64);
     p.w16 = 32 * n16, p.w8 = 64 * n8, p.lanes = p.w16 + p.w8, p.vec_bytes = 2 * p.w16 + p.w8;
     for (uint32_t i = 0; i < p.lanes; ++i) p.prime[i] = 1;
     for (uint32_t i = 0; i < in16; ++i) p.prime[i] = cand[i];
-    for (uint32_t i = 0; i < sbn4::min(rest, p.w8); ++i) p.prime[p.w16 + i] = cand[in16 + i];
-    p.primes = in16 + sbn4::min(rest, p.w8);
+    for (uint32_t i = 0; i < sbn4::algo::min(rest, p.w8); ++i) p.prime[p.w16 + i] = cand[in16 + i];
+    p.primes = in16 + sbn4::algo::min(rest, p.w8);
     auto lane_of = [&](uint64_t q) -> int {
         for (uint32_t i = 0; i < p.w16; ++i)
             if (p.prime[i] == q) return int(i);
