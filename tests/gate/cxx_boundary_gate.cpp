@@ -383,8 +383,6 @@ void ball_preferred_and_team_and_cmp() {
             so.team.paint_stacks = !gate::tsan;   // reading a live worker's stack bytes directly trips TSan
             CHECK(ball_team.create(so).ok());
             CHECK(int_team.create(so).ok());
-            const size_t idle_ball = gate::tsan ? 0 : sbn4::team_stack_used(ball_team.team(), 1);
-            const size_t idle_int = gate::tsan ? 0 : sbn4::team_stack_used(int_team.team(), 1);
             const size_t n = 140000;
             const int64_t p = int64_t(2 * n) * 64;
             const Integer ia = rand_int(n), ib = rand_int(n);
@@ -398,6 +396,7 @@ void ball_preferred_and_team_and_cmp() {
             Integer ir_team, ir_ref;
             {
                 cx::scope sc(ball_team);
+                const size_t idle_ball = gate::tsan ? 0 : sbn4::team_stack_used(ball_team.team(), 1);
 #if SBN4_CHECKED
                 auto &c = cx::counters();
                 const uint64_t b0 = c.scratch_bytes.load();
@@ -423,6 +422,7 @@ void ball_preferred_and_team_and_cmp() {
             }
             {
                 cx::scope sc(int_team);
+                const size_t idle_int = gate::tsan ? 0 : sbn4::team_stack_used(int_team.team(), 1);
 #if SBN4_CHECKED
                 auto &c = cx::counters();
                 const uint64_t b0 = c.scratch_bytes.load();

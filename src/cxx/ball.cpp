@@ -450,10 +450,13 @@ void pow(Ball &r, const Ball &a, const Ball &b, int64_t p) {
     const ball::bx av = a.view(), bv = b.view();
     const ball::fn_prepared w = ball::pow_prepare(av, bv, p);
     block *dst = prepare(r, w.need, &a, &b);
+    const scope *s = current_scope;
+    if (!s && w.need > plan::fp_inline_max + 2) [[unlikely]]
+        return run_elem_cold(status{code::insufficient, subject::memory_bytes, 0, 0, 0}, nullptr, r, dst, p,
+                             elem_kind::pow, av, &bv, 0, ball::fn::exp, w);
     ball::bxr out{};
     frame none;
     const sbn4::exec e0{none, {}};
-    const scope *s = current_scope;
     const status st = ball::pow(s ? s->exec() : e0, out, dst->d(), av, bv, w);
     if (!st.ok()) [[unlikely]] return run_elem_cold(st, s, r, dst, p, elem_kind::pow, av, &bv, 0, ball::fn::exp, w);
     finish(r, dst, out, p);
@@ -462,10 +465,13 @@ void root(Ball &r, const Ball &a, uint64_t n, int64_t p) {
     const ball::bx av = a.view();
     const ball::fn_prepared w = ball::root_prepare(av, n, p);
     block *dst = prepare(r, w.need, &a, nullptr);
+    const scope *s = current_scope;
+    if (!s && w.need > plan::fp_inline_max + 2) [[unlikely]]
+        return run_elem_cold(status{code::insufficient, subject::memory_bytes, 0, 0, 0}, nullptr, r, dst, p,
+                             elem_kind::root, av, nullptr, n, ball::fn::exp, w);
     ball::bxr out{};
     frame none;
     const sbn4::exec e0{none, {}};
-    const scope *s = current_scope;
     const status st = ball::root(s ? s->exec() : e0, out, dst->d(), av, n, w);
     if (!st.ok()) [[unlikely]] return run_elem_cold(st, s, r, dst, p, elem_kind::root, av, nullptr, n, ball::fn::exp, w);
     finish(r, dst, out, p);
@@ -474,10 +480,13 @@ void atan2(Ball &r, const Ball &y, const Ball &x, int64_t p) {
     const ball::bx yv = y.view(), xv = x.view();
     const ball::fn_prepared w = ball::atan2_prepare(yv, xv, p);
     block *dst = prepare(r, w.need, &y, &x);
+    const scope *s = current_scope;
+    if (!s && w.need > plan::fp_inline_max + 2) [[unlikely]]
+        return run_elem_cold(status{code::insufficient, subject::memory_bytes, 0, 0, 0}, nullptr, r, dst, p,
+                             elem_kind::atan2, yv, &xv, 0, ball::fn::exp, w);
     ball::bxr out{};
     frame none;
     const sbn4::exec e0{none, {}};
-    const scope *s = current_scope;
     const status st = ball::atan2(s ? s->exec() : e0, out, dst->d(), yv, xv, w);
     if (!st.ok()) [[unlikely]] return run_elem_cold(st, s, r, dst, p, elem_kind::atan2, yv, &xv, 0, ball::fn::exp, w);
     finish(r, dst, out, p);
@@ -486,10 +495,13 @@ void apply(Ball &r, ball::fn f, const Ball &a, int64_t p) {
     const ball::bx av = a.view();
     const ball::fn_prepared w = ball::fn_prepare(f, av, p);
     block *dst = prepare(r, w.need, &a, nullptr);
+    const scope *s = current_scope;
+    if (!s && w.need > plan::fp_inline_max + 2) [[unlikely]]
+        return run_elem_cold(status{code::insufficient, subject::memory_bytes, 0, 0, 0}, nullptr, r, dst, p,
+                             elem_kind::fn, av, nullptr, 0, f, w);
     ball::bxr out{};
     frame none;
     const sbn4::exec e0{none, {}};
-    const scope *s = current_scope;
     const status st = ball::fn_call(s ? s->exec() : e0, out, dst->d(), av, w);
     if (!st.ok()) [[unlikely]] return run_elem_cold(st, s, r, dst, p, elem_kind::fn, av, nullptr, 0, f, w);
     finish(r, dst, out, p);
