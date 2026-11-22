@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 322，precondition 342，trap 10，128 个文件。
+合计：invariant 291，precondition 341，trap 10，123 个文件。
 
 ## src/api/fp.hpp
 
@@ -24,8 +24,9 @@
 
 ## src/common/frame.hpp
 
+- invariant: frame take count without overflow
+- invariant: frame take within the claimed bytes
 - precondition: frame rewind to an earlier mark
-- precondition: frame take within the claimed bytes
 
 ## src/core/basecase.cpp
 
@@ -335,10 +336,6 @@
 - precondition: Integer to_string: base 2..64
 - trap: abort: precondition, every build (contract 08): an operator's divisor is not zero
 
-## src/cxx/scope.hpp
-
-- invariant: a child frame within its bytes when it retires (×2)
-
 ## src/nt/buckets.hpp
 
 - invariant: sieve: a bucket block within the quoted pool
@@ -385,7 +382,6 @@
 
 ## src/partitions/pn_small.inc
 
-- invariant: a child frame within its bytes when it retires
 - precondition: pn: a mid term as planned
 - precondition: pn: a phase C call inline
 - precondition: pn: a phase C value within the bound
@@ -494,7 +490,6 @@
 
 ## src/plan/fold.cpp
 
-- invariant: a child frame within its bytes when it retires
 - precondition: fold geometry
 - precondition: mullo_rows on 2, 4 or 8 ranks within its range
 
@@ -644,7 +639,6 @@
 
 ## src/plan/gcd_engine.inc
 
-- invariant: a child frame within its bytes when it retires (×4)
 - invariant: gcd: a composed matrix within its room (×2)
 - invariant: gcd: a composed matrix within its room and the dot's ring
 - invariant: gcd: a decremented quotient
@@ -672,7 +666,6 @@
 
 ## src/plan/gcd_ext.inc
 
-- invariant: a child frame within its bytes when it retires
 - invariant: gcdext: a packed matrix stays in place
 - invariant: gcdext: a row step within its room
 - invariant: gcdext: g + \|u\| a fits
@@ -688,16 +681,11 @@
 - precondition: jacobi: n odd
 - precondition: jacobi_execute: top limbs nonzero, n odd
 
-## src/plan/gcd_recursion.inc
-
-- invariant: a child frame within its bytes when it retires
-
 ## src/plan/mul.cpp
 
 - invariant: a blocked plan's route at execution
 - invariant: a checked table's PQ16 entry runs its interval
 - invariant: a checked table's fold entry lies in its fold range
-- invariant: a child frame within its bytes when it retires
 - precondition: a square's operands are one (×2)
 - precondition: mul_execute: r overlaps neither operand
 - precondition: mul_fresh operands
@@ -714,17 +702,14 @@
 ## src/plan/mul_blocked.inc
 
 - invariant: a blocked product within an + bn limbs (×3)
-- invariant: a child frame within its bytes when it retires (×4)
 
 ## src/plan/mul_ntt48.inc
 
-- invariant: a child frame within its bytes when it retires (×2)
 - invariant: an NTT48 product inside a composite within the tier's limits
 
 ## src/plan/mulmid.cpp
 
 - invariant: a checked table's ring runs its interval to hi
-- invariant: a child frame within its bytes when it retires (×4)
 - invariant: mulmid: the ring's place as quoted
 - precondition: mulmid operands an >= bn >= 1 (×2)
 - precondition: mulmid: a spare for a plan quoted with one
@@ -756,7 +741,6 @@
 
 ## src/plan/radix_format.cpp
 
-- invariant: a child frame within its bytes when it retires
 - invariant: radix format: a below b^(64F) (×2)
 - invariant: radix format: a node's middle product planned with the shape
 - invariant: radix format: a part's width among the tree's
@@ -807,7 +791,6 @@
 
 ## src/plan/residue.cpp
 
-- invariant: a child frame within its bytes when it retires
 - invariant: grid_in_place: the result at the grid
 - precondition: residue_ntt48_ring: a square of un = vn limbs
 - precondition: residue_of: a split ring is an NTT48 one
@@ -823,7 +806,6 @@
 
 ## src/plan/spectrum.cpp
 
-- invariant: a child frame within its bytes when it retires
 - precondition: ntt48 stored spectrum: its middle product
 - precondition: ntt48 stored spectrum: the plan's short side
 - precondition: spectrum_dot: a PQ16 plan, r within its ring
@@ -833,7 +815,6 @@
 
 ## src/plan/sqrt.cpp
 
-- invariant: a child frame within its bytes when it retires
 - invariant: sqrt single: the fp root within the plan's quote
 - precondition: fsqrt_residue: na >= 1
 - precondition: fsqrt_residue: r for the remainder
@@ -842,10 +823,6 @@
 - precondition: sqrt execute: r for the remainder
 - precondition: sqrt execute: s and r overlap neither each other nor a
 - precondition: sqrt query: na >= 1
-
-## src/plan/tune.cpp
-
-- invariant: a child frame within its bytes when it retires
 
 ## src/series/cancel/cancel.cpp
 
@@ -898,7 +875,6 @@
 
 ## src/series/engine/merge.cpp
 
-- invariant: a child frame within its bytes when it retires (×2)
 - invariant: series: a merge's operands within their plan-time bounds
 - invariant: series: a sum within its room
 
@@ -927,10 +903,6 @@
 - invariant: harmonic: a product within its rooms
 - invariant: harmonic: a square within its rooms
 - invariant: harmonic: the root within its rooms
-
-## src/series/harmonic_fork.inc
-
-- invariant: a child frame within its bytes when it retires (×2)
 
 ## src/series/harmonic_lcm.inc
 
@@ -965,7 +937,6 @@
 
 ## src/special/bernoulli.cpp
 
-- invariant: a child frame within its bytes when it retires
 - precondition: bernoulli: N_n within its capacity
 - precondition: bernoulli: a composite's power within its bound
 - precondition: bernoulli: a factorial leaf within its bound
@@ -982,10 +953,6 @@
 
 - precondition: gamma: a denominator within its room
 - precondition: gamma: the context's terms cover the call (×2)
-
-## src/team/exec.hpp
-
-- invariant: a child frame within its bytes when it retires (×2)
 
 ## src/team/team.cpp
 

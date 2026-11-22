@@ -666,7 +666,6 @@ status gcdext_one(const exec &e, limb *g, size_t &gn, signed_limbs *x, signed_li
         frame f(room, sizeof room);
         p.frame_bytes = sizeof room;
         gn = gcdext_execute(p, exec{f}, g, x, y, a, b, tu);
-        SBN4_FRAME_RETIRED(f);
         return ok_status();
     }
     gcd_plan p;

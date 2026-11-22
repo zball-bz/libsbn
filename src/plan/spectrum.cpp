@@ -375,7 +375,6 @@ const void *spectrum_tables(const spectrum_plan &p, frame &f, team_view team) no
     if (p.kind == uint8_t(spectrum_kind::ntt48)) {
         frame t(f.take(size_t(p.ntt.table_bytes), 64), size_t(p.ntt.table_bytes));
         const void *h = ntt48_prepare(p.ntt, t, p.width > 1 ? team_part(team, 0, p.width) : team_view{});
-        SBN4_FRAME_RETIRED(t);
         return h;
     }
     return core::pq16_prepare(f, spectrum_shape(p));

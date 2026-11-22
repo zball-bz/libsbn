@@ -198,7 +198,6 @@ void run_small(limb *s, limb *r, const limb *a, size_t n, root_want want, const 
         alignas(64) unsigned char room[sqrt_small_frame];
         frame f(room, sizeof room);
         mullo(exec{f}, Z, sc, sn, sc, sn, sn, true, rule);
-        SBN4_FRAME_RETIRED(f);
     } else {
         core::mullo_u52(Z, sc, sc, sn);
     }

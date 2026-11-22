@@ -139,7 +139,6 @@ void linear_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b,
     frame_scope scope(e.stack);
     frame tables(e.stack.take(tb, 128), tb);
     const auto *t = core::pq16_prepare(tables, s);
-    SBN4_FRAME_RETIRED(tables);
     void *w = e.stack.take(sb, 64);
     if (width <= 1 || !core::mul_pq16_team(r, a, an, b, bn, *t, w, sb, v)) core::mul_pq16(r, a, an, b, bn, *t, w, sb);
 }

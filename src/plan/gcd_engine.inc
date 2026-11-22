@@ -460,7 +460,6 @@ struct engine {
         frame tf(e.stack.take(p.table_bytes), p.table_bytes);
         const team_view tv = mac_team(p);
         const void *tables = ntt48_prepare(p, tf, tv);
-        SBN4_FRAME_RETIRED(tf);
         void *s1[4];
         for (auto &x : s1) x = e.stack.take(ntt48_spectrum_bytes(p));
         void *work = e.stack.take(p.work_bytes, std::max<uint64_t>(p.work_alignment, 64));
@@ -559,7 +558,6 @@ struct engine {
         frame tf(e.stack.take(q.table_bytes), q.table_bytes);
         const team_view tv = mac_team(q);
         const void *tables = ntt48_prepare(q, tf, tv);
-        SBN4_FRAME_RETIRED(tf);
         void *sa = e.stack.take(ntt48_spectrum_bytes(q)), *sb = e.stack.take(ntt48_spectrum_bytes(q));
         void *work = e.stack.take(q.work_bytes, std::max<uint64_t>(q.work_alignment, 64));
         limb *X = e.stack.take<limb>(p + m + 1), *Y = e.stack.take<limb>(p + m + 1);
@@ -1038,7 +1036,6 @@ struct engine {
         frame tf(e.stack.take(q.table_bytes), q.table_bytes);
         const team_view tv = mac_team(q);
         const void *tables = ntt48_prepare(q, tf, tv);
-        SBN4_FRAME_RETIRED(tf);
         void *sa = e.stack.take(ntt48_spectrum_bytes(q)), *sb = e.stack.take(ntt48_spectrum_bytes(q));
         void *work = e.stack.take(q.work_bytes, std::max<uint64_t>(q.work_alignment, 64));
         limb *X = e.stack.take<limb>(c), *Y = e.stack.take<limb>(c);
@@ -1082,7 +1079,6 @@ struct engine {
             frame tf(e.stack.take(q.table_bytes), q.table_bytes);
             const team_view tv = mac_team(q);
             const void *tables = ntt48_prepare(q, tf, tv);
-            SBN4_FRAME_RETIRED(tf);
             void *sa = e.stack.take(ntt48_spectrum_bytes(q)), *sb = e.stack.take(ntt48_spectrum_bytes(q));
             void *work = e.stack.take(q.work_bytes, std::max<uint64_t>(q.work_alignment, 64));
             limb *T = e.stack.take<limb>(c);

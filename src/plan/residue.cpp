@@ -215,7 +215,6 @@ residue_engine residue_prepare(const residue_plan &p, const exec &e, const limb 
         R.nt = &p.nt;
         frame tables(e.stack.take(size_t(p.nt.table_bytes), 64), size_t(p.nt.table_bytes));
         R.tab = ntt48_prepare(p.nt, tables, e.team);
-        SBN4_FRAME_RETIRED(tables);
         return R;
     }
     if (R.kind != residue_kind::ring) return R;

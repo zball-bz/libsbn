@@ -229,7 +229,6 @@ void blocked_rank(void *ctx, unsigned rank, unsigned width) {
         std::memcpy(j.r + at, T, len * sizeof(limb));
         std::memcpy(j.H + i * bn, T + len, bn * sizeof(limb));
     }
-    SBN4_FRAME_RETIRED(f);
 }
 
 void blocked_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, const blocked_route &br,
@@ -245,7 +244,6 @@ void blocked_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b
         } else if (br.kernel == unbal_kernel::ntt48) {
             frame tables(e.stack.take(br.ntt.table_bytes, 64), br.ntt.table_bytes);
             j.tables = ntt48_prepare(br.ntt, tables);
-            SBN4_FRAME_RETIRED(tables);
             j.spec = e.stack.take(size_t(ntt48_spectrum_bytes(br.ntt)), 64);
         }
         j.H = e.stack.take<limb>(br.q * bn);
@@ -257,7 +255,6 @@ void blocked_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b
             f.take((br.c + bn) * sizeof(limb), 64);
             ntt48_forward(br.ntt, j.tables, const_cast<void *>(j.spec), b,
                           f.take(br.ntt.work_bytes, br.ntt.work_alignment < 64 ? 64 : br.ntt.work_alignment));
-            SBN4_FRAME_RETIRED(f);
         }
         team_run(v, blocked_rank, &j);
         std::memset(r + an, 0, bn * sizeof(limb));
@@ -276,7 +273,6 @@ void blocked_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b
         const team_view v = team_part(e.team, 0, p.width > 1 ? p.width : 1);
         frame tables(e.stack.take(p.table_bytes, 64), p.table_bytes);
         const void *h = ntt48_prepare(p, tables, v);
-        SBN4_FRAME_RETIRED(tables);
         void *work = e.stack.take(p.work_bytes, p.work_alignment < 64 ? 64 : p.work_alignment);
         void *spec = e.stack.take(size_t(ntt48_spectrum_bytes(p)), 64);
         ntt48_forward(p, h, spec, b, work, v);

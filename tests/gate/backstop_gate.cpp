@@ -9,8 +9,8 @@
 //   (team::guarded, the maps); a worker that recurses past its stack dies, and so does one whose single 160 KiB frame
 //   starts inside its stack and ends below it (a one-page guard would be jumped); team_destroy gives the guards back
 //   their access (the storage is written whole afterwards).
-// - F, a child frame's retirement: an exec_fork part that takes past its bytes into its sibling's (with and without a
-//   team), and the C++ layer's heap scratch frame (cxx::run) taken past its bytes, stop at SBN4_FRAME_RETIRED.
+// - F, frame::take bounds check in every build: an exec_fork part that takes past its bytes into its sibling's (with
+//   and without a team), and the C++ layer's heap scratch frame (cxx::run) taken past its bytes, stop at frame::take.
 // - D, under ASan only: the C++ layer's heap scratch is tracked (mimalloc's ASan tracking in the asan variant, and a
 //   poisoned 64-byte redzone after a scratch frame's bytes): a write one byte past a frame and a write to freed
 //   scratch are reported.
@@ -249,13 +249,13 @@ void team_guard_cases() {
     }));
 }
 
-// ---- F: a child frame's retirement ----
+// ---- F: frame::take bounds check in every build ----
 struct fork_ctx {
     size_t take0;
 };
 void fork_part(void *p, unsigned part, const exec &e) {
     const auto &c = *static_cast<const fork_ctx *>(p);
-    if (part == 0) (void)e.stack.take(c.take0, 64);   // (release: unchecked; part 1's frame is the next 4 KiB)
+    if (part == 0) (void)e.stack.take(c.take0, 64);   // (checked in every build: stops before touching part 1's frame)
 }
 void retire_cases() {
     region r;

@@ -190,7 +190,6 @@ void dot_tasks_run(void *ctx, unsigned rank, unsigned width) {
     frame f(j.scratch + size_t(rank) * j.scratch_bytes, j.scratch_bytes);
     const exec own{f};
     for (unsigned i = rank; i < j.nt; i += width) spectrum_dot_tail(*j.p, j.tables, own, j.r[i], j.rn, j.ta[i], j.terms, j.ring);
-    SBN4_FRAME_RETIRED(f);
 }
 
 // ---- the leaves' matrix on a second rank (owner 2026-11-01, the GCD on threads: the serial leaves) ----

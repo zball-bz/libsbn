@@ -83,7 +83,6 @@ void ntt48_fold_run(const exec &e, const ntt48_plan &p, limb *r, const limb *a, 
         frame_scope scope(e.stack);
         frame tables(e.stack.take(p.table_bytes, 64), p.table_bytes);
         const void *h = ntt48_prepare(p, tables);
-        SBN4_FRAME_RETIRED(tables);
         void *work = e.stack.take(p.work_bytes, p.work_alignment < 64 ? 64 : p.work_alignment);
         ntt48_execute(p, h, r, a, p.square ? nullptr : b, work);
     }
@@ -99,7 +98,6 @@ void ntt48_run(const exec &e, const ntt48_plan &p, limb *r, const limb *a, const
     frame_scope scope(e.stack);
     frame tables(e.stack.take(p.table_bytes, 64), p.table_bytes);
     const void *h = ntt48_prepare(p, tables, e.team);
-    SBN4_FRAME_RETIRED(tables);
     void *work = e.stack.take(p.work_bytes, p.work_alignment < 64 ? 64 : p.work_alignment);
     ntt48_execute(p, h, r, a, p.square ? nullptr : b, work, e.team);
 }

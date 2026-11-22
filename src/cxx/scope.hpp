@@ -53,7 +53,6 @@ template <class F> void run(F &&f) {
         frame fr(p, size_t(bytes));
         const sbn4::exec e{fr, {}};
         st = f(e);
-        SBN4_FRAME_RETIRED(fr);   // past its bytes is the heap's next block
         SBN4_UNPOISON(p, size_t(bytes));   // (the frame's rewinds poison what they release; the heap writes its free list there)
         scratch_free(p);
     }
@@ -71,7 +70,6 @@ template <class F> void on_heap_frame(uint64_t bytes, F &&f) {
     void *p = scratch_new(bytes);
     frame fr(p, size_t(bytes));
     f(sbn4::exec{fr, {}});
-    SBN4_FRAME_RETIRED(fr);   // past its bytes is the heap's next block
     SBN4_UNPOISON(p, size_t(bytes));
     scratch_free(p);
 }
