@@ -111,7 +111,7 @@ void fork_part(void *ctx, unsigned, unsigned) {
 
 void stop(team *t, unsigned created) {
     for (unsigned r = 1; r <= created; ++r) t->mail[r].token.store(stop_token, std::memory_order_seq_cst);
-    t->park_word.store(t->park_word.load(std::memory_order_relaxed) + 1, std::memory_order_seq_cst);
+    t->park_word.fetch_add(1, std::memory_order_seq_cst);
     futex_wake(&t->park_word, ~uint32_t(0));
     for (unsigned r = 1; r <= created; ++r) pthread_join(pthread_t(t->threads[r]), nullptr);
 }
@@ -123,7 +123,7 @@ void team::yield() noexcept { sched_yield(); }
 void team::wake(uint64_t ranks) noexcept {
     const uint64_t asleep = parked.load(std::memory_order_relaxed) & ranks;
     if (!asleep) return;
-    park_word.store(park_word.load(std::memory_order_relaxed) + 1, std::memory_order_seq_cst);
+    park_word.fetch_add(1, std::memory_order_seq_cst);
     futex_wake(&park_word, rank_bits(asleep));
 }
 

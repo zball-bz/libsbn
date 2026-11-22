@@ -77,9 +77,10 @@ status region::create(const region_options &o) noexcept {
         unmap();
         return refused(subject::address_space, total);
     }
-    if (o.lock_stack && mlock(base + tables, total - tables) != 0) {
+    // Lock only the value stack, not the team segment (team_prepare places PROT_NONE guard pages inside it).
+    if (o.lock_stack && mlock(base + tables + team_bytes, total - tables - team_bytes) != 0) {
         unmap();
-        return refused(subject::locked_bytes, total - tables);
+        return refused(subject::locked_bytes, total - tables - team_bytes);
     }
     if (team_bytes) {
         const status s = team_prepare(&team_, o.team, base + tables, team_bytes);
