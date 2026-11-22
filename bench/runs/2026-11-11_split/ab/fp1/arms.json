@@ -1,0 +1,37 @@
+{
+ "timer": "bench/runs/2026-11-11_split/fp_ab.cpp",
+ "arms": {
+  "a": {
+   "archive": "/home/dev/bigint/libsbn_v4/build/scratch/r5_old/build/native/libsbn4.a",
+   "tree": "/home/dev/bigint/libsbn_v4/build/scratch/r5_old",
+   "sha256": "bb9c8c8c412ec69833db87fe0b60da2fd0fc06c6b0ed70cf97acd1882542e6a2"
+  },
+  "b": {
+   "archive": "/home/dev/bigint/libsbn_v4/build/native/libsbn4.a",
+   "tree": "/home/dev/bigint/libsbn_v4",
+   "sha256": "dccb307ab3e70bf8f9dd0dbb65a42c2ed41d618ef3820ff97dfe8f015aaf3138"
+  }
+ },
+ "seeds": [
+  {
+   "round": 1,
+   "seed": 49188825
+  },
+  {
+   "round": 2,
+   "seed": 401648100
+  },
+  {
+   "round": 3,
+   "seed": 1167335309
+  },
+  {
+   "round": 4,
+   "seed": 1951180156
+  },
+  {
+   "round": 5,
+   "seed": 1471428288
+  }
+ ]
+}

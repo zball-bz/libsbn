@@ -1,0 +1,11 @@
+# R5 §5: probe.sh /home/dev/bigint/libsbn_v4/build/scratch/r5_old (2026-11-22, under both locks, CPUs 2-5); old = f59f8a2a's native archive with its tree's headers, new = 61f5ed7d's
+quotes: identical, 172875 lines
+ident: identical, 480630 lines
+fp_ident: identical, 33464 lines
+0c324611d60715f0edb89af58acae333fa64a00bdc15c1ab9b4dad5d735937a0  build/scratch/r5_probe/quotes_new.txt
+5cad0f04e3621e2042e7bd509c753b7bf152373e550bc5e92679d126d10ab81f  build/scratch/r5_probe/ident_new.txt
+7f1a0f6436560e225e6c8dc4a976ebe2ddb7dc10646a0b28dc84752b2188b65a  build/scratch/r5_probe/fp_ident_new.txt
+bb9c8c8c412ec69833db87fe0b60da2fd0fc06c6b0ed70cf97acd1882542e6a2  build/scratch/r5_old/build/native/libsbn4.a
+dccb307ab3e70bf8f9dd0dbb65a42c2ed41d618ef3820ff97dfe8f015aaf3138  build/native/libsbn4.a
+ident.err (both sides): 480630 points, 11396 in the gap
+fp_ident: 16732 plan points, all queries ok; 16732 distinct api hashes of 16732; each plan run's result hash equals the api's at its point: 16732 equal, 0 different

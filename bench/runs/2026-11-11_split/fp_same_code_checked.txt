@@ -1,0 +1,101 @@
+code: 5135 -> 5144 sections, 28 only in old, 37 only in new
+  only in old: sbn4::plan::fp_mul_query(sbn4::fp::mulshape const&, bool, sbn4::plan::mul_limits const&, sbn4::plan::fp_plan&, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::fp_mul_fresh(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, sbn4::fp::fx const&, long, bool, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::fp_inv_query_method(long, long, sbn4::plan::fp_method, sbn4::plan::mul_limits const&, sbn4::plan::fp_plan&, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::(anonymous namespace)::inv_ladder(long, sbn4::plan::fp_method, sbn4::plan::tuning const&, long*, sbn4::plan::fp_method*)
+  only in old: sbn4::plan::(anonymous namespace)::inv_level_quote(sbn4::plan::fp_method, long, long, long, unsigned int, sbn4::plan::mul_limits const&, unsigned long&, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::fp_inv_query(long, long, sbn4::plan::mul_limits const&, sbn4::plan::fp_plan&, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::(anonymous namespace)::inv_run(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, long, sbn4::plan::fp_method, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::fp_inv_fresh(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, long, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::fp_rsqrt_query_method(long, long, sbn4::plan::fp_method, sbn4::plan::mul_limits const&, sbn4::plan::fp_plan&, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::(anonymous namespace)::rsqrt_ladder(long, sbn4::plan::fp_method, sbn4::plan::tuning const&, long*, sbn4::plan::fp_method*)
+  only in old: sbn4::plan::fp_rsqrt_query(long, long, sbn4::plan::mul_limits const&, sbn4::plan::fp_plan&, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::(anonymous namespace)::rsqrt_run(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, long, sbn4::plan::fp_method, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::fp_rsqrt_fresh(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, long, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::fp_div_query(long, long, sbn4::plan::mul_limits const&, sbn4::plan::fp_plan&, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::(anonymous namespace)::div_run(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, sbn4::fp::fx const&, long, sbn4::plan::fp_method, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::fp_div_fresh(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, sbn4::fp::fx const&, long, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::fp_sqrt_query_method(long, long, sbn4::plan::fp_method, sbn4::plan::mul_limits const&, sbn4::plan::fp_plan&, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::fp_sqrt_query(long, long, sbn4::plan::mul_limits const&, sbn4::plan::fp_plan&, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::(anonymous namespace)::sqrt_ext_run(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, long, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::(anonymous namespace)::sqrt_run(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, long, sbn4::plan::fp_method, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::fp_sqrt_fresh(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, long, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::fp_cbrt_query(long, long, sbn4::plan::mul_limits const&, sbn4::plan::fp_plan&, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::(anonymous namespace)::cbrt_run(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, long, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::fp_describe(sbn4::plan::fp_plan const&, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::(anonymous namespace)::add_high(sbn4::plan::(anonymous namespace)::quotes&, long, sbn4::plan::mul_limits const&, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::(anonymous namespace)::high_method(long, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::(anonymous namespace)::km_spec_plan(long, long const*, unsigned int, unsigned int, sbn4::plan::spectrum_plan&, sbn4::plan::tuning const&)
+  only in old: sbn4::plan::(anonymous namespace)::sub_from_on(sbn4::exec const&, unsigned long*, unsigned long const*, long, long, long)
+  only in new: sbn4::plan::fp_describe(sbn4::plan::fp_plan const&, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::fp_mul_query(sbn4::fp::mulshape const&, bool, sbn4::plan::mul_limits const&, sbn4::plan::fp_plan&, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::mul_call(sbn4::exec const&, unsigned long*, unsigned long const*, unsigned long, unsigned long const*, unsigned long, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::mul_call(sbn4::exec const&, unsigned long*, unsigned long const*, unsigned long, unsigned long const*, unsigned long, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::mul_call(sbn4::exec const&, unsigned long*, unsigned long const*, unsigned long, unsigned long const*, unsigned long, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::mul_call(sbn4::exec const&, unsigned long*, unsigned long const*, unsigned long, unsigned long const*, unsigned long, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::mul_call(sbn4::exec const&, unsigned long*, unsigned long const*, unsigned long, unsigned long const*, unsigned long, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::mul_call(sbn4::exec const&, unsigned long*, unsigned long const*, unsigned long, unsigned long const*, unsigned long, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::mul_call(sbn4::exec const&, unsigned long*, unsigned long const*, unsigned long, unsigned long const*, unsigned long, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::fp_mul_fresh(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, sbn4::fp::fx const&, long, bool, sbn4::plan::tuning const&)
+  only in new: sbn4::detail::copy_part(void*, unsigned int, unsigned int)
+  only in new: sbn4::detail::copy_part(void*, unsigned int, unsigned int)
+  only in new: sbn4::detail::copy_part(void*, unsigned int, unsigned int)
+  only in new: sbn4::detail::copy_part(void*, unsigned int, unsigned int)
+  only in new: sbn4::detail::copy_part(void*, unsigned int, unsigned int)
+  only in new: sbn4::detail::copy_part(void*, unsigned int, unsigned int)
+  only in new: sbn4::detail::copy_part(void*, unsigned int, unsigned int)
+  only in new: sbn4::detail::copy_part(void*, unsigned int, unsigned int)
+  only in new: sbn4::detail::copy_part(void*, unsigned int, unsigned int)
+  only in new: sbn4::detail::copy_part(void*, unsigned int, unsigned int)
+  only in new: sbn4::detail::copy_part(void*, unsigned int, unsigned int)
+  only in new: sbn4::detail::copy_part(void*, unsigned int, unsigned int)
+  only in new: sbn4::detail::copy_part(void*, unsigned int, unsigned int)
+  only in new: sbn4::plan::fp_parts::high_method(long, sbn4::plan::tuning const&)
+  only in new: sbn4::exec_zero(sbn4::exec const&, unsigned long*, unsigned long)
+  only in new: sbn4::exec_zero(sbn4::exec const&, unsigned long*, unsigned long)
+  only in new: sbn4::plan::fp_parts::inv_ladder(long, sbn4::plan::fp_method, sbn4::plan::tuning const&, long*, sbn4::plan::fp_method*)
+  only in new: sbn4::plan::fp_parts::add_high(sbn4::plan::fp_parts::quotes&, long, sbn4::plan::mul_limits const&, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::fp_parts::inv_run(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, long, sbn4::plan::fp_method, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::fp_inv_query_method(long, long, sbn4::plan::fp_method, sbn4::plan::mul_limits const&, sbn4::plan::fp_plan&, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::(anonymous namespace)::inv_level_quote(sbn4::plan::fp_method, long, long, long, unsigned int, sbn4::plan::mul_limits const&, unsigned long&, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::fp_inv_query(long, long, sbn4::plan::mul_limits const&, sbn4::plan::fp_plan&, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::fp_inv_fresh(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, long, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::fp_parts::rsqrt_ladder(long, sbn4::plan::fp_method, sbn4::plan::tuning const&, long*, sbn4::plan::fp_method*)
+  only in new: sbn4::plan::fp_parts::rsqrt_run(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, long, sbn4::plan::fp_method, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::fp_rsqrt_query_method(long, long, sbn4::plan::fp_method, sbn4::plan::mul_limits const&, sbn4::plan::fp_plan&, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::fp_rsqrt_query(long, long, sbn4::plan::mul_limits const&, sbn4::plan::fp_plan&, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::fp_rsqrt_fresh(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, long, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::fp_parts::sub_from_on(sbn4::exec const&, unsigned long*, unsigned long const*, long, long, long)
+  only in new: sbn4::plan::fp_parts::km_spec_plan(long, long const*, unsigned int, unsigned int, sbn4::plan::spectrum_plan&, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::fp_div_query(long, long, sbn4::plan::mul_limits const&, sbn4::plan::fp_plan&, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::(anonymous namespace)::div_run(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, sbn4::fp::fx const&, long, sbn4::plan::fp_method, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::fp_div_fresh(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, sbn4::fp::fx const&, long, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::fp_sqrt_query_method(long, long, sbn4::plan::fp_method, sbn4::plan::mul_limits const&, sbn4::plan::fp_plan&, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::fp_sqrt_query(long, long, sbn4::plan::mul_limits const&, sbn4::plan::fp_plan&, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::(anonymous namespace)::sqrt_run(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, long, sbn4::plan::fp_method, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::fp_sqrt_fresh(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, long, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::fp_parts::sqrt_ext_run(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, long, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::fp_cbrt_query(long, long, sbn4::plan::mul_limits const&, sbn4::plan::fp_plan&, sbn4::plan::tuning const&)
+  only in new: sbn4::plan::(anonymous namespace)::cbrt_run(sbn4::exec const&, sbn4::fp::fxr&, unsigned long*, sbn4::fp::fx const&, long, sbn4::plan::tuning const&)
+data: 1087 -> 1097 sections, 4 only in old, 14 only in new
+  only in old: cst8
+  only in old: rodata
+  only in old: cst16
+  only in old: sbn4::plan::fp_sqrt_query_method(long, long, sbn4::plan::fp_method, sbn4::plan::mul_limits const&, sbn4::plan::fp_plan&, sbn4::plan::tuning const&)
+  only in new: rodata
+  only in new: rodata
+  only in new: rodata
+  only in new: cst16
+  only in new: cst8
+  only in new: rodata
+  only in new: rodata
+  only in new: cst16
+  only in new: cst8
+  only in new: rodata
+  only in new: cst16
+  only in new: cst8
+  only in new: cst8
+  only in new: sbn4::plan::fp_sqrt_query_method(long, long, sbn4::plan::fp_method, sbn4::plan::mul_limits const&, sbn4::plan::fp_plan&, sbn4::plan::tuning const&)
+  only in new: rodata
+  only in new: cst8
+DIFFERENT
