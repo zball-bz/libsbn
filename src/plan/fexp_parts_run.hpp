@@ -202,7 +202,8 @@ struct ctx {
 // route where its need is within the slot's or the frame's room (squares are 0.69-0.72 of products at 2048-65536 limbs,
 // 2026-11-05), else on the slot as a product
 void mulx(ctx &c, limb *r, const limb *a, int64_t an, const limb *b, int64_t bn) noexcept;
-// r (n limbs) = floor(a b / B^n) for n-limb fractions a, b: the exact product's top n limbs (the series' high product)
+// r (n limbs) = floor(a b / B^n) - {0, 1} for n-limb fractions a, b (never above floor; core::mulhigh for small n,
+// leading-zero pruned top m + 1 limbs or full mulx above)
 void hmul(ctx &c, limb *r, const limb *a, const limb *b, int64_t n) noexcept;
 
 // ---- the multi-prime reduction (docs/proofs/fp-exp.md 11, 22) ----

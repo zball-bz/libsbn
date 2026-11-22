@@ -466,7 +466,7 @@ void root(Ball &r, const Ball &a, uint64_t n, int64_t p) {
     const ball::fn_prepared w = ball::root_prepare(av, n, p);
     block *dst = prepare(r, w.need, &a, nullptr);
     const scope *s = current_scope;
-    if (!s && w.need > plan::fp_inline_max + 2) [[unlikely]]
+    if (!s && n > 1 && w.need > plan::fp_inline_max + 2) [[unlikely]]
         return run_elem_cold(status{code::insufficient, subject::memory_bytes, 0, 0, 0}, nullptr, r, dst, p,
                              elem_kind::root, av, nullptr, n, ball::fn::exp, w);
     ball::bxr out{};

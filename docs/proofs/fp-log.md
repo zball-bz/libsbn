@@ -276,7 +276,7 @@ D = 0 时：
 - 最后一块（深度 D_e）之后 |ℓ| < 0.75 B^−D_e：t = (U − V)/(U + V) = tanh(ℓ/2)，|t| < 0.375 B^−D_e < 1/2。
 - U − V、U + V 在 cut 个 limb 上（低于 top − cut − 1 的 limb 丢掉：相对 < 2B^−(cut)）。
 - t 在网格 −Wd 上（fp 除法：< 4 个 B^G 单位）。
-- 2 atanh(t) 用 `series_odd`，高乘积是精确的下取整（S 核的 mulhigh 至多再少 1）：§3.2 的界照样成立，项数同 `terms_of`。
+- 2 atanh(t) 用 `series_odd`，高乘积 `hmul` 为下取整或下取整减 1（误差 < 2，同 S 核的 `mulhigh`）：§3.2 的界照样成立，项数同 `terms_of`。
 
 **U、V 的截断：** 每次乘积、加、移位后截到 cut = Wd + 3 个 limb，相对 < B^−(Wd+2)；次数 < 2²⁵（块的项数 < 2²⁵，每项至多三次）。所以
 log(U/V) 的计算值和真值差 < 2²⁶ B^−(Wd+2) < 2^−100 个 B^G 单位。

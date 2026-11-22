@@ -74,7 +74,8 @@ status mulmid_query_method(size_t an, size_t bn, const mulmid_method &, const mu
                            const tuning &tu = default_tuning()) noexcept;
 
 // Route-only query for stored-spectrum planners (avoids computing fold/mullo frame bounds when only the route's
-// tier, PQ16 shape/width, or NTT48 middle np/width is needed). Matches mulmid_query(an, bn, {0, threads}, ...) exactly.
+// tier, PQ16 shape/width, or NTT48 middle np/width is needed). Matches mulmid_query(an, bn, {0, threads}, ...)
+// (for pq16_fold on > 8 threads, width is capped at 8 so pq16_ranks(width) matches).
 struct mulmid_spec_route {
     mulmid_tier tier;
     core::pq16_shape shape;

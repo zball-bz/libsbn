@@ -235,7 +235,7 @@ bool reduce_primes(const limb *tw, int64_t Wd, int64_t *c, limb *acc, double max
     static_assert(NP == 13 && tb::plog_primes[0] == 2 && tb::plog_primes[12] == 41, "plog_primes table changed");
     static constexpr double lg[NP] = {
         1.0,                 // log2(2)
-        1.5849625007211563,  // log2(3)
+        0x1.95c01a39fbd68p+0,// log2(3) (exact IEEE-754 double, matches std::log2(3.0))
         2.321928094887362,   // log2(5)
         2.807354922057604,   // log2(7)
         3.4594316186372973,  // log2(11)
