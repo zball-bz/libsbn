@@ -20,6 +20,7 @@
 #include "api/radix.hpp"
 #include "region/region.hpp"
 #include "team/team.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <optional>

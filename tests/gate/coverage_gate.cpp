@@ -22,6 +22,7 @@
 #include "series/constant.hpp"
 #include "support/gate.hpp"
 #include "support/oracle.hpp"
+#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <string>

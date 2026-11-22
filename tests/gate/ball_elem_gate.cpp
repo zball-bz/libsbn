@@ -14,6 +14,7 @@
 #include "support/ball_ref.hpp"
 #include "support/constant_prefixes.hpp"
 #include "support/gate.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <string>

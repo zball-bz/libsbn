@@ -14,6 +14,7 @@
 #include "gen/entries.hpp"
 #include "plan/slot.hpp"
 #include "support/exp_checks.hpp"
+#include <algorithm>
 #include <cstring>
 
 using namespace expchk;

@@ -10,6 +10,7 @@
 #include "support/gate.hpp"
 #include "support/series_ref.hpp"
 #include "team/team.hpp"
+#include <algorithm>
 #include <cmath>
 #include <sched.h>
 #include <vector>

@@ -26,6 +26,7 @@
 #include "plan/fexp.hpp"
 #include "plan/fp.hpp"
 #include "support/gate.hpp"
+#include <algorithm>
 #include <cstring>
 #include <functional>
 #include <memory>

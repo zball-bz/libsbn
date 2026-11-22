@@ -15,6 +15,7 @@
 #include "api/gcd.hpp"
 #include "region/region.hpp"
 #include "team/team.hpp"
+#include <algorithm>
 #include <cstring>
 #include <optional>
 #include <string>

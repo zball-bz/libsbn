@@ -22,6 +22,7 @@
 #include "support/gate.hpp"
 #include "support/guard.hpp"
 #include "support/oracle.hpp"
+#include <algorithm>
 #include <cstring>
 #include <sys/mman.h>
 #include <vector>

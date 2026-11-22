@@ -11,6 +11,7 @@
 #include "partitions/pn_double.hpp"
 #include "api/fp.hpp"
 #include "series/constant.hpp"
+#include <algorithm>
 #include <numeric>
 #include "plan/radix.hpp"
 #include "nt/hrr.hpp"

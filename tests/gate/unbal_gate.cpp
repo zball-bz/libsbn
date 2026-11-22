@@ -13,6 +13,7 @@
 #include "support/gate.hpp"
 #include "support/guard.hpp"
 #include "team/team.hpp"
+#include <algorithm>
 #include <sched.h>
 #include <cstring>
 #include <sys/mman.h>

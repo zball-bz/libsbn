@@ -16,6 +16,7 @@
 #include "series/logn.hpp"
 #include "core/fp/gen/elem_tables.hpp"
 #include "support/exp_checks.hpp"
+#include <algorithm>
 #include <cstdlib>
 #include <memory>
 

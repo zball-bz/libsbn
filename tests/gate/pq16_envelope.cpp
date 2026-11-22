@@ -26,6 +26,7 @@
 //                                       on their worst recorded patterns, then the fold ranges
 //                                       (src/gen/znver5/pq16_fold.hpp) on theirs, within 5 s
 // Admission rule: worst error < 0.25 over every run of the shape (v3's rule, applied strictly).
+#include <algorithm>
 #include <cstddef>
 static void observe_pairs(size_t limb, const double *o0, const double *o1);
 static void observe_one(size_t k, double x);

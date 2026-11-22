@@ -18,6 +18,7 @@
 #include "support/gate.hpp"
 #include "support/sha256.hpp"
 #include "team/team.hpp"
+#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <sched.h>

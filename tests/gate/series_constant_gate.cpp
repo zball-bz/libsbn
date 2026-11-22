@@ -9,6 +9,7 @@
 #include "series/constant.hpp"
 #include "support/gate.hpp"
 #include "team/team.hpp"
+#include <algorithm>
 #include <cstring>
 #include <sched.h>
 #include <string>
