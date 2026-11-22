@@ -413,18 +413,18 @@ void ball_preferred_and_team_and_cmp() {
                           "Integer mul team overflow: scratch %llu B, expected 2-thread preferred %llu B",
                           (unsigned long long)(c.scratch_bytes.load() - b0), (unsigned long long)ipref2.frame_bytes);
 #endif
+                if (!gate::tsan) {
+                    const size_t used_stack = sbn4::team_stack_used(small_team.team(), 1);
+                    CHECK_MSG(used_stack > idle_stack + 4096,
+                              "team worker rank 1 did not execute on heap overflow (idle %zu B, after %zu B)",
+                              idle_stack, used_stack);
+                }
                 const Ball pi_team = Ball::constant(sbn4::ball::constant::pi, 1 << 18);
                 const Ball pi_ref = [&] {
                     cx::scope sc2(reg);
                     return Ball::constant(sbn4::ball::constant::pi, 1 << 18);
                 }();
                 CHECK(same_ball(pi_team, pi_ref));
-            }
-            if (!gate::tsan) {
-                const size_t used_stack = sbn4::team_stack_used(small_team.team(), 1);
-                CHECK_MSG(used_stack > idle_stack + 4096,
-                          "team worker rank 1 did not execute on heap overflow (idle %zu B, after %zu B)",
-                          idle_stack, used_stack);
             }
             {
                 cx::scope sc(reg);

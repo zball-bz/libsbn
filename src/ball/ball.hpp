@@ -552,6 +552,21 @@ inline int abs_cmp_mag(const fx &x, const mag &r) noexcept {
         if (x.d[i]) return 1;
     return 0;
 }
+// True when a and b are nonzero, same sign, same exponent, and agree in their normalized top 30 bits.
+// In this case try_cmp_fast's 30-bit mag bounds necessarily overlap, so skipping it avoids ~20 ns of
+// dead work on close-ball comparisons without changing any decision (inf radii are checked first).
+inline bool mid_close_30(const fx &a, const fx &b) noexcept {
+    const int64_t an = fp::len(a.ns), bn = fp::len(b.ns);
+    if (!an || !bn || a.e != b.e || ((a.ns ^ b.ns) & fp::sign_bit)) return false;
+    const limb a1 = a.d[an - 1], b1 = b.d[bn - 1];
+    const int ca = __builtin_clzll(a1), cb = __builtin_clzll(b1);
+    if (ca != cb) return false;
+    const limb a2 = an >= 2 ? a.d[an - 2] : 0;
+    const limb b2 = bn >= 2 ? b.d[bn - 2] : 0;
+    const limb ax = ca ? (a1 << ca) | (a2 >> (64 - ca)) : a1;
+    const limb bx = ca ? (b1 << ca) | (b2 >> (64 - ca)) : b1;
+    return (ax >> 34) == (bx >> 34);
+}
 }  // namespace detail
 // The ball's sign: lt (all negative), gt (all positive), eq (exactly zero), unknown (contains 0, not exactly zero)
 inline tri sign(const bx &a) noexcept {
@@ -568,6 +583,7 @@ inline bool contains_zero(const bx &a) noexcept {
 // have overlapping 30-bit magnitude bounds (so a - b is needed to resolve close values).
 inline bool try_cmp_fast(const bx &a, const bx &b, tri &out) noexcept {
     if (mag_is_inf(a.r) || mag_is_inf(b.r)) return out = tri::unknown, true;
+    if (detail::mid_close_30(a.m, b.m)) return false;
     const tri sa = sign(a), sb = sign(b);
     if (sa == tri::eq) {
         out = sb == tri::gt ? tri::lt : sb == tri::lt ? tri::gt : sb == tri::eq ? tri::eq : tri::unknown;

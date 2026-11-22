@@ -127,6 +127,11 @@ void resource_failed(const status &) { throw std::bad_alloc(); }
             }
         }
     }
+    if (st.c == code::insufficient && st.needed == 0 && bytes == 0) {
+        frame none;
+        st = call(ctx, sbn4::exec{none, tv});
+        if (st.ok()) return;
+    }
     for (int attempt = 0; attempt < 4; ++attempt) {
         if (st.c != code::insufficient || st.needed <= bytes) resource_failed(st);
         bytes = st.needed;

@@ -187,6 +187,36 @@ namespace {
     const ball::bx &av, const ball::bx &bv, const ball::prepared &w, bool is_div) {
     fresh_guard g(r, dst);
     ball::bxr out{};
+    if (w.q.how == ball::detail::run && st.c == code::insufficient) {
+        const team_view tv = s ? s->exec().team : team_view{};
+        const uint32_t threads = tv.t ? tv.width : 1u;
+        plan::fp_plan fp{};
+        const status qs = is_div
+                              ? plan::fp_div_query(w.need, fp::len(bv.m.ns), plan::mul_limits{0, threads}, fp)
+                              : plan::fp_mul_query(fp::mul_shape(av.m, bv.m, w.q.leps), false,
+                                                   plan::mul_limits{0, threads}, fp);
+        if (!qs.ok()) resource_failed(qs);
+        if (!fp.frame_bytes) {
+            frame none;
+            const fp::fxr m = is_div ? plan::fp_div_execute(fp, sbn4::exec{none, tv}, dst->d(), av.m, bv.m)
+                                     : plan::fp_mul_execute(fp, sbn4::exec{none, tv}, dst->d(), av.m, bv.m);
+            out = ball::bxr{m, w.q.rad};
+            g.keep();
+            finish(r, dst, out, p);
+            return;
+        }
+        if (void *buf = scratch_try_new(fp.frame_bytes)) {
+            frame fr(buf, size_t(fp.frame_bytes));
+            const fp::fxr m = is_div ? plan::fp_div_execute(fp, sbn4::exec{fr, tv}, dst->d(), av.m, bv.m)
+                                     : plan::fp_mul_execute(fp, sbn4::exec{fr, tv}, dst->d(), av.m, bv.m);
+            SBN4_UNPOISON(buf, size_t(fp.frame_bytes));
+            scratch_free(buf);
+            out = ball::bxr{m, w.q.rad};
+            g.keep();
+            finish(r, dst, out, p);
+            return;
+        }
+    }
     struct ctx_t {
         const ball::bx &av, &bv;
         const ball::prepared &w;
@@ -201,16 +231,7 @@ namespace {
             return c->is_div ? ball::div(e, c->out, c->z, c->av, c->bv, c->w)
                              : ball::mul(e, c->out, c->z, c->av, c->bv, c->w);
         },
-        [](void *q, uint32_t th) -> uint64_t {
-            auto *c = static_cast<ctx_t *>(q);
-            if (c->w.q.how != ball::detail::run) return 0;
-            plan::fp_plan fp{};
-            const status qs = c->is_div
-                                  ? plan::fp_div_query(c->w.need, fp::len(c->bv.m.ns), plan::mul_limits{0, th}, fp)
-                                  : plan::fp_mul_query(fp::mul_shape(c->av.m, c->bv.m, c->w.q.leps), false,
-                                                       plan::mul_limits{0, th}, fp);
-            return qs.ok() ? fp.frame_bytes : 0;
-        });
+        nullptr);
     g.keep();
     finish(r, dst, out, p);
 }
@@ -219,6 +240,31 @@ namespace {
     const ball::bx &av, const ball::prepared &w) {
     fresh_guard g(r, dst);
     ball::bxr out{};
+    if (w.q.how == ball::detail::run && st.c == code::insufficient) {
+        const team_view tv = s ? s->exec().team : team_view{};
+        const uint32_t threads = tv.t ? tv.width : 1u;
+        plan::fp_plan fp{};
+        const status qs = plan::fp_sqrt_query(w.need, fp::len(av.m.ns), plan::mul_limits{0, threads}, fp);
+        if (!qs.ok()) resource_failed(qs);
+        if (!fp.frame_bytes) {
+            frame none;
+            const fp::fxr m = plan::fp_sqrt_execute(fp, sbn4::exec{none, tv}, dst->d(), av.m);
+            out = ball::bxr{m, w.q.rad};
+            g.keep();
+            finish(r, dst, out, p);
+            return;
+        }
+        if (void *buf = scratch_try_new(fp.frame_bytes)) {
+            frame fr(buf, size_t(fp.frame_bytes));
+            const fp::fxr m = plan::fp_sqrt_execute(fp, sbn4::exec{fr, tv}, dst->d(), av.m);
+            SBN4_UNPOISON(buf, size_t(fp.frame_bytes));
+            scratch_free(buf);
+            out = ball::bxr{m, w.q.rad};
+            g.keep();
+            finish(r, dst, out, p);
+            return;
+        }
+    }
     struct ctx_t {
         const ball::bx &av;
         const ball::prepared &w;
@@ -231,13 +277,7 @@ namespace {
             auto *c = static_cast<ctx_t *>(q);
             return ball::sqrt(e, c->out, c->z, c->av, c->w);
         },
-        [](void *q, uint32_t th) -> uint64_t {
-            auto *c = static_cast<ctx_t *>(q);
-            if (c->w.q.how != ball::detail::run) return 0;
-            plan::fp_plan fp{};
-            return plan::fp_sqrt_query(c->w.need, fp::len(c->av.m.ns), plan::mul_limits{0, th}, fp).ok()
-                       ? fp.frame_bytes : 0;
-        });
+        nullptr);
     g.keep();
     finish(r, dst, out, p);
 }
@@ -340,7 +380,7 @@ enum class elem_kind : uint8_t { fn, pow, root, atan2 };
             });
     } catch (...) {
         if (dst == B::m(r)) {
-            dst->ns = 0;
+            if (kind_of(dst) != kind::fixed) dst->ns = 0;
             B::e(r) = 0, B::r(r) = ball::mag_inf();
         }
         throw;
@@ -353,10 +393,12 @@ void mul(Ball &r, const Ball &a, const Ball &b, int64_t p) {
     const ball::bx av = a.view(), bv = b.view();
     const ball::prepared w = ball::mul_prepare(av, bv, p);
     block *dst = prepare(r, w.need, &a, &b);
+    const scope *s = current_scope;
+    if (!s && w.need > plan::fp_inline_max) [[unlikely]]
+        return run_bin_cold(status{code::insufficient, subject::memory_bytes, 0, 0, 0}, nullptr, r, dst, p, av, bv, w, false);
     ball::bxr out{};
     frame none;
     const sbn4::exec e0{none, {}};
-    const scope *s = current_scope;
     const status st = ball::mul(s ? s->exec() : e0, out, dst->d(), av, bv, w);
     if (!st.ok()) [[unlikely]] return run_bin_cold(st, s, r, dst, p, av, bv, w, false);
     finish(r, dst, out, p);
@@ -365,10 +407,12 @@ void div(Ball &r, const Ball &a, const Ball &b, int64_t p) {
     const ball::bx av = a.view(), bv = b.view();
     const ball::prepared w = ball::div_prepare(av, bv, p);
     block *dst = prepare(r, w.need, &a, &b);
+    const scope *s = current_scope;
+    if (!s && w.need > plan::fp_inline_max) [[unlikely]]
+        return run_bin_cold(status{code::insufficient, subject::memory_bytes, 0, 0, 0}, nullptr, r, dst, p, av, bv, w, true);
     ball::bxr out{};
     frame none;
     const sbn4::exec e0{none, {}};
-    const scope *s = current_scope;
     const status st = ball::div(s ? s->exec() : e0, out, dst->d(), av, bv, w);
     if (!st.ok()) [[unlikely]] return run_bin_cold(st, s, r, dst, p, av, bv, w, true);
     finish(r, dst, out, p);
@@ -377,10 +421,12 @@ void sqrt(Ball &r, const Ball &a, int64_t p) {
     const ball::bx av = a.view();
     const ball::prepared w = ball::sqrt_prepare(av, p);
     block *dst = prepare(r, w.need, &a, nullptr);
+    const scope *s = current_scope;
+    if (!s && w.need > plan::fp_inline_max) [[unlikely]]
+        return run_sqrt_cold(status{code::insufficient, subject::memory_bytes, 0, 0, 0}, nullptr, r, dst, p, av, w);
     ball::bxr out{};
     frame none;
     const sbn4::exec e0{none, {}};
-    const scope *s = current_scope;
     const status st = ball::sqrt(s ? s->exec() : e0, out, dst->d(), av, w);
     if (!st.ok()) [[unlikely]] return run_sqrt_cold(st, s, r, dst, p, av, w);
     finish(r, dst, out, p);
@@ -472,9 +518,15 @@ void mul_2exp(Ball &r, const Ball &a, int64_t e) {
 }
 
 namespace {
-[[gnu::noinline, gnu::cold]] ball::tri cmp_large(const ball::bx &av, const ball::bx &bv, const ball::prepared &w) {
+[[gnu::noinline]] ball::tri cmp_large(const ball::bx &av, const ball::bx &bv, const ball::prepared &w) {
     ball::tri fast{};
     if (ball::try_cmp_fast(av, bv, fast)) return fast;
+    constexpr int64_t stack_limbs = 256;
+    if (w.need <= stack_limbs) {
+        limb s[stack_limbs];
+        const ball::bxr d = ball::sub(s, av, bv, w);
+        return ball::sign(ball::bx{fp::fx{s, d.m.e, d.m.ns}, d.r});
+    }
     const size_t n = size_t(w.need) + 1;
     const uint64_t bytes = uint64_t(n) * sizeof(limb);
     if (current_scope && current_scope->exec().stack.room(64) >= bytes) {

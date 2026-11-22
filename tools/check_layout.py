@@ -98,6 +98,8 @@ def check():
                     to = inc.split('/')[0]
                     if me in RANK and to in RANK and RANK[to] > RANK[me] and (me, to) not in ALLOWED_UP:
                         out.append((rel, f'include upwards ({me} -> {to}): {inc}'))
+                    if me != 'cxx' and ('mimalloc' in inc or inc.startswith('third_party/') or '/third_party/' in inc):
+                        out.append((rel, f'disallowed quoted third_party/mimalloc include in non-cxx src/: "{inc}"'))
                 allowed = ALLOWED_CXX_HEADERS if me == 'cxx' else ALLOWED_SYS_HEADERS
                 for hdr in SYS_INCLUDE.findall(s):
                     if hdr not in allowed:
