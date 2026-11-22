@@ -98,6 +98,10 @@ def check():
                     for hdr in SYS_INCLUDE.findall(s):
                         if hdr in BANNED_STL_HEADERS:
                             out.append((rel, f'banned STL header outside cxx/: <{hdr}>'))
+                else:
+                    for hdr in SYS_INCLUDE.findall(s):
+                        if hdr in BANNED_STL_HEADERS and hdr != 'string':
+                            out.append((rel, f'banned STL container/algorithm header in cxx/: <{hdr}>'))
     # the build table's isa matches each file's directory
     import json
     for e in json.load(open(os.path.join(ROOT, 'config', 'sources.json')))['entries']:

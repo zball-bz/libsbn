@@ -53,19 +53,16 @@ void scratch_free(void *p) noexcept;
 // Throws std::bad_alloc (a library call's resource failure: memory, or beyond the products' limits)
 [[noreturn]] void resource_failed(const status &s);
 
-// Counters for the allocation gates (contract 08 "检查": the track_malloc idea; each increment a relaxed load and store,
-// no locked instruction on the allocation path: exact within one thread, refactor R3b): blocks and scratch taken from
-// the heap, the scratch's bytes; blocks freed (checked builds, the sanitizers' included, only: 0 in native, whose free
-// path takes no count; a gate compares blocks - freed around a call: a block that outlives a throw is a leak).
-// fail_after (checked builds only, the sanitizers' included: test machinery, no member and no read in native; gates, the
-// throw paths; refactor R3, R3b): n > 0 makes the n-th block or scratch allocation from now throw std::bad_alloc, taking
-// nothing (then 0 again).
+// Counters for the allocation gates (checked builds only — native builds carry no global counter
+// traffic or false sharing on block_new / block_free / scratch_new): blocks and scratch taken from
+// the heap, the scratch's bytes, blocks freed, and fail_after (n > 0 makes the n-th block or
+// scratch allocation throw std::bad_alloc).
+#if SBN4_CHECKED
 struct alloc_counters {
     std::atomic<uint64_t> blocks{0}, scratch{0}, scratch_bytes{0}, freed{0};
-#if SBN4_CHECKED
     std::atomic<uint64_t> fail_after{0};
-#endif
 };
 alloc_counters &counters() noexcept;
+#endif
 
 }  // namespace sbn4::cxx

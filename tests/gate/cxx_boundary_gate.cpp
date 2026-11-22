@@ -23,11 +23,14 @@
 #include "api/sqrt.hpp"
 #include "common/query_count.hpp"
 #include "cxx/ball.hpp"
+#include "plan/fexp.hpp"
+#include "plan/fp.hpp"
 #include "support/gate.hpp"
 #include <cstring>
 #include <functional>
 #include <memory>
 #include <new>
+#include <sched.h>
 #include <string>
 #include <vector>
 
@@ -76,21 +79,23 @@ void frame_case(const shape &s) {
     const sbn4::exec e0{none, {}};
     const bool fl = s.oracle(e0);
     const uint64_t q = fl ? 0 : s.quote();
+#if SBN4_CHECKED
     auto &c = cx::counters();
     const uint64_t n0 = c.scratch.load(), b0 = c.scratch_bytes.load();
-#if SBN4_CHECKED
     const uint64_t q0 = own_queries(s.kind);
 #endif
     const std::string v = s.run_cxx();
-    const uint64_t dn = c.scratch.load() - n0, db = c.scratch_bytes.load() - b0;
 #if SBN4_CHECKED
+    const uint64_t dn = c.scratch.load() - n0, db = c.scratch_bytes.load() - b0;
     const uint64_t dq = own_queries(s.kind) - q0;   // (the C++ layer's frameless tests exactly the plan layer's)
     CHECK_MSG(dq == (fl ? 0u : 1u), "%s %zu x %zu (%s): its own query %llu times without a scope", s.op, s.n1, s.n2,
               fl ? "frameless" : "framed", (unsigned long long)dq);
-#endif
     CHECK_MSG(dn == (fl ? 0u : 1u) && db == q, "%s %zu x %zu (%s): %llu scratch of %llu B, expected %u of %llu", s.op, s.n1,
               s.n2, fl ? "frameless" : "framed", (unsigned long long)dn, (unsigned long long)db, fl ? 0u : 1u,
               (unsigned long long)q);
+#else
+    (void)q;
+#endif
     std::string w;
     {
         cx::scope sc(reg);
@@ -263,18 +268,22 @@ void plans() {
                 return x.algorithm == y.algorithm && x.np == y.np && x.bits == y.bits && x.transform == y.transform &&
                        x.columns == y.columns && x.width == y.width;
             };
+#if SBN4_CHECKED
             auto &c = cx::counters();
             const uint64_t n0 = c.scratch.load(), b0 = c.scratch_bytes.load();
+#endif
             Integer r;
             sq ? cx::sqr(r, a) : cx::mul(r, a, b);
+#if SBN4_CHECKED
             const uint64_t dn = c.scratch.load() - n0, db = c.scratch_bytes.load() - b0;
             std::printf("    %s %zu: without a scope %s np %u bits %u (%llu B); a scope's %s np %u; the smallest step %s np %u (%llu B)\n",
                         sq ? "sqr" : "mul", n, pl::mul_algorithm_name(df.algorithm), df.np, df.bits, (unsigned long long)db,
                         pl::mul_algorithm_name(ds.algorithm), ds.np, pl::mul_algorithm_name(dl.algorithm), dl.np,
                         (unsigned long long)ls.frame_bytes);
-            CHECK_MSG(same(df, ds) && fr.frame_bytes == sc.frame_bytes, "%zu: the no-limit plan is not the scope's", n);
             CHECK_MSG(dn == 1 && db == fr.frame_bytes, "%s %zu: without a scope %llu scratch of %llu B, the first choice quotes %llu",
                       sq ? "sqr" : "mul", n, (unsigned long long)dn, (unsigned long long)db, (unsigned long long)fr.frame_bytes);
+#endif
+            CHECK_MSG(same(df, ds) && fr.frame_bytes == sc.frame_bytes, "%zu: the no-limit plan is not the scope's", n);
             CHECK_MSG(!same(dl, df) && ls.frame_bytes != fr.frame_bytes, "%zu: the smallest step is the first choice here", n);
             Integer t;
             {
@@ -284,6 +293,148 @@ void plans() {
             CHECK(t == r);
             ++cases;
         }
+}
+
+void ball_preferred_and_team_and_cmp() {
+    auto same_ball = [](const Ball &x, const Ball &y) {
+        const auto xv = x.view(), yv = y.view();
+        if (xv.m.e != yv.m.e || xv.m.ns != yv.m.ns || xv.r.m != yv.r.m || xv.r.e != yv.r.e) return false;
+        const size_t n = size_t(sbn4::fp::len(xv.m.ns));
+        return !n || std::memcmp(xv.m.d, yv.m.d, n * sizeof(limb)) == 0;
+    };
+    // 1. Scopeless Ball mul at 140k x 140k full precision picks preferred (Flat) plan, not smallest-memory (Bailey) fallback.
+    {
+        const size_t n = 140000;
+        const int64_t p = int64_t(2 * n) * 64;
+        const Ball a(rand_int(n), p), b(rand_int(n), p);
+        const auto w = sbn4::ball::mul_prepare(a.view(), b.view(), p);
+        pl::fp_plan pref{}, minp{};
+        const auto sh = sbn4::fp::mul_shape(a.view().m, b.view().m, w.q.leps);
+        CHECK(pl::fp_mul_query(sh, false, {0, 1}, pref).ok());
+        const sbn4::status s1 = pl::fp_mul_query(sh, false, {1, 1}, minp);
+        CHECK(s1.c == sbn4::code::insufficient && s1.needed < pref.frame_bytes);
+#if SBN4_CHECKED
+        auto &c = cx::counters();
+        const uint64_t n0 = c.scratch.load(), b0 = c.scratch_bytes.load();
+#endif
+        Ball r;
+        cx::mul(r, a, b, p);
+#if SBN4_CHECKED
+        CHECK_MSG(c.scratch.load() - n0 == 1 && c.scratch_bytes.load() - b0 == pref.frame_bytes,
+                  "Ball mul %zu scopeless: scratch %llu of %llu B, expected 1 of %llu B (preferred)",
+                  n, (unsigned long long)(c.scratch.load() - n0), (unsigned long long)(c.scratch_bytes.load() - b0),
+                  (unsigned long long)pref.frame_bytes);
+#endif
+        Ball t;
+        {
+            cx::scope sc(reg);
+            cx::mul(t, a, b, p);
+        }
+        CHECK(same_ball(r, t));
+        ++cases;
+    }
+    // 2. Scopeless Ball exp at 5000 limbs picks M_BURST preferred frame, not M_LEAN fallback.
+    {
+        const int64_t p = 5000 * 64;
+        Ball x(0.75);
+        x.set_precision(p);
+        const auto w = sbn4::ball::fn_prepare(sbn4::ball::fn::exp, x.view(), p);
+        pl::fp_exp_plan pref{};
+        CHECK(pl::fp_exp_query(w.need, false, {0, 1}, pref).ok());
+        CHECK(pl::fp_exp_method(pref.method) == pl::fp_exp_method::burst);
+        pl::fp_exp_plan minp{};
+        const sbn4::status s1 = pl::fp_exp_query(w.need, false, {1, 1}, minp);
+        CHECK(s1.c == sbn4::code::insufficient && s1.needed < pref.frame_bytes);
+#if SBN4_CHECKED
+        auto &c = cx::counters();
+        const uint64_t n0 = c.scratch.load(), b0 = c.scratch_bytes.load();
+#endif
+        Ball r;
+        cx::apply(r, sbn4::ball::fn::exp, x, p);
+#if SBN4_CHECKED
+        CHECK_MSG(c.scratch.load() - n0 == 1 && c.scratch_bytes.load() - b0 == pref.frame_bytes,
+                  "Ball exp 5000 scopeless: scratch %llu of %llu B, expected 1 of %llu B (burst)",
+                  (unsigned long long)(c.scratch.load() - n0), (unsigned long long)(c.scratch_bytes.load() - b0),
+                  (unsigned long long)pref.frame_bytes);
+#endif
+        Ball t;
+        {
+            cx::scope sc(reg);
+            cx::apply(t, sbn4::ball::fn::exp, x, p);
+        }
+        CHECK(same_ball(r, t));
+        ++cases;
+    }
+    // 3. Scope overflow with a 2-rank team preserves team on heap fallback (Ball::constant, Ball::mul).
+    {
+        std::vector<int> cpus;
+        cpu_set_t cset;
+        if (sched_getaffinity(0, sizeof cset, &cset) == 0)
+            for (int c = 0; c < CPU_SETSIZE && cpus.size() < 2; ++c)
+                if (CPU_ISSET(c, &cset)) cpus.push_back(c);
+        if (cpus.size() == 2) {
+            sbn4::region small_team;
+            sbn4::region_options so;
+            so.bytes = uint64_t(6) << 20;   // 2 MiB team + 4 MiB value stack: overflows on 400k mul
+            so.team.cpus = cpus.data();
+            so.team.width = 2;
+            CHECK(small_team.create(so).ok());
+            const size_t n = 140000;
+            const int64_t p = int64_t(2 * n) * 64;
+            const Ball a(rand_int(n), p), b(rand_int(n), p);
+            const auto w = sbn4::ball::mul_prepare(a.view(), b.view(), p);
+            pl::fp_plan pref2{};
+            CHECK(pl::fp_mul_query(sbn4::fp::mul_shape(a.view().m, b.view().m, w.q.leps), false, {0, 2}, pref2).ok());
+            Ball r_team, r_ref;
+            {
+                cx::scope sc(small_team);
+#if SBN4_CHECKED
+                auto &c = cx::counters();
+                const uint64_t b0 = c.scratch_bytes.load();
+#endif
+                cx::mul(r_team, a, b, p);
+#if SBN4_CHECKED
+                CHECK_MSG(c.scratch_bytes.load() - b0 == pref2.frame_bytes,
+                          "Ball mul team overflow: scratch %llu B, expected 2-thread preferred %llu B",
+                          (unsigned long long)(c.scratch_bytes.load() - b0), (unsigned long long)pref2.frame_bytes);
+#endif
+                const Ball pi_team = Ball::constant(sbn4::ball::constant::pi, 1 << 18);
+                const Ball pi_ref = [&] {
+                    cx::scope sc2(reg);
+                    return Ball::constant(sbn4::ball::constant::pi, 1 << 18);
+                }();
+                CHECK(same_ball(pi_team, pi_ref));
+            }
+            {
+                cx::scope sc(reg);
+                cx::mul(r_ref, a, b, p);
+            }
+            CHECK(same_ball(r_team, r_ref));
+            ++cases;
+        }
+    }
+    // 4. Ball cmp with 10^8 exponent gap resolves in O(1) with zero heap allocations.
+    {
+        Ball big, tiny;
+        cx::mul_2exp(big, Ball(1), 100000000);
+        cx::mul_2exp(tiny, Ball(1), -100000000);
+        Ball nbig = -big, ntiny = -tiny;
+#if SBN4_CHECKED
+        auto &c = cx::counters();
+        const uint64_t s0 = c.scratch.load(), bl0 = c.blocks.load();
+#endif
+        CHECK(cx::cmp(big, tiny) == sbn4::ball::tri::gt);
+        CHECK(cx::cmp(tiny, big) == sbn4::ball::tri::lt);
+        CHECK(cx::cmp(nbig, ntiny) == sbn4::ball::tri::lt);
+        CHECK(cx::cmp(ntiny, nbig) == sbn4::ball::tri::gt);
+        CHECK(cx::cmp(nbig, tiny) == sbn4::ball::tri::lt);
+        CHECK(cx::cmp(big, ntiny) == sbn4::ball::tri::gt);
+        CHECK(sbn4::ball::cmp_need(big.view(), tiny.view()) == 0);
+#if SBN4_CHECKED
+        CHECK(c.scratch.load() == s0 && c.blocks.load() == bl0);
+#endif
+        ++cases;
+    }
 }
 
 #if SBN4_CHECKED
@@ -418,6 +569,7 @@ int main() {
     CHECK(reg.create(o).ok());
     frames();
     plans();
+    ball_preferred_and_team_and_cmp();
 #if SBN4_CHECKED
     integer_throws(false);
     {

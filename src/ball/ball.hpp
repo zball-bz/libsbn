@@ -563,10 +563,64 @@ inline tri sign(const bx &a) noexcept {
 inline bool contains_zero(const bx &a) noexcept {
     return mag_is_inf(a.r) || detail::abs_cmp_mag(a.m, a.r) <= 0;
 }
+// O(1) comparison fast path: resolves +inf, exact/zero signs, opposite signs, and non-overlapping
+// magnitude intervals without allocating or computing a - b. Returns false only when the two balls
+// have overlapping 30-bit magnitude bounds (so a - b is needed to resolve close values).
+inline bool try_cmp_fast(const bx &a, const bx &b, tri &out) noexcept {
+    if (mag_is_inf(a.r) || mag_is_inf(b.r)) return out = tri::unknown, true;
+    const tri sa = sign(a), sb = sign(b);
+    if (sa == tri::eq) {
+        out = sb == tri::gt ? tri::lt : sb == tri::lt ? tri::gt : sb == tri::eq ? tri::eq : tri::unknown;
+        return true;
+    }
+    if (sb == tri::eq) {
+        out = sa == tri::lt ? tri::lt : sa == tri::gt ? tri::gt : tri::unknown;
+        return true;
+    }
+    if (sa == tri::lt && sb == tri::gt) return out = tri::lt, true;
+    if (sa == tri::gt && sb == tri::lt) return out = tri::gt, true;
+    if (sa == tri::unknown && sb == tri::unknown) return out = tri::unknown, true;
+    // Remaining cases: both strictly positive, both strictly negative, or one strict and one unknown.
+    const bool aneg = detail::is_neg(a.m), bneg = detail::is_neg(b.m);
+    const mag a_lo = mag_sub_lower(detail::mag_low(a.m), a.r);
+    const mag b_lo = mag_sub_lower(detail::mag_low(b.m), b.r);
+    if (sa == tri::gt) {
+        // Every value in a is >= a_lo > 0. Upper bound on b is |mb| + rb if mb >= 0, else rb (since mb < 0).
+        const mag b_hi = bneg ? b.r : mag_add(detail::mag_of(b.m), b.r);
+        if (mag_cmp(b_hi, a_lo) < 0) return out = tri::gt, true;
+        if (sb == tri::gt) {
+            const mag a_hi = mag_add(detail::mag_of(a.m), a.r);
+            if (mag_cmp(a_hi, b_lo) < 0) return out = tri::lt, true;
+        }
+    } else if (sa == tri::lt) {
+        // Every value in a is <= -a_lo < 0. Lower bound on b is -(|mb| + rb) if mb <= 0, else -rb.
+        const mag b_hi_neg = bneg ? mag_add(detail::mag_of(b.m), b.r) : b.r;
+        if (mag_cmp(b_hi_neg, a_lo) < 0) return out = tri::lt, true;
+        if (sb == tri::lt) {
+            const mag a_hi_neg = mag_add(detail::mag_of(a.m), a.r);
+            if (mag_cmp(a_hi_neg, b_lo) < 0) return out = tri::gt, true;
+        }
+    } else if (sb == tri::gt) {
+        // sa == unknown, sb == gt: every value in b is >= b_lo > 0; upper bound on a is a_hi.
+        const mag a_hi = aneg ? a.r : mag_add(detail::mag_of(a.m), a.r);
+        if (mag_cmp(a_hi, b_lo) < 0) return out = tri::lt, true;
+    } else if (sb == tri::lt) {
+        // sa == unknown, sb == lt: every value in b is <= -b_lo < 0; lower bound on a is -a_hi_neg.
+        const mag a_hi_neg = aneg ? mag_add(detail::mag_of(a.m), a.r) : a.r;
+        if (mag_cmp(a_hi_neg, b_lo) < 0) return out = tri::gt, true;
+    }
+    return false;
+}
 // a against b: lt / gt when every value of a is below / above every value of b, eq when both are the same exact value,
-// else unknown. Scratch: cmp_need(a, b) limbs (the difference at full precision, its midpoint trimmed to the radii)
-inline int64_t cmp_need(const bx &a, const bx &b) noexcept { return sub_need(a, b, max_prec); }
+// else unknown. Scratch: cmp_need(a, b) limbs (0 when try_cmp_fast decides in O(1); else the difference at full
+// precision, its midpoint trimmed to the radii).
+inline int64_t cmp_need(const bx &a, const bx &b) noexcept {
+    tri out{};
+    return try_cmp_fast(a, b, out) ? 0 : sub_need(a, b, max_prec);
+}
 inline tri cmp(limb *scratch, const bx &a, const bx &b) noexcept {
+    tri out{};
+    if (try_cmp_fast(a, b, out)) return out;
     const bxr d = sub(scratch, a, b, max_prec);
     return sign(bx{fx{scratch, d.m.e, d.m.ns}, d.r});
 }

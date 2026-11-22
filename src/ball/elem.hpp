@@ -18,8 +18,9 @@
 // more than 3 bits (an ill-conditioned or near-zero value), once more at most 128 bits finer. Precision: p bits of the
 // result for exact, well-conditioned inputs; near a zero of f (sin near k pi, log near 1 ...) at most 128 bits more than
 // the first estimate. The need covers both runs.
-// Statuses only as the fp functions above their inline range (contract 02: insufficient room on e.stack); out and z then
-// untouched.
+// Statuses only as the fp functions above their inline range (contract 02: insufficient room on e.stack). Single-run
+// calls leave out and z untouched on failure; two-run estimated calls (fn_call, atan2, pow, root) may write z on the
+// first run before the finer second run returns insufficient (out stays untouched; cxx::Ball resets z to [0 +- inf]).
 #pragma once
 #include "ball/ball.hpp"
 #include "series/constant.hpp"

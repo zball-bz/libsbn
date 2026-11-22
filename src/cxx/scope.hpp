@@ -44,32 +44,34 @@ template <class F> void run(F &&f) {
     const sbn4::exec e0{none, {}};
     const scope *s = current_scope;
     status st = f(s ? s->exec() : e0);
+    if (st.ok()) return;
+    const team_view tv = s ? s->exec().team : team_view{};
     uint64_t bytes = 0;
     for (int attempt = 0; attempt < 4; ++attempt) {
-        if (st.ok()) return;
         if (st.c != code::insufficient || st.needed <= bytes) resource_failed(st);
         bytes = st.needed;
         void *p = scratch_new(bytes);
         frame fr(p, size_t(bytes));
-        const sbn4::exec e{fr, {}};
+        const sbn4::exec e{fr, tv};
         st = f(e);
         SBN4_UNPOISON(p, size_t(bytes));   // (the frame's rewinds poison what they release; the heap writes its free list there)
         scratch_free(p);
+        if (st.ok()) return;
     }
-    if (!st.ok()) resource_failed(st);
+    resource_failed(st);
 }
 
 // f(const exec &) on a frame of `bytes` from the heap (0: an empty frame, nothing allocated); f never fails (a plan's
-// execution), so the scratch is always freed.
-template <class F> void on_heap_frame(uint64_t bytes, F &&f) {
+// execution), so the scratch is always freed. Preserves `tv` when called as a scope's heap fallback.
+template <class F> void on_heap_frame(uint64_t bytes, F &&f, team_view tv = {}) {
     if (!bytes) {
         frame none;
-        f(sbn4::exec{none, {}});
+        f(sbn4::exec{none, tv});
         return;
     }
     void *p = scratch_new(bytes);
     frame fr(p, size_t(bytes));
-    f(sbn4::exec{fr, {}});
+    f(sbn4::exec{fr, tv});
     SBN4_UNPOISON(p, size_t(bytes));
     scratch_free(p);
 }
