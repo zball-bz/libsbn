@@ -551,10 +551,8 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, co
     c.tie_k = g.method == M_BURST ? tie_k : -1;
     c.chunk_at = chunk_at;
     c.chunk_bytes = chunk_region(g);
-    uint64_t pb = 0;
-    const status nq = needs(g, mul_limits{0, c.rule.threads}, tu, c.S, c.rule, pb, c.serial ? ntt_lean : 0, nullptr,
-                            nullptr, false);   // (the run's chunks plan within the frame it has)
-    if (!nq.ok()) return nq;
+    c.rule.ntt_lean = uint8_t(c.serial ? ntt_lean : 0);
+    c.S = slot_of(size_t(g.cap), size_t(g.cap), c.rule);
     auto expo = [&](limb *zz, int64_t kk, fxr &r) {
         return dio ? dioph_exp(c, zz, x, L2, kk, r, nullptr)
                    : bas ? dioph_exp(c, zz, x, L2, kk, r, bs) : burst_exp(c, zz, x, L2, kk, r);

@@ -12,15 +12,24 @@ template <bool M> bool build_ctx(mem<M> &m, const exec &e, const ctx_shape &s, u
     // pi, 2 pi, (2 pi)^2 at max(p, Q) + 128 bits
     const int64_t P = sbn4::max<int64_t>(s.p, s.Q) + 160;
     series::series_limits sl;
-    series::constant_plan cp;
-    if (!series::constant_query(series::constant_id::pi, -P, sl, series::series_switches{}, cp).ok()) return false;
-    limb *pz = m.take(size_t(cp.limbs) + 2);
-    fx pi{pz, 1, 0}, two_pi{nullptr, 0, 0}, t2{nullptr, 0, 0};
-    // (a product's room: up to the sum of its operands' windows, each at most the shape's k)
-    limb *tpz = m.take(size_t(cp.limbs) + 6), *t2z = m.take(2 * size_t(cp.limbs) + 12), *wz = m.take(1);
+    limb *pz = nullptr, *tpz = nullptr, *t2z = nullptr, *wz = nullptr;
+    fx pi{nullptr, 1, 0}, two_pi{nullptr, 0, 0}, t2{nullptr, 0, 0};
+    {   // narrow scope so pi's 62.5 KB constant_plan shares stack with gamma's below
+        series::constant_plan cp;
+        if (!series::constant_query(series::constant_id::pi, -P, sl, series::series_switches{}, cp).ok()) return false;
+        if constexpr (M) m.const_frame += cp.frame_bytes;
+        pz = m.take(size_t(cp.limbs) + 2);
+        // (a product's room: up to the sum of its operands' windows, each at most the shape's k)
+        tpz = m.take(size_t(cp.limbs) + 6);
+        t2z = m.take(2 * size_t(cp.limbs) + 12);
+        wz = m.take(1);
+        pi = fx{pz, 1, 0};
+        if constexpr (!M) {
+            const fxr rp = series::constant_execute(cp, e, pz);
+            pi = fx{pz, rp.e, rp.ns};
+        }
+    }
     if constexpr (!M) {
-        const fxr rp = series::constant_execute(cp, e, pz);
-        pi = fx{pz, rp.e, rp.ns};
         const fx two = word_fx(wz, 2);
         two_pi = o.mul(tpz, pi, two, -P + 4);
         t2 = o.mul(t2z, two_pi, two_pi, -P + 8);
@@ -41,11 +50,12 @@ template <bool M> bool build_ctx(mem<M> &m, const exec &e, const ctx_shape &s, u
     // Euler's constant within 2^-(p + 24) (psi's integer points, docs/proofs/gamma-fn.md 15; its plan's frame above the
     // takes: ctx_query)
     if (!s.once) {
-        series::constant_plan gp;
-        if (!series::constant_query(series::constant_id::gamma, -s.p - 24, sl, series::series_switches{}, gp).ok()) return false;
-        limb *gz = m.take(size_t(gp.limbs));
+        series::constant_plan cp;
+        if (!series::constant_query(series::constant_id::gamma, -s.p - 24, sl, series::series_switches{}, cp).ok()) return false;
+        if constexpr (M) m.const_frame += cp.frame_bytes;
+        limb *gz = m.take(size_t(cp.limbs));
         if constexpr (!M) {
-            const fxr rg = series::constant_execute(gp, e, gz);
+            const fxr rg = series::constant_execute(cp, e, gz);
             egs = store(store_limbs, at, trunc_view(fx{gz, rg.e, rg.ns}, -s.p - 24));
         }
     }
@@ -580,16 +590,8 @@ status ctx_query(int64_t p, const gamma_limits &lim, gamma_ctx_plan &pl, bool on
     exec dummy{df};
     gamma_coef ls{}, pis{}, egs{};
     build_ctx(m, dummy, s, threads, nullptr, nullptr, ls, pis, egs);
-    pl.frame_bytes = m.used + sbn4::max<uint64_t>(sub_frame(int64_t(s.Lq) + 4, threads), s.bern_frame) +
+    pl.frame_bytes = m.used + m.const_frame + sbn4::max<uint64_t>(sub_frame(int64_t(s.Lq) + 4, threads), s.bern_frame) +
                      sub_frame(int64_t(s.Lp) + 4, threads);
-    {   // pi's plan frame (taken before the rest)
-        series::series_limits sl;
-        series::constant_plan cp;
-        const int64_t P = sbn4::max<int64_t>(s.p, s.Q) + 160;
-        if (series::constant_query(series::constant_id::pi, -P, sl, series::series_switches{}, cp).ok()) pl.frame_bytes += cp.frame_bytes;
-        if (!once && series::constant_query(series::constant_id::gamma, -p - 24, sl, series::series_switches{}, cp).ok())
-            pl.frame_bytes += cp.frame_bytes;   // (Euler's constant's)
-    }
     if (lim.memory_bytes && pl.frame_bytes > lim.memory_bytes) return status{code::insufficient, subject::memory_bytes, 0, pl.frame_bytes};
     return status{};
 }

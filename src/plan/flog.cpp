@@ -512,9 +512,7 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, bool m1, co
     frame_scope scope(e.stack);
     ctx c{&e, mul_rule{&tu, e.team.t ? e.team.width : 1u, false}, {}, &tu, take_bufs(e, g), g, g.cap};
     c.busy = e.team.t ? e.team.width : 1u;
-    uint64_t pb = 0;
-    const status nq = needs(g, mul_limits{0, c.rule.threads}, tu, c.S, c.rule, pb);
-    if (!nq.ok()) return nq;
+    c.S = slot_of(size_t(g.cap), size_t(g.cap), c.rule);
     // the tiny path (section 14): log1p(f) = f - f^2 / 2 + f^3 / 3 for f = x (log1p), f = x - 1 (log within B^-1 of 1)
     if (m1) {
         if (fp::log1p_tiny(x, 64 * L2 + 2)) {

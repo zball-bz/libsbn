@@ -170,6 +170,7 @@ template <> struct mem<false> {
 };
 template <> struct mem<true> {
     uint64_t used = 0;
+    uint64_t const_frame = 0;
     limb *take(size_t n) noexcept {
         used += uint64_t(n + slack) * 8 + 63;
         return nullptr;
@@ -242,7 +243,7 @@ struct ops {
         return fx{z, r.e, r.ns};
     }
     static fx add(limb *z, const fx &a, const fx &b, int64_t leps, bool sub = false) noexcept {
-        if (!fp::len(b.ns)) return sub ? a : a;
+        if (!fp::len(b.ns)) return a;
         if (!fp::len(a.ns)) return sub ? fx{b.d, b.e, b.ns ^ fp::sign_bit} : b;
         const fxr r = sub ? core::fp::sub(z, a, b, leps) : core::fp::add(z, a, b, leps);
         return fx{z, r.e, r.ns};

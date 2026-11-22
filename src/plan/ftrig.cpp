@@ -288,9 +288,7 @@ status run(const exec &e, fxr &out, limb *z, const fx &x, int64_t k, int fn, con
     r.c.busy = e.team.t ? e.team.width : 1u;
     take_all(e, t, r);
     r.bs = bs;
-    uint64_t pb = 0;
-    const status nq = needs(t, mul_limits{0, r.c.rule.threads}, tu, r.c.S, r.c.rule, pb);
-    if (!nq.ok()) return nq;
+    r.c.S = slot_of(size_t(t.g.cap), size_t(t.g.cap), r.c.rule);
     int64_t lz = 0;
     const bool a2 = fn == int(fp_trig_fn::atan2);
     const int64_t top = a2 ? fp::atan2_top(*y, x) : top_of(x, fn, &lz), L2 = top - k;
@@ -515,9 +513,7 @@ void fp_trig_angle(const exec &e, limb *out, uint64_t a, uint64_t b, int64_t L, 
     r.c = ctx{&e, mul_rule{&tu, e.team.t ? e.team.width : 1u, false}, {}, &tu, {}, t.g, t.g.cap};
     r.c.busy = e.team.t ? e.team.width : 1u;
     take_all(e, t, r);
-    uint64_t pb = 0;
-    const status nq = needs(t, mul_limits{0, r.c.rule.threads}, tu, r.c.S, r.c.rule, pb);
-    SBN4_INVARIANT(nq.ok(), "fp trig: an angle's frame");
+    r.c.S = slot_of(size_t(t.g.cap), size_t(t.g.cap), r.c.rule);
     const int64_t Wd = L + 1;
     r.c.cut = Wd + 3;
     const limb ya = b, xa = a;

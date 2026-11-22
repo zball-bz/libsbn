@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 291，precondition 341，trap 10，123 个文件。
+合计：invariant 290，precondition 341，trap 10，123 个文件。
 
 ## src/api/fp.hpp
 
@@ -580,7 +580,6 @@
 
 - invariant: fp trig: a plan's frame runs it (×2)
 - invariant: fp trig: an angle
-- invariant: fp trig: an angle's frame
 - invariant: fp trig: the working limbs within the plan's
 - precondition: fp atan2: an atan2 plan
 - precondition: fp trig: an angle's integers
