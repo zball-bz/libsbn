@@ -863,10 +863,10 @@ void itft8_r(V *x, const Col8Tw &tw, const PrimeV &pv){
 
 /* column passes over columns [i0, i1) of node (n = 8e, j) */
 template<int KF, int KIN>
-void colpass_fwd_t(V *x, size_t e, size_t j, const Prime &P, const PrimeV &pv_, PfCur *pf){
+void colpass_fwd_t(V *x, size_t e, size_t i0, size_t i1, size_t j, const Prime &P, const PrimeV &pv_, PfCur *pf){
     const PrimeV pv = pv_regs(pv_);
     Col8Tw tw; col8_build(tw, j, P, pv);
-    for(size_t i = 0; i < e; ++i){
+    for(size_t i = i0; i < i1; ++i){
         V r[8];
         CR_PF(pf, 1);
         for(int k = 0; k < 8; ++k) r[k] = k < KIN ? x[i + (size_t)k * e] : _mm512_setzero_si512();
@@ -895,25 +895,29 @@ void colpass_inv_t(V *x, size_t e, size_t i0, size_t i1, size_t j, const Prime &
 }
 /* kin <= KF or kin == 8 (colpass_fwd): the exact instance, else <KF, 8> */
 template<int KF, int K = 1>
-inline void colpass_fwd_k(V *x, size_t e, size_t j, int kin, const Prime &P, const PrimeV &pv, PfCur *pf){
-    if constexpr(K > KF || K == 8) colpass_fwd_t<KF, 8>(x, e, j, P, pv, pf);
-    else if(kin == K) colpass_fwd_t<KF, K>(x, e, j, P, pv, pf);
-    else colpass_fwd_k<KF, K + 1>(x, e, j, kin, P, pv, pf);
+inline void colpass_fwd_k(V *x, size_t e, size_t i0, size_t i1, size_t j, int kin, const Prime &P, const PrimeV &pv, PfCur *pf){
+    if constexpr(K > KF || K == 8) colpass_fwd_t<KF, 8>(x, e, i0, i1, j, P, pv, pf);
+    else if(kin == K) colpass_fwd_t<KF, K>(x, e, i0, i1, j, P, pv, pf);
+    else colpass_fwd_k<KF, K + 1>(x, e, i0, i1, j, kin, P, pv, pf);
 }
 /* Inputs beyond the outputs (kf < kin < 8; tft_blk's callers never ask for it) compute those outputs too: they
  * land in input blocks the column pass has already read. 43 instances instead of 64. */
-inline void colpass_fwd(V *x, size_t e, size_t j, int kf, int kin, const Prime &P, const PrimeV &pv, PfCur *pf){
+inline void colpass_fwd_range(V *x, size_t e, size_t i0, size_t i1, size_t j, int kf, int kin, const Prime &P, const PrimeV &pv, PfCur *pf){
+    if(i0 >= i1) return;
     if(kin < 8 && kin > kf) kf = kin;
     switch(kf){
-    case 1: colpass_fwd_k<1>(x, e, j, kin, P, pv, pf); break;
-    case 2: colpass_fwd_k<2>(x, e, j, kin, P, pv, pf); break;
-    case 3: colpass_fwd_k<3>(x, e, j, kin, P, pv, pf); break;
-    case 4: colpass_fwd_k<4>(x, e, j, kin, P, pv, pf); break;
-    case 5: colpass_fwd_k<5>(x, e, j, kin, P, pv, pf); break;
-    case 6: colpass_fwd_k<6>(x, e, j, kin, P, pv, pf); break;
-    case 7: colpass_fwd_k<7>(x, e, j, kin, P, pv, pf); break;
-    default: colpass_fwd_k<8>(x, e, j, kin, P, pv, pf); break;
+    case 1: colpass_fwd_k<1>(x, e, i0, i1, j, kin, P, pv, pf); break;
+    case 2: colpass_fwd_k<2>(x, e, i0, i1, j, kin, P, pv, pf); break;
+    case 3: colpass_fwd_k<3>(x, e, i0, i1, j, kin, P, pv, pf); break;
+    case 4: colpass_fwd_k<4>(x, e, i0, i1, j, kin, P, pv, pf); break;
+    case 5: colpass_fwd_k<5>(x, e, i0, i1, j, kin, P, pv, pf); break;
+    case 6: colpass_fwd_k<6>(x, e, i0, i1, j, kin, P, pv, pf); break;
+    case 7: colpass_fwd_k<7>(x, e, i0, i1, j, kin, P, pv, pf); break;
+    default: colpass_fwd_k<8>(x, e, i0, i1, j, kin, P, pv, pf); break;
     }
+}
+inline void colpass_fwd(V *x, size_t e, size_t j, int kf, int kin, const Prime &P, const PrimeV &pv, PfCur *pf){
+    colpass_fwd_range(x, e, 0, e, j, kf, kin, P, pv, pf);
 }
 template<bool ZT, bool TAIL>
 inline void colpass_inv(V *x, size_t e, size_t i0, size_t i1, size_t j, int L, const Prime &P, const PrimeV &pv, PfCur *pf){
@@ -985,10 +989,10 @@ void tft8T_r(V *x, const Col8Tw &tw, const PrimeV &pv){
     }
 }
 template<int KF, int KOUT>
-void colpass_fwdT_t(V *x, size_t e, size_t j, const Prime &P, const PrimeV &pv_, PfCur *pf){
+void colpass_fwdT_t(V *x, size_t e, size_t i0, size_t i1, size_t j, const Prime &P, const PrimeV &pv_, PfCur *pf){
     const PrimeV pv = pv_regs(pv_);
     Col8Tw tw; col8_build(tw, j, P, pv);
-    for(size_t i = 0; i < e; ++i){
+    for(size_t i = i0; i < i1; ++i){
         V r[8];
         CR_PF(pf, 1);
         for(int k = 0; k < 8; ++k) r[k] = k < KF ? x[i + (size_t)k * e] : _mm512_setzero_si512();
@@ -998,24 +1002,28 @@ void colpass_fwdT_t(V *x, size_t e, size_t j, const Prime &P, const PrimeV &pv_,
 }
 /* kout <= KF or kout == 8: the exact instance, else <KF, 8> (outputs past kout are left in blocks nobody reads) */
 template<int KF, int K = 1>
-inline void colpass_fwdT_k(V *x, size_t e, size_t j, int kout, const Prime &P, const PrimeV &pv, PfCur *pf){
-    if constexpr(K > KF || K == 8) colpass_fwdT_t<KF, 8>(x, e, j, P, pv, pf);
-    else if(kout == K) colpass_fwdT_t<KF, K>(x, e, j, P, pv, pf);
-    else colpass_fwdT_k<KF, K + 1>(x, e, j, kout, P, pv, pf);
+inline void colpass_fwdT_k(V *x, size_t e, size_t i0, size_t i1, size_t j, int kout, const Prime &P, const PrimeV &pv, PfCur *pf){
+    if constexpr(K > KF || K == 8) colpass_fwdT_t<KF, 8>(x, e, i0, i1, j, P, pv, pf);
+    else if(kout == K) colpass_fwdT_t<KF, K>(x, e, i0, i1, j, P, pv, pf);
+    else colpass_fwdT_k<KF, K + 1>(x, e, i0, i1, j, kout, P, pv, pf);
 }
 /* More outputs than input blocks (kf < kout < 8): the blocks [kf, kout) are read as inputs, the zeros in memory there */
-inline void colpass_fwdT(V *x, size_t e, size_t j, int kf, int kout, const Prime &P, const PrimeV &pv, PfCur *pf){
+inline void colpass_fwdT_range(V *x, size_t e, size_t i0, size_t i1, size_t j, int kf, int kout, const Prime &P, const PrimeV &pv, PfCur *pf){
+    if(i0 >= i1) return;
     if(kout < 8 && kout > kf) kf = kout;
     switch(kf){
-    case 1: colpass_fwdT_k<1>(x, e, j, kout, P, pv, pf); break;
-    case 2: colpass_fwdT_k<2>(x, e, j, kout, P, pv, pf); break;
-    case 3: colpass_fwdT_k<3>(x, e, j, kout, P, pv, pf); break;
-    case 4: colpass_fwdT_k<4>(x, e, j, kout, P, pv, pf); break;
-    case 5: colpass_fwdT_k<5>(x, e, j, kout, P, pv, pf); break;
-    case 6: colpass_fwdT_k<6>(x, e, j, kout, P, pv, pf); break;
-    case 7: colpass_fwdT_k<7>(x, e, j, kout, P, pv, pf); break;
-    default: colpass_fwdT_k<8>(x, e, j, kout, P, pv, pf); break;
+    case 1: colpass_fwdT_k<1>(x, e, i0, i1, j, kout, P, pv, pf); break;
+    case 2: colpass_fwdT_k<2>(x, e, i0, i1, j, kout, P, pv, pf); break;
+    case 3: colpass_fwdT_k<3>(x, e, i0, i1, j, kout, P, pv, pf); break;
+    case 4: colpass_fwdT_k<4>(x, e, i0, i1, j, kout, P, pv, pf); break;
+    case 5: colpass_fwdT_k<5>(x, e, i0, i1, j, kout, P, pv, pf); break;
+    case 6: colpass_fwdT_k<6>(x, e, i0, i1, j, kout, P, pv, pf); break;
+    case 7: colpass_fwdT_k<7>(x, e, i0, i1, j, kout, P, pv, pf); break;
+    default: colpass_fwdT_k<8>(x, e, i0, i1, j, kout, P, pv, pf); break;
     }
+}
+inline void colpass_fwdT(V *x, size_t e, size_t j, int kf, int kout, const Prime &P, const PrimeV &pv, PfCur *pf){
+    colpass_fwdT_range(x, e, 0, e, j, kf, kout, P, pv, pf);
 }
 inline void tft_blkT(V *x, size_t n, size_t j, size_t lin, size_t lout, const Prime &P, const PrimeV &pv, PfCur *pf = NULL){
     if(lout == 0) return;

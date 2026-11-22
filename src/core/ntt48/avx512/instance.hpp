@@ -552,6 +552,48 @@ void middle_team_rank(void *ptr, unsigned w, unsigned) {
 // measured 2026-10-24 against Bailey on as many ranks: 0.60-0.86 up to ~150K limbs on 8 ranks, ~300K on 4, ~700K on 2,
 // where each rank's two buffers still fit its share of the L3), a barrier, then the emit chunks; the caller joins the
 // spills. More ranks than primes idle in the first phase (the team rule picks the width).
+// Dual-rank-per-prime Flat team execution: when fw >= 2 * PN, adjacent rank pair (2*q, 2*q+1) cooperates on
+// prime q (each pair shares one CCD's L3 and uses its two existing per-worker spans A and Y with zero extra workspace),
+// then all fw ranks claim emit chunks after the barrier.
+struct DualFlatTeamRun {
+    team_view view;
+    uint8_t *spans;
+    size_t span;
+    FlatCtx *c;
+    void (*dual_fn)(FlatCtx &, unsigned, unsigned, V *, V *, FlatPairSync &, uint32_t &);
+    EmitCtx *e;
+    uint64_t tasks;
+    TeamCounter next_emit;
+    FlatPairSync sync[PN];
+};
+void dual_flat_team_rank(void *ptr, unsigned w, unsigned) {
+    DualFlatTeamRun &s = *static_cast<DualFlatTeamRun *>(ptr);
+    frame f(s.spans + size_t(w) * s.span, s.span);
+    NTT48_STAMP(w, 0);
+    const unsigned q = w / 2, side = w & 1;
+    if (q < PN) {
+        frame_scope m(f);
+        V *mine = f.template take<V>(s.c->pl->M2 + 16);
+        SBN4_CHECKED_INVARIANT(mine == reinterpret_cast<V *>(s.spans + size_t(w) * s.span), "dual flat span base");
+        (void)mine;
+        uint32_t step = 0;
+        flat_pair_sync(s.sync[q], side, step);
+        V *A = reinterpret_cast<V *>(s.spans + size_t(2 * q) * s.span);
+        V *Y = reinterpret_cast<V *>(s.spans + size_t(2 * q + 1) * s.span);
+        s.dual_fn(*s.c, q, side, A, Y, s.sync[q], step);
+        flat_pair_sync(s.sync[q], side, step);
+    }
+    NTT48_STAMP(w, 1);
+    team_barrier(s.view, w);
+    NTT48_STAMP(w, 2);
+    NTT48_STAMP(w, 4);
+    for (uint64_t i = claim(s.next_emit, 1); i < s.tasks; i = claim(s.next_emit, 1)) {
+        frame_scope m(f);
+        emit_fn<8>(s.e, int(i), int(w), &f);
+    }
+    NTT48_STAMP(w, 5);
+}
+
 struct FlatTeamRun {
     team_view view;
     uint8_t *spans;
@@ -1009,16 +1051,30 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         e.map = &map;
         const int tasks = emit_tasks(map, g, e.nch, 1);
         if (const unsigned fw = sbn4::algo::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1); fw > 1) {
-            c.packa = flat_middle_packed(g, p.width);   // one transform buffer per rank (flat_middle_packed_a)
-            FlatTeamRun s{};
-            s.view = team_part(team, 0, fw);
-            s.spans = base + l.worker_at;
-            s.span = l.per_worker;
-            s.c = &c;
-            s.product = fn;
-            s.e = &e;
-            s.tasks = uint64_t(tasks);
-            team_run(s.view, flat_team_rank, &s);
+            if (fw >= 2 * PN && g.M2 > CR_BLK_MIN && !cached && !c.decoded && (g.full || g.lbv > g.M2 / 2)) {
+                DualFlatTeamRun s{};
+                s.view = team_part(team, 0, fw);
+                s.spans = base + l.worker_at;
+                s.span = l.per_worker;
+                s.c = &c;
+                s.dual_fn = t.scaled ? flat_dual_prime<2, true> : flat_dual_prime<2, false>;
+                s.e = &e;
+                s.tasks = uint64_t(tasks);
+                NTT48_STAMP(63, 1);
+                team_run(s.view, dual_flat_team_rank, &s);
+                NTT48_STAMP(63, 2);
+            } else {
+                c.packa = flat_middle_packed(g, p.width);   // one transform buffer per rank (flat_middle_packed_a)
+                FlatTeamRun s{};
+                s.view = team_part(team, 0, fw);
+                s.spans = base + l.worker_at;
+                s.span = l.per_worker;
+                s.c = &c;
+                s.product = fn;
+                s.e = &e;
+                s.tasks = uint64_t(tasks);
+                team_run(s.view, flat_team_rank, &s);
+            }
         } else {
             run(0, PN, 1, false, fn, &c, worker);
             auto emit = [](void *ctx, uint64_t lo, uint64_t hi, int w, frame *f) {
@@ -1075,6 +1131,30 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
             for (unsigned k = 0; k < PN; ++k) e.plane[k] = b_planes[k];
             EmitMap map;
             e.map = &map;
+            if (fw >= 2 * PN && g.M2 > CR_BLK_MIN && !cached && !c.decoded && (g.full || g.lbv > g.M2 / 2)) {
+                DualFlatTeamRun s{};
+                s.view = team_part(team, 0, fw);
+                s.spans = base + l.worker_at;
+                s.span = l.per_worker;
+                s.c = &c;
+                s.dual_fn = p.square ? (t.scaled ? flat_dual_prime<1, true> : flat_dual_prime<1, false>)
+                                     : (t.scaled ? flat_dual_prime<0, true> : flat_dual_prime<0, false>);
+                s.e = &e;
+                s.tasks = uint64_t(emit_tasks(map, g, e.nch, 0));
+#ifdef SBN4_NTT48_TEAM_TRACE
+                if (sbn4_ntt48_knob[15]) {
+                    team_run(s.view, dual_flat_team_rank, &(s.tasks = 0, s));
+                    return;
+                }
+#endif
+                NTT48_STAMP(63, 1);
+                team_run(s.view, dual_flat_team_rank, &s);
+                NTT48_STAMP(63, 2);
+                emit_join(e);
+                NTT48_STAMP(63, 3);
+                if (g.ring_rn) fold_cyc(r, g.ring_rn, tail, g.nl - g.outcap);
+                return;
+            }
             // One transform buffer per rank: A's spectrum waits packed in its plane (8 ranks with two buffers fill the
             // CCD's L3 from ~185K limbs: 1.26-1.48 of Bailey there; one buffer 0.89-1.00, the same below).
             c.packa = true;

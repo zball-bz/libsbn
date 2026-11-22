@@ -357,9 +357,61 @@ int main(int argc, char **argv) {
                 ran += product(32768, 30001, false, 35 + np);
             }
             bailey_np = 0;
-            flat_np = 6;   // more ranks than primes
-            ran += product(32768, 32768, false, 47);
+            flat_np = 6;   // Dual-Flat (fw >= 2 * np) on 12 ranks: mul, sqr, full ring, and cached ntt48_apply
+            ran += product(16384, 16384, false, 47);
+            ran += product(16384, 16384, true, 48);
             flat_np = 0;
+            if (!gate::tsan) {   // Dual-Flat full ring (g.full == true) and cached linear ntt48_apply on 12 ranks (np = 6)
+                sbn4::plan::ntt48_plan pr, pr_ser, pc, pc_ser;
+                CHECK(sbn4::plan::ntt48_query_ring(16384, 16384, 16384, 6, pr, 12).ok() && pr.ring && pr.width == 12);
+                CHECK(sbn4::plan::ntt48_query_ring(16384, 16384, 16384, 6, pr_ser, 1).ok() && pr_ser.ring);
+                const size_t rc = sbn4::plan::ntt48_ring_limbs(pr);
+                CHECK(rc == sbn4::plan::ntt48_ring_limbs(pr_ser));
+                std::vector<limb> a(16384), b(16384), r_par(rc), r_ser(rc);
+                fill(a.data(), a.size(), 51);
+                fill(b.data(), b.size(), 52);
+                const size_t page = gate::page_bytes();
+                const size_t align = pr.work_alignment > page ? pr.work_alignment : page;
+                gate::guarded<uint8_t> tab(pr.table_bytes), stab(pr_ser.table_bytes);
+                aligned_span work((pr.work_bytes + align - 1) / align * align, align);
+                aligned_span swork((pr_ser.work_bytes + align - 1) / align * align, align);
+                sbn4::frame tf(tab.data(), pr.table_bytes), stf(stab.data(), pr_ser.table_bytes);
+                const void *h = sbn4::plan::ntt48_prepare(pr, tf, sbn4::team_view{t, 0, 12});
+                const void *hs = sbn4::plan::ntt48_prepare(pr_ser, stf);
+                sbn4::plan::ntt48_execute(pr, h, r_par.data(), a.data(), b.data(), work.data, sbn4::team_view{t, 0, 12});
+                sbn4::plan::ntt48_execute(pr_ser, hs, r_ser.data(), a.data(), b.data(), swork.data);
+                CHECK_MSG(r_par == r_ser, "Dual-Flat ring np 6 w 12 differs from serial");
+                // Cached linear ntt48_apply on Dual-Flat (np = 6, w = 12)
+                CHECK(sbn4::plan::ntt48_query_candidate(16384, 16384, false, 6, true, pc, 12).ok() && pc.width == 12);
+                CHECK(sbn4::plan::ntt48_query_candidate(16384, 16384, false, 6, true, pc_ser, 1).ok());
+                const size_t calign = pc.work_alignment > page ? pc.work_alignment : page;
+                gate::guarded<uint8_t> ctab(pc.table_bytes), cstab(pc_ser.table_bytes);
+                aligned_span cwork((pc.work_bytes + calign - 1) / calign * calign, calign);
+                aligned_span cswork((pc_ser.work_bytes + calign - 1) / calign * calign, calign);
+                aligned_span spec((sbn4::plan::ntt48_spectrum_bytes(pc) + page - 1) / page * page, page);
+                sbn4::frame ctf(ctab.data(), pc.table_bytes), cstf(cstab.data(), pc_ser.table_bytes);
+                const void *ch = sbn4::plan::ntt48_prepare(pc, ctf, sbn4::team_view{t, 0, 12});
+                const void *chs = sbn4::plan::ntt48_prepare(pc_ser, cstf);
+                sbn4::plan::ntt48_forward(pc, ch, spec.data, b.data(), cwork.data, sbn4::team_view{t, 0, 12});
+                std::vector<limb> ap_raw(32768 + 16), as_raw(32768 + 16);
+                limb *ap = ap_raw.data(), *as = as_raw.data();
+                while (uintptr_t(ap) & 63) ++ap;
+                while (uintptr_t(as) & 63) ++as;
+                sbn4::plan::ntt48_apply(pc, ch, ap, a.data(), spec.data, cwork.data, sbn4::team_view{t, 0, 12});
+                sbn4::plan::ntt48_apply(pc_ser, chs, as, a.data(), spec.data, cswork.data);
+                CHECK_MSG(!std::memcmp(ap, as, 32768 * sizeof(limb)), "Dual-Flat cached apply np 6 w 12 differs from serial");
+            }
+            {   // Non-power-of-two ntt48_query widths (3, 5, 6, 7, 10, 12, 14, 24, 32)
+                sbn4::plan::ntt48_plan p;
+                for (unsigned tw : {3u, 5u, 6u, 7u, 10u, 12u, 14u, 24u, 32u}) {
+                    const unsigned cap = tw >= 32 ? 16u : tw;
+                    sbn4::plan::ntt48_limits l{0, tw, false};
+                    CHECK(sbn4::plan::ntt48_query(65536, 65536, false, l, p).ok() && p.width >= 2 && p.width <= cap);
+                    CHECK(sbn4::plan::ntt48_query(1500000, 1500000, false, l, p).ok() && !p.flat && p.width == cap);
+                    CHECK(sbn4::plan::ntt48_query(size_t(1) << 24, size_t(1) << 24, false, l, p).ok() && !p.flat &&
+                          p.width == cap);
+                }
+            }
             on_team += unsigned(sbn4::team_regions(t) - before);
             sbn4::team_destroy(t);
             team_now = nullptr;

@@ -588,19 +588,13 @@ double team_load_factor(uint64_t total, unsigned width, unsigned busy) noexcept 
     const unsigned b = busy <= 4 ? 0 : busy <= 8 ? 1 : 2, c = width >= 8 ? 3 : width >= 4 ? 2 : width >= 2 ? 1 : 0;
     return factor_at(gen::team_load_factor[b][c], total);
 }
-double mul_cost_ns(const tuning &tu, uint64_t an, uint64_t bn, unsigned threads, unsigned busy) noexcept {
-    if (!an || !bn) return 0;
-    if (an < bn) std::swap(an, bn);
-    if (an > 3 * bn) return double((an + 3 * bn - 1) / (3 * bn)) * mul_cost_ns(tu, 3 * bn, bn, threads, busy);
-    const uint64_t T = an + bn;
-    const unsigned w = team_width_for(T, threads);
+static double cost_at_width(const tuning &tu, uint64_t T, unsigned w) noexcept {
     const auto *tab = &tu.bcost.total;
-    const bool wide = threads > 8 && T >= ntt48_team_handover(threads, false);
-    double f = busy > threads ? team_load_factor(T, w, busy) : 1.0;
-    if (wide && tu.bcost_w[unbal_width_index(16)].total.count) tab = &tu.bcost_w[unbal_width_index(16)].total;
-    else if (w > 1 && tu.bcost_w[unbal_width_index(w)].total.count) {
-        tab = &tu.bcost_w[unbal_width_index(w)].total;
-        if (wide) f *= factor_at(gen::team_wide_factor, T);   // (no width-16 class in the blob: 8 ranks' times the wide factor)
+    double f = 1.0;
+    if (w >= 16 && tu.bcost_w[unbal_width_index(16)].total.count) tab = &tu.bcost_w[unbal_width_index(16)].total;
+    else if (w > 1 && tu.bcost_w[unbal_width_index(w >= 8 ? 8 : w)].total.count) {
+        tab = &tu.bcost_w[unbal_width_index(w >= 8 ? 8 : w)].total;
+        if (w >= 16) f = factor_at(gen::team_wide_factor, T);   // (no width-16 class in the blob: 8 ranks' times the wide factor)
     }
     if (!tab->count) return f * 0.4 * double(T) * std::log2(double(T));
     constexpr uint64_t lo = 3 * tune_bcost_bn_lo;
@@ -609,6 +603,28 @@ double mul_cost_ns(const tuning &tu, uint64_t an, uint64_t bn, unsigned threads,
     if (T > hi && hi > lo)
         return f * cost_line_at(*tab, hi) * double(T) / double(hi) * std::log2(double(T)) / std::log2(double(hi));
     return f * sbn4::algo::max(cost_line_at(*tab, T), 1.0);
+}
+double mul_cost_ns(const tuning &tu, uint64_t an, uint64_t bn, unsigned threads, unsigned busy) noexcept {
+    if (!an || !bn) return 0;
+    if (an < bn) std::swap(an, bn);
+    if (an > 3 * bn) return double((an + 3 * bn - 1) / (3 * bn)) * mul_cost_ns(tu, 3 * bn, bn, threads, busy);
+    const uint64_t T = an + bn;
+    const unsigned w = team_width_for(T, threads);
+    const bool ntt_team = threads >= 2 && T >= ntt48_team_handover(threads, false);
+    const double f = busy > threads ? team_load_factor(T, w, busy) : 1.0;
+    if (ntt_team && threads > 8) {
+        if (threads >= 16) return f * cost_at_width(tu, T, 16);
+        const double t_lo = cost_at_width(tu, T, 8), t_hi = cost_at_width(tu, T, 16);
+        const double a = double(threads - 8) / 8.0;
+        return f / ((1.0 - a) / t_lo + a / t_hi);
+    }
+    if (ntt_team && threads > w && threads < 8) {
+        const unsigned w_hi = w * 2;
+        const double t_lo = cost_at_width(tu, T, w), t_hi = cost_at_width(tu, T, w_hi);
+        const double a = double(threads - w) / double(w_hi - w);
+        return f / ((1.0 - a) / t_lo + a / t_hi);
+    }
+    return f * cost_at_width(tu, T, w);
 }
 
 }  // namespace sbn4::plan

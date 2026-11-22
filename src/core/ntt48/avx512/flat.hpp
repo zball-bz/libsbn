@@ -451,5 +451,242 @@ void flat_product_fn(void *arg,uint64_t lo,uint64_t hi,int w,frame *space){
 #endif
     }
 }
+
+// ---- Dual-rank-per-prime Flat execution (2 same-CCD ranks per prime q) ------------------------------------
+// Decodes vectors [v_lo, v_hi) of src into dst; when do_zero is set, clears [nv, zero_end). Bit-identical to flat_decode.
+inline void flat_decode_range(V *dst,const uint64_t *src,size_t limbs,const Dec &d,const Plan &g,unsigned q,
+                              size_t v_lo,size_t v_hi,bool do_zero){
+    const size_t reads=g.T>192?32:g.T>128?24:16,nv=flat_input_vectors(limbs,g.T);
+    if(v_hi>nv)v_hi=nv;
+    size_t wlo=v_lo,whi=v_lo;
+    if(d.t8 && v_lo<v_hi){
+        const size_t step=d.TB8/64,wreads=8*size_t(d.TB8>8*192?4:d.TB8>8*128?3:2);
+        const size_t max_w=limbs>=wreads?sbn4::algo::min(nv,(limbs-wreads)/step+1):0;
+        whi=sbn4::algo::min(v_hi,max_w);
+        if(whi<=wlo || !flat_decode_wide(dst,src,limbs,d,nv,q,0,false,wlo,whi))wlo=whi=v_lo;
+    }
+    for(size_t v=v_lo;v<v_hi;++v){
+        if(v>=wlo && v<whi)continue;
+        const size_t offset=(v*g.T)/8;alignas(64) uint64_t padded[40];const uint64_t *in;
+        if(offset+reads<=limbs)in=src+offset;
+        else {memset(padded,0,sizeof padded);
+            for(size_t k=0;k<reads;++k)if(offset+k<limbs)padded[k]=src[offset+k];in=padded;}
+        dst[v]=dec1q(d,in,q,int((v*g.T%8)/4));
+    }
+    if(do_zero){
+        const size_t e=g.M2/8;
+        const size_t used=CR_FLAT_TRIM_ZERO==2 && g.lbv>nv?g.lbv:nv;
+        const size_t zero_end=CR_FLAT_TRIM_ZERO && !g.full && g.M2>CR_BLK_MIN?((used+e-1)/e)*e:g.M2;
+        for(size_t v=nv;v<zero_end;++v)dst[v]=_mm512_setzero_si512();
+    }
+}
+
+struct alignas(64) FlatPairSync {
+    std::atomic<uint32_t> s[2]{};
+};
+inline void flat_pair_sync(FlatPairSync &ps,unsigned side,uint32_t &step){
+    ++step;
+    ps.s[side].store(step,std::memory_order_release);
+    auto &other=ps.s[side^1];
+    for(unsigned k=0;other.load(std::memory_order_acquire)<step;++k){
+        if(k>=64)_mm_pause();
+        if(k>=(1u<<20))team::yield();
+    }
+}
+inline void flat_store_slice(uint8_t *out,const V *y,size_t lo,size_t hi,const Plan &g,const Pk52 &pack,const PrimeV &pv){
+    if(lo>=hi)return;
+    const bool stream=size_t(NP)*g.lbw*SLOT>=flat_stream_plane_bytes;
+    size_t v=lo;
+    if constexpr(SLOT==48){
+        if(!(uintptr_t(out+lo*48)&63)){
+            const size_t n=hi-lo;
+            const size_t done=stream?flat_store_lines<true>(out+lo*48,y+lo,n,pack,pv)
+                                    :flat_store_lines<false>(out+lo*48,y+lo,n,pack,pv);
+            v=lo+done;
+        }
+    }
+    for(;v<hi;++v)st52(out+v*SLOT,y[v],pack,pv);
+}
+
+// Dual-rank Flat product on one prime q (side 0 and side 1 cooperate on the pair's two spans A and Y).
+// Requires M2 > CR_BLK_MIN (M2 >= 128, e = M2/8 >= 16), !c.decoded, !c.cached[0][0], !c.output_work, (g.full || g.lbv > g.M2/2).
+template<unsigned Kind,bool Scaled>
+void flat_dual_prime(FlatCtx &c,unsigned q,unsigned side,V *A,V *Y,FlatPairSync &ps,uint32_t &step){
+    const auto &g=*c.pl;const auto &p=c.primes->P[q];const auto &pv=c.primes->V[q];
+    const Pk52 pack=pk52_mk();
+    const size_t M2=g.M2,e=M2>>3,lbv=g.lbv,lbw=g.lbw;
+    const V kc=Scaled?vset(c.k[0][q]):V{},kr=Scaled?vset(c.rec[0][q]):V{};
+
+    if constexpr(Kind==0){
+        if(side==0){
+            const size_t na=flat_input_vectors(c.an[0],g.T);
+            flat_decode(A,c.a[0],c.an[0],c.constants->a,g,q);
+            flat_forward(A,g,na,p,pv);
+            flat_pad_frequency(A,g);
+        }else{
+            const size_t nb=flat_input_vectors(c.bn[0],g.T);
+            flat_decode(Y,c.b[0],c.bn[0],c.constants->b,g,q);
+            flat_forward(Y,g,nb,p,pv);
+            flat_pad_frequency(Y,g);
+        }
+        flat_pair_sync(ps,side,step);
+        if(g.full){
+            const size_t k0=side==0?0:4,k1=side==0?4:8;
+            for(size_t k=k0;k<k1;++k){
+                const size_t base=k*e;
+                for(size_t v=base;v<base+e;v+=8)conv8x8<Scaled>(Y+v,A+v,tower8<false>(p,v),pv,kc,kr);
+                full<true,true,1>((uint64_t *)(Y+base),e,k,p,pv,nullptr);
+            }
+            flat_pair_sync(ps,side,step);
+            moth8<true,true,1>((uint64_t *)Y,M2,0,side==0?0:e/2,side==0?e/2:e,p,pv);
+            flat_pair_sync(ps,side,step);
+            const size_t mid=(lbw/2)&~size_t(3);
+            flat_store_slice(c.output[q],Y,side==0?0:mid,side==0?mid:lbw,g,pack,pv);
+            return;
+        }
+        const size_t kf=lbv/e,rem=lbv-kf*e,mid_k=(kf+1)/2;
+        if(side==0){
+            for(size_t k=0;k<mid_k;++k){
+                const size_t base=k*e;
+                for(size_t v=base;v<base+e;v+=8)conv8x8<Scaled>(Y+v,A+v,tower8<false>(p,v),pv,kc,kr);
+                cfinv<0,1,1>(Y+base,e,k,p,pv.p,pv.p2,pv.pn,nullptr);
+            }
+        }else{
+            for(size_t k=mid_k;k<kf;++k){
+                const size_t base=k*e;
+                for(size_t v=base;v<base+e;v+=8)conv8x8<Scaled>(Y+v,A+v,tower8<false>(p,v),pv,kc,kr);
+                cfinv<0,1,1>(Y+base,e,k,p,pv.p,pv.p2,pv.pn,nullptr);
+            }
+            if(rem){
+                const size_t base=kf*e;
+                for(size_t v=base;v<lbw;v+=8)conv8x8<Scaled>(Y+v,A+v,tower8<false>(p,v),pv,kc,kr);
+            }
+        }
+        flat_pair_sync(ps,side,step);
+        {
+            const size_t half=rem+(e-rem)/2;
+            colpass_inv<true,true>(Y,e,side==0?rem:half,side==0?half:e,0,int(kf),p,pv,nullptr);
+        }
+        if(rem){
+            flat_pair_sync(ps,side,step);
+            if(side==1)itft_blk<false>(Y+kf*e,e,kf,rem,p,pv,nullptr);
+            flat_pair_sync(ps,side,step);
+            const size_t half=rem/2;
+            colpass_inv<true,false>(Y,e,side==0?0:half,side==0?half:rem,0,int(kf+1),p,pv,nullptr);
+        }
+        flat_pair_sync(ps,side,step);
+        if(side==1)for(size_t v=lbv;v<lbw;++v)Y[v]=_mm512_setzero_si512();
+        const size_t mid=(lbw/2)&~size_t(3);
+        flat_store_slice(c.output[q],Y,side==0?0:mid,side==0?mid:lbw,g,pack,pv);
+        return;
+    }
+
+    if constexpr(Kind==1){
+        const size_t na=flat_input_vectors(c.an[0],g.T),mid_na=na/2;
+        if(side==0)flat_decode_range(Y,c.a[0],c.an[0],c.constants->a,g,q,0,mid_na,false);
+        else flat_decode_range(Y,c.a[0],c.an[0],c.constants->a,g,q,mid_na,na,true);
+        flat_pair_sync(ps,side,step);
+        const size_t i0=side==0?0:e/2,i1=side==0?e/2:e;
+        if(g.full){
+            moth8<false,false,1>((uint64_t *)Y,M2,0,i0,i1,p,pv,nullptr,1);
+            flat_pair_sync(ps,side,step);
+            const size_t k0=side==0?0:4,k1=side==0?4:8;
+            for(size_t k=k0;k<k1;++k){
+                const size_t base=k*e;
+                full<false,false,1>((uint64_t *)(Y+base),e,k,p,pv,nullptr);
+                for(size_t v=base;v<base+e;v+=8)sq8x8<Scaled>(Y+v,tower8<false>(p,v),pv,kc,kr);
+                full<true,true,1>((uint64_t *)(Y+base),e,k,p,pv,nullptr);
+            }
+            flat_pair_sync(ps,side,step);
+            moth8<true,true,1>((uint64_t *)Y,M2,0,i0,i1,p,pv);
+            flat_pair_sync(ps,side,step);
+            const size_t mid=(lbw/2)&~size_t(3);
+            flat_store_slice(c.output[q],Y,side==0?0:mid,side==0?mid:lbw,g,pack,pv);
+            return;
+        }
+        const int kf_fwd=int((lbv+e-1)/e),kin=int((na+e-1)/e);
+        colpass_fwd_range(Y,e,i0,i1,0,kf_fwd,kin,p,pv,nullptr);
+        flat_pair_sync(ps,side,step);
+        const size_t kf=lbv/e,rem=lbv-kf*e,mid_k=(kf+1)/2;
+        if(side==0){
+            for(size_t k=0;k<mid_k;++k){
+                const size_t base=k*e;
+                full<false,false,1>((uint64_t *)(Y+base),e,k,p,pv,nullptr);
+                for(size_t v=base;v<base+e;v+=8)sq8x8<Scaled>(Y+v,tower8<false>(p,v),pv,kc,kr);
+                cfinv<0,1,1>(Y+base,e,k,p,pv.p,pv.p2,pv.pn,nullptr);
+            }
+        }else{
+            for(size_t k=mid_k;k<kf;++k){
+                const size_t base=k*e;
+                full<false,false,1>((uint64_t *)(Y+base),e,k,p,pv,nullptr);
+                for(size_t v=base;v<base+e;v+=8)sq8x8<Scaled>(Y+v,tower8<false>(p,v),pv,kc,kr);
+                cfinv<0,1,1>(Y+base,e,k,p,pv.p,pv.p2,pv.pn,nullptr);
+            }
+            if(rem){
+                const size_t base=kf*e;
+                tft_blk(Y+base,e,kf,rem,e,p,pv,nullptr);
+                for(size_t v=lbv;v<lbw;++v)Y[v]=_mm512_setzero_si512();
+                for(size_t v=base;v<lbw;v+=8)sq8x8<Scaled>(Y+v,tower8<false>(p,v),pv,kc,kr);
+            }
+        }
+        flat_pair_sync(ps,side,step);
+        {
+            const size_t half=rem+(e-rem)/2;
+            colpass_inv<true,true>(Y,e,side==0?rem:half,side==0?half:e,0,int(kf),p,pv,nullptr);
+        }
+        if(rem){
+            flat_pair_sync(ps,side,step);
+            if(side==1)itft_blk<false>(Y+kf*e,e,kf,rem,p,pv,nullptr);
+            flat_pair_sync(ps,side,step);
+            const size_t half=rem/2;
+            colpass_inv<true,false>(Y,e,side==0?0:half,side==0?half:rem,0,int(kf+1),p,pv,nullptr);
+        }
+        flat_pair_sync(ps,side,step);
+        if(side==1)for(size_t v=lbv;v<lbw;++v)Y[v]=_mm512_setzero_si512();
+        const size_t mid=(lbw/2)&~size_t(3);
+        flat_store_slice(c.output[q],Y,side==0?0:mid,side==0?mid:lbw,g,pack,pv);
+        return;
+    }
+
+    if constexpr(Kind==2){
+        const int kf=int((lbv+e-1)/e),kout=int((g.Zw+e-1)/e);
+        const int mid_k=kf/2;
+        if(side==0){
+            const size_t na=flat_input_vectors(c.an[0],g.T);
+            flat_decode(A,c.a[0],c.an[0],c.constants->a,g,q);
+            flat_forward(A,g,na,p,pv);
+            flat_pad_frequency(A,g);
+        }else{
+            flat_decode(Y,c.b[0],c.bn[0],c.constants->b,g,q,true,c.lead_b,c.total_b);
+            if(g.mrow_unnorm)full<false,true,1>((uint64_t *)Y,M2,0,p,pv,nullptr);
+            else itft<1,1,1,true>(Y,M2,0,lbv,p,pv,nullptr);
+            flat_pad_frequency(Y,g);
+        }
+        flat_pair_sync(ps,side,step);
+        if(side==0){
+            for(int k=0;k<mid_k;++k){
+                const size_t base=size_t(k)*e;
+                for(size_t v=base;v<base+e;v+=8)conv8x8T<Scaled>(Y+v,A+v,tower8<false>(p,v),pv,kc,kr);
+                full<true,false,1>((uint64_t *)(Y+base),e,size_t(k),p,pv,nullptr);
+            }
+        }else{
+            for(int k=mid_k;k<kf-1;++k){
+                const size_t base=size_t(k)*e;
+                for(size_t v=base;v<base+e;v+=8)conv8x8T<Scaled>(Y+v,A+v,tower8<false>(p,v),pv,kc,kr);
+                full<true,false,1>((uint64_t *)(Y+base),e,size_t(k),p,pv,nullptr);
+            }
+            const size_t k=size_t(kf-1),base=k*e;
+            const size_t vend=base+e<lbw?base+e:lbw;
+            for(size_t v=base;v<vend;v+=8)conv8x8T<Scaled>(Y+v,A+v,tower8<false>(p,v),pv,kc,kr);
+            for(size_t v=lbv;v<M2;++v)Y[v]=_mm512_setzero_si512();
+            tft_blkT(Y+base,e,k,lbv-base,e,p,pv,nullptr);
+        }
+        flat_pair_sync(ps,side,step);
+        colpass_fwdT_range(Y,e,side==0?0:e/2,side==0?e/2:e,0,kf,kout,p,pv,nullptr);
+        flat_pair_sync(ps,side,step);
+        const size_t mid=(g.Zw/2)&~size_t(3);
+        flat_store_slice(c.output[q],Y,side==0?0:mid,side==0?mid:g.Zw,g,pack,pv);
+    }
+}
 } // namespace
 #undef FLAT_STAMP
