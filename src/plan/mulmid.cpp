@@ -482,6 +482,27 @@ status mulmid_query(size_t an, size_t bn, const mul_limits &limits, mulmid_plan 
     return query_by(an, bn, limits, p, tu, [&](const mul_rule &rule) { return route_rule(an, bn, rule); }, false, spare_room);
 }
 
+mulmid_spec_route mulmid_route_spec(size_t an, size_t bn, unsigned threads, const tuning &tu) noexcept {
+    SBN4_REQUIRE(an >= bn && bn >= 1, "mulmid operands an >= bn >= 1");
+    const unsigned cap = threads >= 16 ? 16 : threads < 1 ? 1 : threads;
+    const mul_rule rule{&tu, cap, false};
+    const mid_route rt = route_rule(an, bn, rule);
+    if (rt.tier == mulmid_tier::pq16_ring) return {rt.tier, rt.shape, 0, rt.width};
+    if (rt.tier == mulmid_tier::pq16_fold) {
+        const unsigned max_pq = cap > 8 ? 8u : cap;
+        if (cap <= 1 || rt.width >= max_pq) return {rt.tier, rt.shape, 0, rt.width};
+        const uint64_t sb = ring_scratch(rt.shape, rt.width, false);
+        return {rt.tier, rt.shape, 0, fold_need(an, bn, rt.shape, rt.width, sb, rule, false).width};
+    }
+    if (rt.tier == mulmid_tier::ntt48_middle || rt.tier == mulmid_tier::ntt48_middle_bailey) {
+        ntt48_plan q;
+        if (ntt48_query_middle(an, bn, rt.np, q, rt.width, rt.tier == mulmid_tier::ntt48_middle_bailey).ok())
+            return {rt.tier, {}, q.np, q.width > 1 ? unsigned(q.width) : 1u};
+        return {mulmid_tier::full, {}, 0, 1};
+    }
+    return {rt.tier, {}, 0, 1};
+}
+
 status mulmid_query_method(size_t an, size_t bn, const mulmid_method &m, const mul_limits &limits, mulmid_plan &p,
                            const tuning &tu) noexcept {
     SBN4_COUNT_QUERY_KEY(mulmid, 2, an, bn, unsigned(m.tier), m.shape.nfull, m.shape.branch, m.shape.radix, unsigned(m.shape.recipe), m.shape.bits, m.shape.balanced, m.np, limits.memory_bytes, limits.threads, &tu);

@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 290，precondition 343，trap 10，123 个文件。
+合计：invariant 290，precondition 345，trap 10，123 个文件。
 
 ## src/api/fp.hpp
 
@@ -691,6 +691,7 @@
 - precondition: mul_execute: r overlaps neither operand
 - precondition: mul_fresh operands
 - precondition: mul_query operands
+- precondition: mul_route_pq16 operands
 - precondition: mul_rule_route: past the inline shapes
 - precondition: the exec's team holds the plan's width
 - precondition: the frame holds the plan's quote
@@ -712,7 +713,7 @@
 
 - invariant: a checked table's ring runs its interval to hi
 - invariant: mulmid: the ring's place as quoted
-- precondition: mulmid operands an >= bn >= 1 (×2)
+- precondition: mulmid operands an >= bn >= 1 (×3)
 - precondition: mulmid: a spare for a plan quoted with one
 - precondition: mulmid_execute: r overlaps neither operand
 - precondition: the exec's team holds the plan's width

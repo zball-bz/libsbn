@@ -100,11 +100,16 @@ bool inv_spec(int64_t n, int64_t np, int64_t nb, unsigned width, spectrum_plan &
     const int64_t K = np + 2, kt = np - n + 2;
     const spectrum_use uses[2] = {{uint64_t(K + 1), uint64_t(n), spectrum_mode::middle},
                                   {uint64_t(kt), uint64_t(n), spectrum_mode::linear}};
-    core::pq16_shape s{};   // the residual's route's shape (and its ranks) first
-    unsigned w = 1;
-    if (mulmid_route_shape(K + 1, n, width, tu, s, w) && spectrum_query_on(s, uses, 2, sp, tu, w).ok()) return true;
-    if (mulmid_route_ntt48(K + 1, n, width, tu, sp)) return true;
-    return width <= 1 && spectrum_query(0, uses, 2, sp, tu).ok();   // a team: only where its route runs PQ16
+    const size_t spares[2] = {size_t(K + 3), 0};   // A is the middle use's spare
+    const mulmid_spec_route rt = mulmid_route_spec(size_t(K + 1), size_t(n), width, tu);
+    if ((rt.tier == mulmid_tier::pq16_ring || rt.tier == mulmid_tier::pq16_fold) &&
+        spectrum_query_on(rt.shape, uses, 2, sp, tu, pq16_ranks(rt.width), spares).ok())
+        return true;
+    const bool bailey = rt.tier == mulmid_tier::ntt48_middle_bailey;
+    if ((bailey || rt.tier == mulmid_tier::ntt48_middle) && (!bailey || (rt.width >= 2 && rt.width <= 8)) &&
+        spectrum_query_ntt48_middle(uint64_t(K + 1), uint64_t(n), rt.np, rt.width, bailey, sp).ok())
+        return true;
+    return width <= 1 && spectrum_query(0, uses, 2, sp, tu, 1, spares).ok();   // a team: only where its route runs PQ16
 }
 
 }  // namespace fp_parts
@@ -112,14 +117,11 @@ bool inv_spec(int64_t n, int64_t np, int64_t nb, unsigned width, spectrum_plan &
 namespace {
 
 // Its frame: the tables, the spectrum, the correction's product (K limbs; PQ16: in A, spent by then) and the forward's or
-// an application's scratch (each one take; the window's middle use with A as its spare).
+// an application's scratch (each one take; the window's middle use already quoted with A as its spare in inv_spec).
 bool spec_product_in_a(const spectrum_plan &sp) noexcept { return sp.kind != uint8_t(spectrum_kind::ntt48); }
-uint64_t spec_level_bytes(const spectrum_plan &sp, int64_t n, int64_t np, const tuning &tu) noexcept {
-    const int64_t K = np + 2, kt = np - n + 2;
-    const uint64_t uses = spec_product_in_a(sp)
-                              ? sbn4::algo::max(spectrum_use_bytes(sp, {uint64_t(K + 1), uint64_t(n), spectrum_mode::middle}, size_t(K + 3), tu),
-                                         spectrum_use_bytes(sp, {uint64_t(kt), uint64_t(n), spectrum_mode::linear}, 0, tu))
-                              : take_bytes(uint64_t(K) * sizeof(limb)) + sp.apply_bytes;
+uint64_t spec_level_bytes(const spectrum_plan &sp, int64_t np) noexcept {
+    const int64_t K = np + 2;
+    const uint64_t uses = spec_product_in_a(sp) ? sp.apply_bytes : take_bytes(uint64_t(K) * sizeof(limb)) + sp.apply_bytes;
     return sp.table_bytes + take_bytes(sp.spectrum_bytes) + sbn4::algo::max(uses, sp.forward_bytes);
 }
 
@@ -128,7 +130,7 @@ status inv_level_quote(fp_method t, int64_t n, int64_t np, int64_t nb, unsigned 
                        uint64_t &bytes, const tuning &tu) noexcept {
     spectrum_plan sp;
     if (t == fp_method::newton_spec && inv_spec(n, np, nb, width, sp, tu)) {
-        bytes = spec_level_bytes(sp, n, np, tu);
+        bytes = spec_level_bytes(sp, np);
         return rest.memory_bytes && bytes > rest.memory_bytes ? insufficient(bytes, rest.memory_bytes) : ok_status();
     }
     quotes q;
@@ -247,7 +249,7 @@ status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, fp_meth
         limb *xp = i == L ? z : X + (sz.x - np);   // the top level writes z (untouched until here)
         spectrum_plan sp;
         if (ty[i] == fp_method::newton_spec && inv_spec(n, np, nb, width, sp, tu)) {
-            if (e.stack.room(1) < spec_level_bytes(sp, n, np, tu)) return insufficient(0, 0);
+            if (e.stack.room(1) < spec_level_bytes(sp, np)) return insufficient(0, 0);
             frame_scope level(e.stack);
             const void *tab = spectrum_tables(sp, e.stack, e.team);
             void *spec = e.stack.take(size_t(sp.spectrum_bytes), 64);

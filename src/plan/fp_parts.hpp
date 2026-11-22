@@ -170,22 +170,11 @@ uint64_t inv_own_bytes(const inv_bufs &s) noexcept {
 // the stored spectrum takes it where it runs every use. width: the team's ranks the route uses (a PQ16 team: 2, 4 or
 // 8; 1 the caller alone).
 unsigned pq16_ranks(unsigned w) noexcept { return w >= 8 ? 8 : w >= 4 ? 4 : w >= 2 ? 2 : 1; }
-bool mulmid_route_shape(int64_t an, int64_t bn, unsigned threads, const tuning &tu, core::pq16_shape &s,
-                        unsigned &width) noexcept {
-    mulmid_plan mp;
-    if (!mulmid_query(uint64_t(an), uint64_t(bn), mul_limits{0, threads}, mp, tu).ok()) return false;
-    if (mp.tier != uint8_t(mulmid_tier::pq16_ring) && mp.tier != uint8_t(mulmid_tier::pq16_fold)) return false;
-    s = plan_shape(mp.product);
-    width = pq16_ranks(mp.product.width);
-    return true;
-}
 bool mul_route_shape(int64_t an, int64_t bn, unsigned threads, const tuning &tu, core::pq16_shape &s,
                      unsigned &width) noexcept {
-    mul_plan mp;
-    if (!mul_query(uint64_t(an), uint64_t(bn), false, mul_limits{0, threads}, mp, tu).ok()) return false;
-    if (mp.tier != uint8_t(mul_tier::pq16) && mp.tier != uint8_t(mul_tier::pq16_fold)) return false;
-    s = plan_shape(mp);
-    width = pq16_ranks(mp.width);
+    unsigned w = 1;
+    if (!mul_route_pq16(size_t(an), size_t(bn), threads, tu, s, w)) return false;
+    width = pq16_ranks(w);
     return true;
 }
 
@@ -201,13 +190,11 @@ bool mul_route_shape(int64_t an, int64_t bn, unsigned threads, const tuning &tu,
 // divisions without : with it: W8 at 4M limbs 62.7 : 56.9 ms, W4 at 2M 42.5 : 41.5; W16 at 8M 73.7 : 78.0, at 52M
 // 479 : 506; one rank at 16M, past the tables, 1.242 : 1.255 s).
 bool mulmid_route_ntt48(int64_t an, int64_t bn, unsigned threads, const tuning &tu, spectrum_plan &sp) noexcept {
-    mulmid_plan mp;
-    if (!mulmid_query(uint64_t(an), uint64_t(bn), mul_limits{0, threads}, mp, tu).ok()) return false;
-    const bool bailey = mp.tier == uint8_t(mulmid_tier::ntt48_middle_bailey);
-    if (!bailey && mp.tier != uint8_t(mulmid_tier::ntt48_middle)) return false;
-    const unsigned w = mp.product.ntt.width > 1 ? mp.product.ntt.width : 1;
-    if (bailey && (w < 2 || w > 8)) return false;
-    return spectrum_query_ntt48_middle(uint64_t(an), uint64_t(bn), mp.product.ntt.np, w, bailey, sp).ok();
+    const mulmid_spec_route rt = mulmid_route_spec(size_t(an), size_t(bn), threads, tu);
+    const bool bailey = rt.tier == mulmid_tier::ntt48_middle_bailey;
+    if (!bailey && rt.tier != mulmid_tier::ntt48_middle) return false;
+    if (bailey && (rt.width < 2 || rt.width > 8)) return false;
+    return spectrum_query_ntt48_middle(uint64_t(an), uint64_t(bn), rt.np, rt.width, bailey, sp).ok();
 }
 
 // A middle product's window r (len limbs) of a value below B^(len - 1), c in [-1, 1]: all ones (the value 0 with c =

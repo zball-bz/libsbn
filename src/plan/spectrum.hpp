@@ -60,12 +60,15 @@ constexpr core::pq16_shape spectrum_shape(const spectrum_plan &p) noexcept {
 // (core::pq16_team_splits; the plan's width), else the serial pick (the cheapest shape is often a PFA one, which no
 // team splits: div's residue ring at nb 16384 ran 8 blocks 1.2 ms on 8 ranks, 1.6 ms on one).
 status spectrum_query(uint64_t ring, const spectrum_use *uses, unsigned nuses, spectrum_plan &,
-                      const tuning &tu = default_tuning(), unsigned width = 1) noexcept;
+                      const tuning &tu = default_tuning(), unsigned width = 1,
+                      const size_t *spare_rooms = nullptr) noexcept;
 // The plan on the shape s (one the envelope admits; a route's measured choice, its ring or fold) if it runs every use,
 // directly or by a fold; else unsupported. width: the team's ranks (2, 4, 8; core::pq16_team_splits) the forward and
 // applications run on where the shape splits there, else 1; the folds' short products by tu's routes on as many.
+// spare_rooms (optional, nuses entries): per-use spare buffer room in limbs (matches spectrum_use_bytes).
 status spectrum_query_on(core::pq16_shape s, const spectrum_use *uses, unsigned nuses, spectrum_plan &,
-                         const tuning &tu = default_tuning(), unsigned width = 1) noexcept;
+                         const tuning &tu = default_tuning(), unsigned width = 1,
+                         const size_t *spare_rooms = nullptr) noexcept;
 
 // kind ntt48: the middle plan of an x bn (an >= bn) on np primes and up to `width` ranks (ntt48_query_middle; Flat, or
 // Bailey's layout), its short side stored; its one use: spectrum_mode::middle of exactly an x bn. unsupported where

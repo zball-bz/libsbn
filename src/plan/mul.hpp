@@ -259,6 +259,10 @@ mul_need mul_need_of(size_t an, size_t bn, bool square, const mul_rule &) noexce
 // spectrum (the binary-splitting merges' shared operand, series/engine/merge.cpp): the same shape and plan the product
 // would take.
 mul_tier mul_rule_route(size_t an, size_t bn, const mul_rule &, core::pq16_shape &shape, ntt48_plan &ntt) noexcept;
+// Route-only query for a non-square product's PQ16 shape and width without computing fold/mullo frame bounds
+// (used by fp stored-spectrum planners). Matches mul_query(an, bn, false, {0, threads}, ...) exactly.
+bool mul_route_pq16(size_t an, size_t bn, unsigned threads, const tuning &tu, core::pq16_shape &shape,
+                    unsigned &width) noexcept;
 
 // The one call of any size (api/mul.hpp's sbn4::mul / sbn4::sqr forward here; the plan layer's own products call these,
 // docs/design/layout.md 2.1): the smallest shapes by one table jump, the S tier by a tail call, else mul_fresh.

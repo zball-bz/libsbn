@@ -461,6 +461,29 @@ mul_tier mul_rule_route(size_t an, size_t bn, const mul_rule &rule, core::pq16_s
     return rt.tier;
 }
 
+bool mul_route_pq16(size_t an, size_t bn, unsigned threads, const tuning &tu, core::pq16_shape &shape,
+                    unsigned &width) noexcept {
+    SBN4_REQUIRE(an >= 1 && bn >= 1, "mul_route_pq16 operands");
+    if (an < bn) std::swap(an, bn);
+    const unsigned cap = threads >= 8 ? 8 : threads < 1 ? 1 : threads;
+    const mul_rule rule{&tu, cap, false};
+    const mul_route rt = route_first(an, bn, false, rule, threads);
+    if (rt.tier != mul_tier::pq16 && rt.tier != mul_tier::pq16_fold) return false;
+    shape = rt.shape;
+    if (cap <= 1 || rt.tier == mul_tier::pq16) {
+        width = rt.width;
+        return true;
+    }
+    const unsigned w = team_width_for(uint64_t(an) + bn, cap);
+    const size_t c = core::pq16_ring_limbs(rt.shape), t = an + bn, k = t > c ? t - c : 0;
+    if (w == cap && (core::pq16_team_splits(rt.shape, w) || k >= fold_team_low)) {
+        width = cap;
+        return true;
+    }
+    width = folded_need(an, bn, false, rt.shape, rule).width;
+    return true;
+}
+
 void mul_by_rule(const exec &e, limb *r, const limb *a, size_t an, const limb *b, size_t bn, bool square,
                  const mul_rule &rule) noexcept {
     SBN4_EXECUTION_SCOPE();   // (a product by rule: what its route plans inside is the product's)
