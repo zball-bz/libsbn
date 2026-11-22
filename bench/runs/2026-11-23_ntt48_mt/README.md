@@ -103,6 +103,11 @@ W1–W2 across 512K–8M limbs remain neutral (`0.987–1.009`). 32M limbs (`M2 
 | `fp::div` | 4M | 16 | 39.985 | 38.147 | **0.954** |
 | `fp::sqrt` | 4M | 16 | 44.264 | 42.941 | 0.970 |
 
+Notes from independent Fable 5.2 review (`4a43250c..7e516c61`, fixed 4.55 GHz clocks, shuffled link layouts):
+- Confirmed 256M `sqr W16` (`M2 = 8192`) at **0.965** and `128M x 64M` Bailey `mulmid W16` (`M2 = 4096`) at **0.883**.
+- At fixed clocks, `fp` end-to-end ratios measured `0.958–0.992` (same direction, narrower than the unlocked-clock run above).
+- Bailey `mulmid` memory trade-off: adding 1–2 spare planes and row-major pitch increases `work_bytes` by 4–12% from 0.5M limbs (5–32% at 50K–500K, up to 84% below 50K where absolute size is small), and `ntt48_spectrum_bytes` grows with the row-major plane pitch.
+
 ## 4. Tested & Rejected Approaches (Do Not Repeat)
 
 - **Batched tile row-major staging (`batch_cap = 8`)**: 1.03–1.09x slower (852 KiB staging evicted L2 working set).

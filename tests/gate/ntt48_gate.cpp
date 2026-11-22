@@ -370,6 +370,23 @@ int main(int argc, char **argv) {
         sched_setaffinity(0, sizeof self, &self);
         std::printf("ntt48_gate: %u team regions (widths 2..%zu, 12)\n", on_team, cpus.size() < 4 ? cpus.size() : size_t(4));
     }
+    {   // unaligned r on a non-streamed borrow_output Bailey plan (xpose_fn must not emit aligned NT stores into r)
+        sbn4::plan::ntt48_plan p;
+        CHECK(sbn4::plan::ntt48_query_candidate(800, 800, false, 5, false, p, 4).ok());
+        CHECK(!p.flat && !p.streamed && p.borrow_output);
+        std::vector<limb> a(800), b(800), r0(1600), raw(1616);
+        fill(a.data(), 800, 11);
+        fill(b.data(), 800, 12);
+        gate::guarded<uint8_t> tables(p.table_bytes);
+        std::vector<uint8_t> work(p.work_bytes + p.work_alignment);
+        auto *wp = reinterpret_cast<uint8_t *>((uintptr_t(work.data()) + p.work_alignment - 1) & ~(p.work_alignment - 1));
+        sbn4::frame tf(tables.data(), p.table_bytes);
+        const void *h = sbn4::plan::ntt48_prepare(p, tf);
+        sbn4::plan::ntt48_execute(p, h, r0.data(), a.data(), b.data(), wp);
+        auto *r_mis = reinterpret_cast<limb *>(((uintptr_t(raw.data()) + 63) & ~uintptr_t(63)) + 32);
+        sbn4::plan::ntt48_execute(p, h, r_mis, a.data(), b.data(), wp);
+        CHECK(!std::memcmp(r0.data(), r_mis, 1600 * 8));
+    }
     ladder();
     if (!gate::asan)
         for (size_t n : {16384, 65536, 300000, 700001}) {

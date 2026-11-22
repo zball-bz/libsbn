@@ -75,7 +75,8 @@ constexpr size_t fuse_items_per_rank_max = 4;
 constexpr unsigned stream_row_grain = CR_STRIP_ROWS;
 constexpr unsigned stream_inner_rows = 4;
 static_assert(stream_row_grain % unsigned(UR) == 0 && (stream_row_grain * unsigned(TB) * unsigned(SLOT)) % 64 == 0);
-static_assert(stream_row_grain % stream_inner_rows == 0 && unsigned(UR) % stream_inner_rows == 0);
+static_assert(stream_row_grain % stream_inner_rows == 0 && unsigned(UR) % stream_inner_rows == 0 &&
+              (stream_inner_rows * unsigned(TB) * unsigned(SLOT)) % 64 == 0);
 
 size_t up(size_t n, size_t a) { return (n + a - 1) / a * a; }
 
@@ -115,9 +116,11 @@ size_t worker_bytes(const Plan &g, bool fused, const XposeCtx &x, unsigned codec
     {
         sizer s;
         if (streamed) s.take(stream_inner_rows * x.xrs + 4096);
-        const size_t run = up((streamed ? stream_inner_rows : x.tr) * x.T + 16, 64), output = up(x.xtc * x.xs, 64);
-        s.take(run * x.xtc);
-        s.take(output + 64);
+        if (!streamed || (x.T & 7) != 0 || x.xs != x.T) {
+            const size_t run = up((streamed ? stream_inner_rows : x.tr) * x.T + 16, 64);
+            s.take(run * x.xtc);
+            if (!streamed) s.take(up(x.xtc * x.xs, 64) + 64);
+        }
         finish(s);
     }
     {
@@ -437,9 +440,10 @@ void team_rank(void *ptr, unsigned w, unsigned) {
 }
 
 // ---- the Bailey middle product on a team (p.width > 1) ------------------------------------
-// v3's TMP is never fused, so its passes are independent per item: the short side's row strips and the long side's
-// transposed inverse rows, a barrier, the tile chunks (in place), a barrier, the transposed forward rows, a barrier,
-// the emit chunks; the caller joins the spills.
+// Fused (default when M2 <= 8192): the short side's row strips and the long side's streamed reversed inverse rows, a
+// barrier, the tile chunks writing row-major product planes with lag-2 spare recycling (as TeamRun), a barrier, then
+// the fused transposed-forward + reversed-emit row ranges (irowemit_mid_fn); the caller joins the journaled carries.
+// Unfused fallback: in-place tile chunks, barrier, irow_fn<ARM_TMP>, barrier, emit chunks; the caller joins the spills.
 struct MiddleTeamRun {
     team_view view;
     uint8_t *spans;
@@ -680,8 +684,8 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
 // 8 floor((nat - 1) / 8) up to 8 Zv - dlt (plan_window), exact but for the carry of the diagonals below it, less than
 // 2^(T + 1 + log2 nat) (v3's certificate). lead zero limbs below the long side lift the window's bottom 64 (bn - 1)
 // that far above T t0 (c = -1 or 0, docs/proofs/mulmid-error.md), top zero limbs above it let the certified window
-// reach the window's top 64 (lead + an). bailey (forced 33): the same window on Bailey's layout (v3's TMP recipe:
-// plan_make ARM_TMP; never fused; on a team its own phases, middle_team_rank; a team's rows balanced as the product's).
+// reach the window's top 64 (lead + an). bailey (forced 33): the same window on Bailey's layout (plan_make ARM_TMP;
+// fused with row-major product planes when M2 <= 8192, else in-place tile + irow + emit; on a team middle_team_rank).
 bool query_middle(size_t an, size_t bn, ntt48_plan &p, uint32_t *limit, unsigned width, bool bailey) {
     std::memset(&p, 0, sizeof p);
     p.an = an; p.bn = bn; p.np = uint8_t(PN); p.middle = 1; p.flat = !bailey;
@@ -1114,10 +1118,10 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
     }
 
     if (p.middle) {
-        // The transposed recipe on Bailey's layout (v3 SBN3_PRODUCT_TMP): the short side's forward rows (the
-        // product's), the long side's transposed inverse rows (rows_fn<8, 1>: reversed, with its lead zero limbs), the
-        // tile's transposed columns and products (block_fn4<8, 1>, in place), the transposed forward rows (irow_fn
-        // <ARM_TMP>), the reversed emit of the trunk window (straight into r as the Flat middle product's).
+        // The transposed recipe on Bailey's layout (ARM_TMP): the short side's forward rows, the long side's reversed
+        // transposed inverse rows (stream_rows_mid / rows_fn<8, 1>, with its lead zero limbs), the tile's transposed
+        // columns and products (block_fn4<8, 1>, row-major into spare-recycled product planes when fused, else in
+        // place), then fused transposed forward + reversed emit (irowemit_mid_fn) or irow_fn<ARM_TMP> + emit_fn.
         for (unsigned k = 0; k < PN; ++k) { a_planes[k] = pool + k * l.plane_pitch; b_planes[k] = pool + (PN + k) * l.plane_pitch; }
         if (p.fused)
             for (unsigned k = 0; k < l.prime_batch; ++k) spares[k] = pool + (2 * PN + k) * l.plane_pitch;

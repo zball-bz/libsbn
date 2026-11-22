@@ -160,15 +160,6 @@ static void xpose_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
     const size_t PB = x.T, tr = x.tr;
     const uint8_t *in = (const uint8_t *)x.a; const size_t inb = x.an * 8;
     const size_t runb = tr * PB + 16, XS = x.xs, XTC = x.xtc;
-    // Direct 1-pass cached transpose when trunks are limb-aligned (T % 8 == 0, T > 88 => XS == PB):
-    // skips both run and obuf staging copies, keeping the inner sub-strip in L2.
-    if(x.cached_store && (PB & 7) == 0 && XS == PB){
-        for(uint64_t it = lo; it < hi; ++it){
-            const size_t r0 = (size_t)it * tr;
-            xpose_fwd_direct(x.a, x.an, PB, x.C, x.ncv, x.xp + (r0 - x.row0) * x.xrs, x.xrs, XS, r0, tr);
-        }
-        return;
-    }
     const size_t rstr = (runb + 63) & ~(size_t)63;
     uint8_t *run = SALLOC(ws, uint8_t, rstr * XTC);
     uint8_t *obuf = x.cached_store ? nullptr : SALLOC(ws, uint8_t, ((XTC * XS + 63) & ~(size_t)63) + 64);
@@ -200,7 +191,10 @@ static void xpose_fn(void *c_, uint64_t lo, uint64_t hi, int w, scratch *ws){
                         memcpy(obuf + c * XS, rc + o, XS);
                     }
                     const size_t nb = tc * XS, nl = nb / 64;
-                    for(size_t l = 0; l < nl; ++l) _mm512_stream_si512((__m512i *)(dst+64*l),_mm512_load_si512(obuf+64*l));
+                    if(((uintptr_t)dst & 63) == 0)
+                        for(size_t l = 0; l < nl; ++l) _mm512_stream_si512((__m512i *)(dst+64*l),_mm512_load_si512(obuf+64*l));
+                    else
+                        for(size_t l = 0; l < nl; ++l) _mm512_storeu_si512((__m512i *)(dst+64*l),_mm512_load_si512(obuf+64*l));
                     if(nb & 63) _mm512_mask_storeu_epi8(dst + 64 * nl, (__mmask64)((1ull << (nb & 63)) - 1), _mm512_load_si512(obuf + 64 * nl));
                 }
             }
