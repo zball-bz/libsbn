@@ -4,6 +4,7 @@
 #pragma once
 #include "series/engine.hpp"
 #include "series/cancel/cancel.hpp"
+#include "series/cancel/factored.hpp"
 #include "series/ops.hpp"
 #include "api/mul.hpp"
 #include "common/check.hpp"
@@ -69,6 +70,19 @@ struct ctx {
     cancel_feed *feed = nullptr;          // the serial subtree's exponent sieve (a run's)
     uint8_t *rows_q = nullptr, *rows_r = nullptr;   // a cancelling node's rows (a run's)
     uint8_t *rec = nullptr;               // its records (a run's)
+    uint32_t rec_count = 0;               // records emitted by the last cancelling root in snode
+    // Upper-tree factored cancellation (SieveDivExact, series/cancel/factored.hpp): prepared once per tree/chain
+    const fac_forms *ff = nullptr;
+    const fac_prog_table *fpt = nullptr;
+    fac_prog_counts fpc{};
+    uint32_t fac_nprimes = 0;             // upper bound of fpt->nprimes (available in both account and run)
+    uint32_t fac_nsmall = 0;              // upper bound of fpt->nsmall_primes
+    uint64_t fac_max_cancel = 0;          // max prime that can cancel in the tree
+    uint64_t fac_span = 0;                // max node length for factored cancellation (0: off)
+    uint64_t fac_min_terms = 0;           // min block length for factored cancellation
+    uint64_t tree_len = 0;                // full tree length (for depth-to-root K in SieveDivExact)
+    bool fac_on = false;                  // active inside serial_root (cursor allocated)
+    fac_prog_cursor *fpcur = nullptr;
     bool own_root = false;                // the serial subtree's root rooms are store_room's (a fork's child)
     diff_gen *gen = nullptr;              // the serial subtree's leaf parts by differences (exact_batch; a run's)
     series_small *record = nullptr;       // the one block's decisions: the account records them (bsplit.md 9.2 D)
@@ -79,7 +93,8 @@ struct ctx {
                                           // contexts of its thread (an account's parts); a fork part's its own
     ctx(const series_facts &f, const series_tree &o, const exec *ex, unsigned threads,
         const plan::tuning &t = plan::default_tuning()) noexcept
-        : F(f), prog(merge_program_of(f.kind)), opt(o), e(ex), tu(&t), rule{&t, sbn4::algo::max(threads, 1u), false},
+        : F(f), prog(merge_program_of(f.kind)), opt(o), e(ex), tu(&t),
+          rule{&t, sbn4::algo::max(threads, 1u), false, false, nullptr, o.ntt_lean},
           leaf(sbn4::algo::max<uint64_t>(o.leaf, 1)), route(o.route), width(sbn4::algo::max(threads, 1u)) {}
     void need_scratch(uint64_t bytes) noexcept { peak = sbn4::algo::max(peak, at + bytes); }   // a callee's own takes
     // an upper bound of one leaf's bits of any part at k <= kmax (the constants, the factors and a(k) at kmax): cheap
@@ -257,6 +272,20 @@ double merge_ns(const ctx &c, const uint64_t *lr, const uint64_t *rr, unsigned n
 double serial_ns(const ctx &c, uint64_t a, uint64_t b, unsigned need, unsigned threads) noexcept;
 // (engine/tree.cpp)
 void tree(ctx &c, uint64_t a, uint64_t b, unsigned need, node_value &out) noexcept;
+// Prepare/teardown shared factored cancellation tables once across a tree or chain
+struct fac_scope_state {
+    fac_forms ff_local;
+    fac_prog_table fpt_local;
+    ctx::mark mk;
+    const fac_forms *ff0;
+    const fac_prog_table *fpt0;
+    fac_prog_counts fpc0;
+    uint32_t fnp0, fns0;
+    uint64_t fmc0, fsp0, fmt0;
+    bool active;
+};
+void fac_scope_open(ctx &c, uint64_t a, uint64_t b, uint64_t max_block_len, bool by_rule, fac_scope_state &st) noexcept;
+void fac_scope_close(ctx &c, const fac_scope_state &st) noexcept;
 // (engine/limited.cpp)
 void chain(ctx &c, const uint64_t *cut, unsigned m, double bits, node_value &out) noexcept;
 

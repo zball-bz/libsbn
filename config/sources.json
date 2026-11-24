@@ -974,6 +974,13 @@
    "isa": "any"
   },
   {
+   "path": "src/series/cancel/factored.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
    "path": "src/series/cancel/avx512/vectors.cpp",
    "language": "cxx",
    "group": "native",

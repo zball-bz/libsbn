@@ -30,13 +30,23 @@ void add_into(value &r, value &y, const exec *e) noexcept {
     }
     if (r.e2 > y.e2) {   // r up onto y's exponent: r[sw ..) = r << sb, from the top down; r[0 .. sw) = 0
         const uint64_t s = uint64_t(r.e2 - y.e2), sw = s / 64, sb = s % 64, n = r.n;
-        if (sb) {
+        if (!sw && sb) {
+            r.p[n] = e ? plan::exec_lshift_inplace_on(*e, r.p, n, unsigned(sb)) : [&]() {
+                const limb hi = r.p[n - 1] >> (64 - sb);
+                for (uint64_t i = n; i-- > 1;) r.p[i] = r.p[i] << sb | r.p[i - 1] >> (64 - sb);
+                r.p[0] <<= sb;
+                return hi;
+            }();
+        } else if (sb) {
             r.p[n + sw] = r.p[n - 1] >> (64 - sb);
             for (uint64_t i = n; i-- > 1;) r.p[i + sw] = r.p[i] << sb | r.p[i - 1] >> (64 - sb);
             r.p[sw] = r.p[0] << sb;
-        } else
+        } else if (sw)
             std::memmove(r.p + sw, r.p, n * 8);
-        std::memset(r.p, 0, sw * 8);
+        if (sw) {
+            if (e && sw >= exec_copy_min) exec_zero(*e, r.p, sw);
+            else std::memset(r.p, 0, sw * 8);
+        }
         r.n = n + sw + (sb ? 1 : 0), r.e2 = y.e2;
         while (r.n && !r.p[r.n - 1]) --r.n;
     }
@@ -44,17 +54,25 @@ void add_into(value &r, value &y, const exec *e) noexcept {
     const uint64_t s = uint64_t(y.e2 - r.e2), sw = s / 64, sb = s % 64;
     uint64_t yn = y.n;
     if (sb) {
-        limb c = 0;
-        for (uint64_t i = 0; i < yn; ++i) {
-            const limb v = y.p[i];
-            y.p[i] = v << sb | c;
-            c = v >> (64 - sb);
+        if (e && yn >= exec_copy_min) {
+            const limb hi = plan::exec_lshift_inplace_on(*e, y.p, yn, unsigned(sb));
+            y.p[yn++] = hi;
+        } else {
+            limb c = 0;
+            for (uint64_t i = 0; i < yn; ++i) {
+                const limb v = y.p[i];
+                y.p[i] = v << sb | c;
+                c = v >> (64 - sb);
+            }
+            y.p[yn++] = c;
         }
-        y.p[yn++] = c;
     }
     while (yn && !y.p[yn - 1]) --yn;
     const uint64_t m = sbn4::algo::max(r.n, sw + yn);
-    for (uint64_t i = r.n; i < m; ++i) r.p[i] = 0;
+    if (m > r.n) {
+        if (e && m - r.n >= exec_copy_min) exec_zero(*e, r.p + r.n, m - r.n);
+        else std::memset(r.p + r.n, 0, (m - r.n) * 8);
+    }
     if (r.neg == y.neg) {
         const limb c = e ? plan::exec_add_on(*e, r.p + sw, m - sw, y.p, yn) : add_short(r.p + sw, m - sw, y.p, yn);
         r.p[m] = c;
@@ -62,7 +80,9 @@ void add_into(value &r, value &y, const exec *e) noexcept {
     } else {   // |r| - |y| B^sw; below zero: its magnitude, y's sign
         const limb b = e ? plan::exec_sub_on(*e, r.p + sw, m - sw, y.p, yn) : sub_short(r.p + sw, m - sw, y.p, yn);
         if (b) {
-            for (uint64_t i = 0; i < m; ++i) r.p[i] = ~r.p[i];
+            if (e) plan::exec_complement_on(*e, r.p, r.p, m);
+            else
+                for (uint64_t i = 0; i < m; ++i) r.p[i] = ~r.p[i];
             core::add_1(r.p, m, 1);
             r.neg = y.neg;
         }
@@ -379,90 +399,103 @@ bool merge_fused(ctx &c, const node_value &L, const node_value &R, uint64_t a, u
     c.restore(mk);
     return true;
 }
-// T_L D_R and D_L D_R with D_R's spectrum stored once: its forward once instead of twice, each product an application,
-// on the transform the route of the longer product runs (mul_rule_route): on one rank PQ16 on its shape (a fold: on its
-// ring, each application folding as the route's product does), NTT48 on the rule's plan (one rank or the merge's
-// team): Flat's packed spectrum, Bailey's rows alone (ntt48_plan::rows_stored). Measured (bench/runs/2026-11-03_e):
-// alone on one rank PQ16 0.86, Flat 0.91-0.94, Bailey 0.92 of the two products; under full load Bailey 0.93 (the
-// rows and columns stored: 1.00-1.03).
+// ---- A merge's shared-operand pairs (hyper's D_R, common's D_R and U_L) ----
+// Two products r0 = a0 * b and r1 = a1 * b with b's spectrum stored once: its forward once instead of twice, each
+// product an application, on the transform the route of the longer product runs (mul_rule_route): on one rank PQ16 on
+// its shape (a fold: on its ring, each application folding as the route's product does), NTT48 on the rule's plan (one
+// rank or the merge's team): Flat's packed spectrum, Bailey's rows alone (ntt48_plan::rows_stored). Both products land
+// directly in r0 and r1 (no rd copy), and a shorter fresh side pads in place when its room holds max(a0, a1) limbs.
 struct shared_plan {
     plan::mul_tier tier = plan::mul_tier::basecase;   // pq16 or ntt48
     plan::spectrum_plan sp{};
     ntt48_plan q{};
-    uint64_t bytes = 0;                               // the frame it takes (temporaries, tables, spectrum, scratch)
+    uint64_t bytes = 0;                               // the frame it takes (pad if needed, tables, spectrum, scratch)
+    bool need_pad = false;
 };
-// The shared run of fresh sides an0 (T_L), an1 (D_L) on a stored bn (D_R): false where the route runs none, or an
-// NTT48 plan's where D's room is not the engine's (wide: store_room's, where its product of an + bn limbs, an =
-// max(an0, an1), lands directly; through a temporary and its copy, 25M limbs at a 16-rank block root of e at 10^9
-// digits, it cost more than the forward saved)
-bool shared_of(const ctx &c, uint64_t an0, uint64_t an1, uint64_t bn, bool wide, shared_plan &s) noexcept {
+// The shared run of fresh sides an0, an1 on a stored bn into rooms r0_room, r1_room (fresh rooms a0_room, a1_room).
+// For NTT48 both output rooms must hold an + bn directly (no temporary copy) and the shorter fresh side must be close
+// enough to the longer that padding does not outweigh the saved forward.
+bool shared_of(const ctx &c, uint64_t an0, uint64_t an1, uint64_t bn, uint64_t r0_room, uint64_t r1_room,
+               uint64_t a0_room, uint64_t a1_room, bool is_bound, shared_plan &s) noexcept {
     s = shared_plan{};
-    const uint64_t an = sbn4::algo::max(an0, an1), hi = sbn4::algo::max(an, bn), lo = sbn4::algo::min(an, bn);
-    if (lo <= 8 || plan::mul_inline_s(hi, lo, c.tu == &plan::default_tuning() && c.width <= 1)) return false;
+    const uint64_t an = sbn4::algo::max(an0, an1), mn = sbn4::algo::min(an0, an1);
+    const uint64_t hi = sbn4::algo::max(an, bn), lo = sbn4::algo::min(an, bn);
+    if (lo <= 8 || mn <= 8 || plan::mul_inline_s(hi, lo, c.tu == &plan::default_tuning() && c.width <= 1)) return false;
     core::pq16_shape shape{};
     ntt48_plan q{};
     const plan::mul_tier t = plan::mul_rule_route(hi, lo, c.rule, shape, q);
     constexpr uint64_t slack = 64;   // per take: its alignment
     if ((t == plan::mul_tier::pq16 || t == plan::mul_tier::pq16_fold) && c.width <= 1) {   // a fold: on its ring
+        if (3 * (mn + bn) < 2 * (an + bn)) return false;   // shorter side below PQ16 break-even (~2/3)
         const plan::spectrum_use uses[2] = {{an0, bn, plan::spectrum_mode::linear}, {an1, bn, plan::spectrum_mode::linear}};
         if (!plan::spectrum_query_on(shape, uses, 2, s.sp, *c.tu, 1).ok()) return false;
         s.tier = plan::mul_tier::pq16;
-        s.bytes = align64((an0 + bn + 1) * 8) + s.sp.table_bytes + align64(s.sp.spectrum_bytes) +
+        s.bytes = align64(s.sp.table_bytes) + align64(s.sp.spectrum_bytes) +
                   sbn4::algo::max(s.sp.forward_bytes, s.sp.apply_bytes) + 4 * slack;
         return true;
     }
     // NTT48: the route's plan (np, Flat or Bailey, its width) at fresh an and stored bn; Bailey's stored spectrum b's
-    // rows alone (rows_stored: the column pass written back cost under load what it saved; rows alone 0.92-0.95)
-    if (t != plan::mul_tier::ntt48 || !wide || q.ring || q.square || q.middle || q.mac) return false;
+    // rows alone (rows_stored: the column pass written back cost under load what it saved; rows alone 0.92-0.95).
+    // Disabled when ntt_lean > 0 so lean prime-group products never fall back to full 2*np planes + stored spectrum.
+    if (t != plan::mul_tier::ntt48 || c.rule.ntt_lean || q.ring || q.square || q.middle || q.mac) return false;
+    // At runtime both outputs must hold an + bn directly (no rd copy). In the account (is_bound), a block root's
+    // orooms[1] is series_exact_room (4 limbs slack) while a0_room + b_room carries 8 limbs of slack.
+    const uint64_t room_slack = is_bound ? 16 : 0;
+    if (r0_room + room_slack < an + bn || r1_room + room_slack < an + bn) return false;
+    if (5 * (mn + bn) < 4 * (an + bn)) return false;   // require fresh lengths close enough to beat padding
     if (!plan::ntt48_query_candidate(an, bn, false, q.np, q.flat, s.q, q.width > 1 ? q.width : 1).ok()) return false;
     s.q.rows_stored = !s.q.flat;
     if (!plan::ntt48_spectrum_bytes(s.q)) return false;
     s.tier = t;
-    s.bytes = align64((an + bn + 1) * 8) + align64((an + bn) * 8) + align64(an * 8) + align64(s.q.table_bytes) +
+    s.need_pad = a0_room < an || a1_room < an;
+    s.bytes = (s.need_pad ? align64(an * 8) : 0) + align64(s.q.table_bytes) +
               align64(plan::ntt48_spectrum_bytes(s.q)) + s.q.work_bytes + sbn4::algo::max<uint64_t>(s.q.work_alignment, 64) +
               4 * slack;
     return true;
 }
-// The merge so where it runs (true); the account (no exec) quotes it at the slots' shapes and returns false (the
-// products' account follows: a run takes either). A run takes it where the plan at its operands' sizes fits that quote.
-bool merge_shared(ctx &c, const node_value &L, const node_value &R, unsigned need, node_value &out,
-                  const uint64_t *orooms, const merge_slots &S, bool wide) noexcept {
-    if (!c.opt.shared || c.F.kind != recipe::hyper || need != (need_t | need_d)) return false;
-    const plan::slot &s0 = S.s[0], &s1 = S.s[1];   // hyper's T_L D_R, D_L D_R (merge_program_of)
-    shared_plan bound{};
-    if (!shared_of(c, s0.an, s1.an, s0.bn, wide, bound)) return false;
+// Execute (or account) the shared pair r0 = a0 * b, r1 = a1 * b with b's spectrum stored once.
+// In the account (!c.e), quotes at the bound shapes and returns false (caller also accounts the fallback).
+// At runtime, runs directly whenever the actual operands' plan fits the remaining frame and alignment; else false.
+bool run_shared_pair(ctx &c, value &r0, uint64_t r0_room, value &r1, uint64_t r1_room, const value &a0, uint64_t a0_room,
+                     const value &a1, uint64_t a1_room, const value &b, uint64_t b_room) noexcept {
     if (!c.e) {
+        shared_plan bound{};
+        if (!shared_of(c, a0_room, a1_room, b_room, r0_room, r1_room, a0_room, a1_room, true, bound)) return false;
         c.need_scratch(bound.bytes);
+        if (bound.tier == plan::mul_tier::ntt48 && bound.q.width > 1)
+            c.stack = sbn4::algo::max<uint64_t>(c.stack, sbn4::algo::max<uint64_t>(bound.q.stack_bytes, plan::mul_worker_stack_max()));
         return false;
     }
-    const value &TL = L.t, &DL = L.d, &TR = R.t, &DR = R.d;
-    if (!TL.n || !DL.n || !DR.n) return false;
+    if (!a0.n || !a1.n || !b.n) return false;
     shared_plan s{};
-    if (!shared_of(c, TL.n, DL.n, DR.n, wide, s) || s.bytes > bound.bytes) return false;
+    if (!shared_of(c, a0.n, a1.n, b.n, r0_room, r1_room, a0_room, a1_room, false, s)) return false;
+    if (s.bytes > c.e->stack.room()) return false;
+    if (s.tier == plan::mul_tier::ntt48 && s.q.flat && ((uintptr_t(r0.p) & 63) || (uintptr_t(r1.p) & 63))) return false;
     const auto mk = c.save();
-    value p0{};
     if (s.tier == plan::mul_tier::pq16) {
-        p0.p = c.take(TL.n + DR.n + 1);
         const void *tables = plan::spectrum_tables(s.sp, c.e->stack);
         void *spec = c.take((s.sp.spectrum_bytes + 7) / 8);
-        plan::spectrum_forward(s.sp, tables, *c.e, spec, DR.p, DR.n);
-        plan::spectrum_apply(s.sp, tables, *c.e, p0.p, TL.p, TL.n, spec, DR.p, DR.n, plan::spectrum_mode::linear, *c.tu);
-        plan::spectrum_apply(s.sp, tables, *c.e, out.d.p, DL.p, DL.n, spec, DR.p, DR.n, plan::spectrum_mode::linear,
-                             *c.tu);
-        p0.n = TL.n + DR.n, out.d.n = DL.n + DR.n;
-    } else {   // the plan of an = max(T_L, D_L) and bn = D_R limbs: the shorter fresh side zero-padded apart
-        const uint64_t an = s.q.an, bn = s.q.bn, rn = an + bn;
+        plan::spectrum_forward(s.sp, tables, *c.e, spec, b.p, b.n);
+        plan::spectrum_apply(s.sp, tables, *c.e, r0.p, a0.p, a0.n, spec, b.p, b.n, plan::spectrum_mode::linear, *c.tu);
+        plan::spectrum_apply(s.sp, tables, *c.e, r1.p, a1.p, a1.n, spec, b.p, b.n, plan::spectrum_mode::linear, *c.tu);
+    } else {
+        const uint64_t an = s.q.an;
         const team_view tv = s.q.width > 1 ? team_part(c.e->team, 0, s.q.width) : team_view{};
         if (s.q.width > 1) team_wake(tv);   // parked workers come up while the frame is taken (as ntt48_run)
-        p0.p = c.take(rn + 1);
-        limb *rd = c.take(rn), *pad = c.take(an);   // rd: D's product where D's room does not hold it (the quote's)
+        limb *pad = s.need_pad ? c.take(an) : nullptr;
         limb *tb = c.take((s.q.table_bytes + 7) / 8);
         frame tf(tb, s.q.table_bytes);
         const void *tables = plan::ntt48_prepare(s.q, tf, tv);
         void *spec = c.take((plan::ntt48_spectrum_bytes(s.q) + 7) / 8);
         void *work = c.e->stack.take(s.q.work_bytes, sbn4::algo::max<uint64_t>(s.q.work_alignment, 64));
-        auto fresh = [&](const value &v) -> const limb * {
+        auto fresh = [&](const value &v, uint64_t v_room) -> const limb * {
             if (v.n == an) return v.p;
+            if (v_room >= an) {   // pad in place in v's own room (no copy of v.n limbs)
+                const uint64_t z = an - v.n;
+                if (z >= exec_copy_min) exec_zero(*c.e, v.p + v.n, z);
+                else std::memset(v.p + v.n, 0, z * 8);
+                return v.p;
+            }
             if (an - v.n >= exec_copy_min || v.n >= exec_copy_min) {
                 exec_copy(*c.e, pad, v.p, v.n);
                 exec_zero(*c.e, pad + v.n, an - v.n);
@@ -472,39 +505,94 @@ bool merge_shared(ctx &c, const node_value &L, const node_value &R, unsigned nee
             }
             return pad;
         };
-        plan::ntt48_forward(s.q, tables, spec, DR.p, work, tv);
-        plan::ntt48_apply(s.q, tables, p0.p, fresh(TL), spec, work, tv);
-        const bool direct = orooms[1] >= rn && (!s.q.flat || !(uintptr_t(out.d.p) & 63));   // Flat: 64-byte aligned
-        plan::ntt48_apply(s.q, tables, direct ? out.d.p : rd, fresh(DL), spec, work, tv);
-        if (!direct) exec_copy(*c.e, out.d.p, rd, DL.n + DR.n);   // (the product's limbs past D_L + D_R: zero)
-        p0.n = rn;
-        out.d.n = DL.n + DR.n;
+        plan::ntt48_forward(s.q, tables, spec, b.p, work, tv);
+        plan::ntt48_apply(s.q, tables, r0.p, fresh(a0, a0_room), spec, work, tv);
+        plan::ntt48_apply(s.q, tables, r1.p, fresh(a1, a1_room), spec, work, tv);
     }
-    out.d.e2 = DL.e2 + DR.e2, out.d.neg = DL.neg ^ DR.neg;
-    trim(out.d);
-    p0.e2 = TL.e2 + DR.e2, p0.neg = TL.neg ^ DR.neg;
-    trim(p0);
-    add(out.t, p0, TR, c.e);   // T = T_L D_R + T_R (its passes on the team)
+    r0.n = a0.n + b.n, r0.e2 = a0.e2 + b.e2, r0.neg = a0.neg ^ b.neg;
+    trim(r0);
+    r1.n = a1.n + b.n, r1.e2 = a1.e2 + b.e2, r1.neg = a1.neg ^ b.neg;
+    trim(r1);
     c.restore(mk);
     return true;
 }
+// The merge by shared-operand pairs where enabled (hyper: D_R; common: D_R and U_L).
+// In the account (!c.e), accounts the shared path(s) and returns false so the caller also accounts the fallback.
+bool merge_shared(ctx &c, const node_value &L, const node_value &R, unsigned need, node_value &out,
+                  const uint64_t *orooms, const merge_slots &S) noexcept {
+    if (!c.opt.shared) return false;
+    if (c.F.kind == recipe::hyper && need == (need_t | need_d)) {
+        const plan::slot &s0 = S.s[0], &s1 = S.s[1];   // hyper's T_L D_R, D_L D_R
+        const uint64_t r0 = sbn4::algo::max(s0.an, s1.an) + s0.bn + 1;
+        const auto mk = c.save();
+        value p0{};
+        p0.p = c.take(r0);
+        const bool ran = run_shared_pair(c, p0, r0, out.d, orooms[1], L.t, s0.an, L.d, s1.an, R.d, s0.bn);
+        if (ran) add(out.t, p0, R.t, c.e);
+        c.restore(mk);
+        return ran;
+    }
+    if (c.F.kind == recipe::common && (need & (need_t | need_d)) == (need_t | need_d)) {
+        // common: prod[0] = lt*rd, prod[1] = lu*rt, prod[2] = ld*rd, prod[3] = lu*ru
+        const plan::slot &s0 = S.s[0], &s1 = S.s[1], &s2 = S.s[2], &s3 = S.s[3];
+        const bool do_u = (need & need_u) != 0;
+        const uint64_t r0 = sbn4::algo::max(s0.an, s2.an) + s0.bn + 1;
+        if (!c.e) {
+            if (do_u) run_shared_pair(c, out.t, orooms[0], out.u, orooms[2], R.t, s1.bn, R.u, s3.bn, L.u, s1.an);
+            const auto mk = c.save();
+            value p0{};
+            p0.p = c.take(r0);
+            run_shared_pair(c, p0, r0, out.d, orooms[1], L.t, s0.an, L.d, s2.an, R.d, s0.bn);
+            c.need_scratch(plan::slot_room_bytes(s0));   // fallback product(p0) with r0 live
+            c.restore(mk);
+            return false;   // caller accounts fallback products too
+        }
+        // Check quickly if either pair can share before committing to the common shared layout (avoid extra branch cost on tiny nodes)
+        const uint64_t an_dr = sbn4::algo::max(L.t.n, L.d.n), an_ul = do_u ? sbn4::algo::max(R.t.n, R.u.n) : 0;
+        const bool try_dr = L.t.n > 8 && L.d.n > 8 && R.d.n > 8 &&
+                            !plan::mul_inline_s(sbn4::algo::max(an_dr, R.d.n), sbn4::algo::min(an_dr, R.d.n),
+                                                c.tu == &plan::default_tuning() && c.width <= 1);
+        const bool try_ul = do_u && R.t.n > 8 && R.u.n > 8 && L.u.n > 8 &&
+                            !plan::mul_inline_s(sbn4::algo::max(an_ul, L.u.n), sbn4::algo::min(an_ul, L.u.n),
+                                                c.tu == &plan::default_tuning() && c.width <= 1);
+        if (!try_dr && !try_ul) return false;
+        // Pair 2 (U_L shared): out.t = U_L * T_R, and out.u = U_L * U_R (if needed)
+        if (!try_ul || !run_shared_pair(c, out.t, orooms[0], out.u, orooms[2], R.t, s1.bn, R.u, s3.bn, L.u, s1.an)) {
+            product(c, out.t, orooms[0], L.u, R.t, s1);
+            if (do_u) product(c, out.u, orooms[2], L.u, R.u, s3);
+        }
+        // Pair 1 (D_R shared): p0 = T_L * D_R, out.d = D_L * D_R; then out.t += p0
+        const auto mk = c.save();
+        value p0{};
+        p0.p = c.take(r0);
+        const bool dr_ran = try_dr && run_shared_pair(c, p0, r0, out.d, orooms[1], L.t, s0.an, L.d, s2.an, R.d, s0.bn);
+        if (!dr_ran) product(c, p0, r0, L.t, R.d, s0);
+        add_into(out.t, p0, c.e);
+        SBN4_INVARIANT(out.t.n <= orooms[0], "series: a sum within its room");
+        c.restore(mk);
+        if (!dr_ran) product(c, out.d, orooms[1], L.d, R.d, s2);
+        return true;
+    }
+    return false;
+}
 // out (need) = L o R for L = [a, mid), R = [mid, b): out's rooms orooms (limbs), the products at the slots S
 // fused: may run on one transform (a leaf batch's merges, one-term right children, never do: by structure, not size)
-// wide: out's D room is the engine's own (store_room's: merge_shared's NTT48 products write D there)
+// wide: out's D room is the engine's own (store_room's)
 void merge(ctx &c, const node_value &L, const node_value &R, uint64_t a, uint64_t mid, uint64_t b, unsigned need,
            node_value &out, const uint64_t *orooms, const merge_slots &S, bool fused, bool wide) noexcept {
+    (void)wide;
     const merge_program &m = c.prog;
     const uint64_t len_r = b - mid;
     if (!fused) {
     } else if (c.e) {
         if (merge_fused(c, L, R, a, mid, b, need, out)) return;
-        if (merge_shared(c, L, R, need, out, orooms, S, wide)) return;
+        if (merge_shared(c, L, R, need, out, orooms, S)) return;
     } else {   // the account: the fused merge, the shared one and the products all (a run falls back on a zero operand)
         const auto mk = c.save();
         node_value o2 = out;
         merge_fused(c, L, R, a, mid, b, need, o2);
         c.restore(mk);
-        merge_shared(c, L, R, need, o2, orooms, S, wide);
+        merge_shared(c, L, R, need, o2, orooms, S);
     }
     value *outs[3] = {&out.t, &out.d, &out.u};
     for (unsigned x = 0; x < 3; ++x) {

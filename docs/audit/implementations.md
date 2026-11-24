@@ -3,7 +3,7 @@
 src/ 下每个源文件恰好属于 config/families.json 的一个家族；每个家族写明它按函数、按级有哪些实现，并点出同一函数的
 第二份实现（现在没有）。新文件不归类，构建就失败。
 
-21 个家族，357 个文件。
+21 个家族，359 个文件。
 
 ## infrastructure（21 个文件）
 
@@ -101,11 +101,11 @@ Word number theory (Montgomery arithmetic, Miller-Rabin, modular inverse and squ
 
 `nt/avx512/lanes.hpp`, `nt/avx512/sieve.hpp`, `nt/avx512/trial.hpp`, `nt/backend.hpp`, `nt/buckets.hpp`, `nt/ecm_lanes.hpp`, `nt/factor.hpp`, `nt/factor_tune.hpp`, `nt/factor_word.cpp`, `nt/gen/ecm_tables.hpp`, `nt/gen/sieve_wheel.hpp`, `nt/hrr.cpp`, `nt/hrr.hpp`, `nt/lane_moduli.hpp`, `nt/lanes.hpp`, `nt/poly_sieve.cpp`, `nt/poly_sieve.hpp`, `nt/prime_lanes.hpp`, `nt/prime_sieve.cpp`, `nt/prime_sieve.hpp`, `nt/prime_word.cpp`, `nt/word.cpp`, `nt/word.hpp`
 
-## binary splitting and constants（52 个文件）
+## binary splitting and constants（54 个文件）
 
 The series engine (trees, leaves, exact leaf batches, cancellation), the constants catalog (pi, e, log 2, zeta 3, Catalan, gamma, log n), the exp and trig bases.
 
-`series/basis_lattice.hpp`, `series/cancel/avx512/vectors.cpp`, `series/cancel/cancel.cpp`, `series/cancel/cancel.hpp`, `series/catalog.cpp`, `series/catalog.hpp`, `series/chain.cpp`, `series/constant.cpp`, `series/constant.hpp`, `series/engine.hpp`, `series/engine/account.cpp`, `series/engine/internal.hpp`, `series/engine/limited.cpp`, `series/engine/merge.cpp`, `series/engine/product.cpp`, `series/engine/serial.cpp`, `series/engine/tree.cpp`, `series/engine/values.cpp`, `series/exp_basis.cpp`, `series/exp_basis.hpp`, `series/facts.cpp`, `series/facts.hpp`, `series/gen/constant_tables.hpp`, `series/gen/exp_basis_pairs.hpp`, `series/gen/log_relations.hpp`, `series/harmonic.cpp`, `series/harmonic.hpp`, `series/harmonic_chain.inc`, `series/harmonic_fork.inc`, `series/harmonic_lcm.inc`, `series/harmonic_leaf.inc`, `series/harmonic_merge.inc`, `series/harmonic_pair.inc`, `series/leaf/avx512/diff.hpp`, `series/leaf/backend.hpp`, `series/leaf/batch.cpp`, `series/leaf/diff.cpp`, `series/leaf/diff.hpp`, `series/leaf/exact.cpp`, `series/leaf/exact.hpp`, `series/leaf/values.cpp`, `series/leaf/values.hpp`, `series/leaf/words.cpp`, `series/logn.cpp`, `series/logn.hpp`, `series/merge.hpp`, `series/ops.hpp`, `series/plan.cpp`, `series/plan.hpp`, `series/term.hpp`, `series/trig_basis.cpp`, `series/trig_basis.hpp`
+`series/basis_lattice.hpp`, `series/cancel/avx512/vectors.cpp`, `series/cancel/cancel.cpp`, `series/cancel/cancel.hpp`, `series/cancel/factored.cpp`, `series/cancel/factored.hpp`, `series/catalog.cpp`, `series/catalog.hpp`, `series/chain.cpp`, `series/constant.cpp`, `series/constant.hpp`, `series/engine.hpp`, `series/engine/account.cpp`, `series/engine/internal.hpp`, `series/engine/limited.cpp`, `series/engine/merge.cpp`, `series/engine/product.cpp`, `series/engine/serial.cpp`, `series/engine/tree.cpp`, `series/engine/values.cpp`, `series/exp_basis.cpp`, `series/exp_basis.hpp`, `series/facts.cpp`, `series/facts.hpp`, `series/gen/constant_tables.hpp`, `series/gen/exp_basis_pairs.hpp`, `series/gen/log_relations.hpp`, `series/harmonic.cpp`, `series/harmonic.hpp`, `series/harmonic_chain.inc`, `series/harmonic_fork.inc`, `series/harmonic_lcm.inc`, `series/harmonic_leaf.inc`, `series/harmonic_merge.inc`, `series/harmonic_pair.inc`, `series/leaf/avx512/diff.hpp`, `series/leaf/backend.hpp`, `series/leaf/batch.cpp`, `series/leaf/diff.cpp`, `series/leaf/diff.hpp`, `series/leaf/exact.cpp`, `series/leaf/exact.hpp`, `series/leaf/values.cpp`, `series/leaf/values.hpp`, `series/leaf/words.cpp`, `series/logn.cpp`, `series/logn.hpp`, `series/merge.hpp`, `series/ops.hpp`, `series/plan.cpp`, `series/plan.hpp`, `series/term.hpp`, `series/trig_basis.cpp`, `series/trig_basis.hpp`
 
 ## balls（4 个文件）
 

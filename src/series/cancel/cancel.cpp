@@ -15,6 +15,26 @@ using u128 = unsigned __int128;
 
 constexpr uint64_t align64(uint64_t n) noexcept { return (n + 63) & ~uint64_t(63); }
 
+// First cancel_lanes odd primes at compile time so cancel_query avoids repeated primality tests per block.
+struct small_odd_primes {
+    uint16_t p[cancel_lanes];
+};
+constexpr small_odd_primes make_small_odd_primes() noexcept {
+    small_odd_primes t{};
+    unsigned n = 0;
+    for (uint32_t q = 3; n < cancel_lanes; q += 2) {
+        bool prime = true;
+        for (uint32_t d = 3; d * d <= q; d += 2)
+            if (q % d == 0) {
+                prime = false;
+                break;
+            }
+        if (prime) t.p[n++] = uint16_t(q);
+    }
+    return t;
+}
+constexpr small_odd_primes odd_primes = make_small_odd_primes();
+
 // The progressions in order, lane by lane: each form's prime powers p^t up to the cap and its largest value, a side's
 // powers taken while the lane's exponent a term (the constant's included) stays within a row's byte: fn(form, m,
 // power, side). Past it the higher powers are left out (an under-count). (The vectors add with saturation: a clamped
@@ -97,8 +117,7 @@ bool cancel_query(const series_facts &F, uint64_t k0, uint64_t k1, uint32_t span
         if (t.R.c[i].p != 2 && !t.R.c[i].unfactored) add(t.R.c[i].p);
     nconst = nc;
     const uint32_t most = 64 * vectors;   // all narrow
-    for (uint64_t q = 3; nc < most && q <= p.bound; q += 2)
-        if (q != 2 && nt::is_prime(q)) add(q);
+    for (uint32_t idx = 0; nc < most && idx < cancel_lanes && odd_primes.p[idx] <= p.bound; ++idx) add(odd_primes.p[idx]);
     if (!nc) return false;
     // wide: the constants and the primes whose expected exponent sum over a node's rows reaches cancel_wide_sum (a
     // prefix: it falls with p); groups of 32 wide and 64 narrow lanes within cancel_max_vectors
@@ -174,10 +193,22 @@ void cancel_rows(cancel_feed *f, uint32_t n, uint8_t *eq, uint8_t *er) noexcept 
     const cancel_prog *g = f->prog;
     uint32_t *next = f->next;
     for (uint32_t i = 0; i < p.progressions; ++i) {
-        uint8_t *base = (g[i].side ? er : eq) + g[i].lane;
-        const uint32_t m = g[i].m, power = g[i].power;
         uint32_t j = next[i];
-        for (; j < n; j += m) base[size_t(j) * L] = uint8_t(base[size_t(j) * L] + power);
+        if (j >= n) {
+            next[i] = j - n;
+            continue;
+        }
+        const cancel_prog pr = g[i];
+        uint8_t *base = (pr.side ? er : eq) + pr.lane;
+        const uint32_t m = pr.m;
+        const uint8_t power = pr.power;
+        uint8_t *ptr = base + size_t(j) * L;
+        const size_t step = size_t(m) * L;
+        do {
+            *ptr = uint8_t(*ptr + power);
+            j += m;
+            ptr += step;
+        } while (j < n);
         next[i] = j - n;
     }
     f->pos += n;

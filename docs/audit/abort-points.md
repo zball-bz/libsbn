@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 291，precondition 345，trap 10，123 个文件。
+合计：invariant 309，precondition 348，trap 10，124 个文件。
 
 ## src/api/fp.hpp
 
@@ -397,13 +397,17 @@
 
 ## src/plan/div.cpp
 
+- invariant: div blocks pair: the fp inverse within the plan's quote
 - invariant: div blocks: the fp inverse within the plan's quote
 - invariant: div halves: the fp division within the plan's quote
 - invariant: div single: the fp division within the plan's quote
 - precondition: div execute: normalized operands
 - precondition: div execute: q and r overlap neither each other nor a, b
 - precondition: div execute: r for the remainder
+- precondition: div pair query: na0, na1 >= nb >= 1
 - precondition: div query: na >= nb >= 1
+- precondition: divexact pair: lengths match plan
+- precondition: divexact pair: normalized operands
 - precondition: fdiv_residue: na >= nb >= 1, b's top limb nonzero
 - precondition: fdiv_residue: q and r overlap neither each other nor a, b
 - precondition: fdiv_residue: r for the remainder
@@ -748,6 +752,7 @@
 - invariant: radix format: a node's middle product planned with the shape
 - invariant: radix format: a part's width among the tree's
 - invariant: radix format: a seam within the error budget
+- invariant: radix format: spectrum power sizes are distinct
 - invariant: radix format: the dividend within its room
 - invariant: radix format: the integer root's division within the quote
 - invariant: radix format: the integer root's operands within the quote
@@ -837,6 +842,20 @@
 - precondition: cancel_open: a start within the plan's terms
 - precondition: cancel_rows: a run within the plan's
 
+## src/series/cancel/factored.cpp
+
+- invariant: factored divexact: odd g
+- invariant: factored divexact: u, d >= g
+- invariant: factored divexact: v >= g
+- invariant: factored prog: big g_local divides leaf U and D
+- invariant: factored prog: fd_cap med
+- invariant: factored prog: fd_cap small
+- invariant: factored prog: fu_cap med
+- invariant: factored prog: fu_cap small
+- invariant: factored prog: g_local divides leaf U and D
+- invariant: factored prog: superblock slot_hit_cap
+- invariant: factored: subtract g <= a
+
 ## src/series/chain.cpp
 
 - invariant: series_chain: the recipe's tail merge
@@ -872,14 +891,15 @@
 - invariant: series: a product within its frame
 - invariant: series: a product's operands within their bounds and rooms
 - invariant: series: an assignment within its room
+- invariant: series: borrowed handles are never compacted
 - invariant: series: handles released in the reverse order of their making
 - invariant: series: the last handle made compacts
-- invariant: series: the resident backend's handles
+- invariant: series: the resident backend's handles (×2)
 
 ## src/series/engine/merge.cpp
 
 - invariant: series: a merge's operands within their plan-time bounds
-- invariant: series: a sum within its room
+- invariant: series: a sum within its room (×2)
 
 ## src/series/engine/product.cpp
 
@@ -887,6 +907,8 @@
 
 ## src/series/engine/serial.cpp
 
+- invariant: factored divexact: parent fd_cap
+- invariant: factored divexact: parent fu_cap
 - invariant: series: a recorded subtree's levels
 - invariant: series: a serial subtree's levels
 

@@ -56,24 +56,55 @@ void times(value &v, int64_t c) noexcept {
     if (carry) v.p[v.n++] = carry;
 }
 
-// The fp operations' frames at the shapes execution can meet (their quotes; inline k: none)
-uint64_t div_frame(int64_t k, int64_t nb, unsigned threads) noexcept {
-    uint64_t f = 0;
+// Sub-budget helper: 0 means unlimited; otherwise at least 1 byte (since 0 would disable the budget).
+constexpr uint64_t sub_budget(uint64_t limit, uint64_t used) noexcept {
+    return !limit ? 0 : (limit > used ? limit - used : 1);
+}
+
+// The fp operations' frames at the shapes execution can meet (their quotes; inline k: none).
+// When budget > 0, passes budget to the fp query so NTT48 lean steps activate, and reports insufficient if any shape fails.
+status div_frame_b(int64_t k, int64_t nb, unsigned threads, uint64_t budget, uint64_t &out_f) noexcept {
+    out_f = 0;
+    uint64_t need = 0;
+    bool fail = false;
     for (int64_t kk = sbn4::algo::max<int64_t>(k - 2, 1); kk <= k; ++kk)
         for (int64_t b : {nb, kk + 2, (kk + 2) / 2, int64_t(3)}) {
             if (kk <= plan::fp_inline_max || b < 1) continue;
             plan::fp_plan q{};
-            if (plan::fp_div_query(kk, b, plan::mul_limits{0, threads}, q).ok()) f = sbn4::algo::max(f, q.frame_bytes);
+            const status s = plan::fp_div_query(kk, b, plan::mul_limits{budget, threads}, q);
+            if (s.ok()) out_f = sbn4::algo::max(out_f, q.frame_bytes);
+            else if (s.c == code::insufficient) fail = true, need = sbn4::algo::max(need, s.needed);
         }
+    if (fail) return insufficient(sbn4::algo::max(out_f, need), budget);
+    return ok_status();
+}
+status rsqrt_frame_b(int64_t k, unsigned threads, uint64_t budget, uint64_t &out_f) noexcept {
+    out_f = 0;
+    if (k <= plan::fp_inline_max) return ok_status();
+    plan::fp_plan q{};
+    const status s = plan::fp_rsqrt_query(k, 1, plan::mul_limits{budget, threads}, q);
+    if (s.ok()) { out_f = q.frame_bytes; return ok_status(); }
+    if (s.c == code::insufficient) return s;
+    return ok_status();
+}
+status mul_frame_b(const fp::mulshape &s, unsigned threads, uint64_t budget, uint64_t &out_f) noexcept {
+    out_f = 0;
+    if (s.k <= plan::fp_inline_max) return ok_status();
+    plan::fp_plan q{};
+    const status st = plan::fp_mul_query(s, false, plan::mul_limits{budget, threads}, q);
+    if (st.ok()) { out_f = q.frame_bytes; return ok_status(); }
+    if (st.c == code::insufficient) return st;
+    return ok_status();
+}
+uint64_t div_frame(int64_t k, int64_t nb, unsigned threads) noexcept {
+    uint64_t f = 0;
+    (void)div_frame_b(k, nb, threads, 0, f);
     return f;
 }
-uint64_t rsqrt_frame(int64_t k, unsigned threads) noexcept {
-    plan::fp_plan q{};
-    return k > plan::fp_inline_max && plan::fp_rsqrt_query(k, 1, plan::mul_limits{0, threads}, q).ok() ? q.frame_bytes : 0;
-}
 uint64_t mul_frame(const fp::mulshape &s, unsigned threads) noexcept {
-    plan::fp_plan q{};
-    return s.k > plan::fp_inline_max && plan::fp_mul_query(s, false, plan::mul_limits{0, threads}, q).ok() ? q.frame_bytes : 0;
+    uint64_t f = 0;
+    (void)mul_frame_b(s, threads, 0, f);
+    return f;
 }
 
 // the exponent of two the binary recipe's sum carries: S = 2^scale N / D
@@ -417,7 +448,7 @@ status constant_query(const constant_formula &f, int64_t leps, const series_limi
     p.scale = f.scale, p.root = f.root, p.threads = sbn4::algo::max(lim.threads, 1u);
     sbn4::algo::copy(f.coeff, f.coeff + constant_max_components, p.coeff);
     series_limits sl = lim;
-    sl.memory_bytes = 0;   // the whole quote is checked below
+    sl.memory_bytes = 0;
     uint64_t frame = 0, stack = 0;
     if (f.kind == terminal::ratio) {
         // each component: its series and its division 2^(leps - 1 - L) each (n 2^(leps - L) <= 2^leps, L = ceil log2 n)
@@ -425,43 +456,64 @@ status constant_query(const constant_formula &f, int64_t leps, const series_limi
         while ((1u << L) < f.n) ++L;
         const int64_t dleps = leps - 1 - int64_t(L), g = grid_of(dleps);
         p.op_leps[0] = dleps;
+        series_facts Fs[constant_max_components];
+        double comp_bits[constant_max_components];
+        int64_t comp_k[constant_max_components];
         int64_t etop = 1;   // the sum's (the offset's limb included)
-        uint64_t comp_frame = 0;
         for (unsigned i = 0; i < f.n; ++i) {
-            series_facts F{};
-            if (const status s = series_analyze(f.term[i], F); !s.ok()) return s;
+            if (const status s = series_analyze(f.term[i], Fs[i]); !s.ok()) return s;
             const double lc = std::log2(double(std::abs(f.coeff[i]))) - std::log2(double(f.divisor));
-            const double bits = double(-leps) + 1 + L + lc;
-            // |q_i| <= |c_i| / divisor sum |term_k|: its top limb (a sum of growing terms can be large: gamma.md 3;
-            // refused before its series is planned)
-            const double lq = lc + series_abs_tail_log2(F, F.term.begin);
+            comp_bits[i] = double(-leps) + 1 + L + lc;
+            const double lq = lc + series_abs_tail_log2(Fs[i], Fs[i].term.begin);
             if (!(lq < 0x1p40)) return unsupported(constant_limit_magnitude);
-            if (const status s = series_query(F, bits, sl, sw, p.comp[i]); !s.ok()) return s;
-            const series_plan &c = p.comp[i];
-            const int64_t et = int64_t(std::floor(lq / 64)) + 2, k = et - g;
+            const int64_t et = int64_t(std::floor(lq / 64)) + 2;
+            comp_k[i] = et - g;
             etop = sbn4::algo::max(etop, et);
-            p.room[0] = sbn4::algo::max(p.room[0], k + 2);
-            const uint64_t rooms = take_bytes(int64_t(c.n_room) + 3) + take_bytes(int64_t(c.d_room) + 3);
-            const uint64_t div = take_bytes(k + 2) + div_frame(k, int64_t(c.d_room) + 2, p.threads);
-            comp_frame = sbn4::algo::max(comp_frame, rooms + sbn4::algo::max(c.frame_bytes, div));
-            stack = sbn4::algo::max(stack, c.worker_stack_bytes);
+            p.room[0] = sbn4::algo::max(p.room[0], comp_k[i] + 2);
         }
         p.room[1] = etop + 2 - g;   // a sum: its top and a carry above the components' grid
         p.limbs = p.room[1] + 1;
-        frame = (f.n == 1 ? 0 : 2 * take_bytes(p.room[1])) + comp_frame;   // one component: no sums (execute)
+        const uint64_t kept = f.n == 1 ? 0 : 2 * take_bytes(p.room[1]);
+        uint64_t comp_frame = 0, min_need = 0;
+        bool mem_fail = false;
+        for (unsigned i = 0; i < f.n; ++i) {
+            const int64_t k = comp_k[i];
+            sl.memory_bytes = mem_fail ? 1 : sub_budget(lim.memory_bytes, kept + 128);
+            status s = series_query(Fs[i], comp_bits[i], sl, sw, p.comp[i]);
+            if (!s.ok() && s.c != code::insufficient) return s;
+            uint64_t rooms = take_bytes(int64_t(p.comp[i].n_room) + 3) + take_bytes(int64_t(p.comp[i].d_room) + 3);
+            for (unsigned retry = 0; retry < 2 && s.ok() && lim.memory_bytes && !mem_fail &&
+                                     kept + rooms + p.comp[i].frame_bytes + 128 > lim.memory_bytes; ++retry) {
+                sl.memory_bytes = sub_budget(lim.memory_bytes, kept + rooms + 128);
+                s = series_query(Fs[i], comp_bits[i], sl, sw, p.comp[i]);
+                if (!s.ok() && s.c != code::insufficient) return s;
+                rooms = take_bytes(int64_t(p.comp[i].n_room) + 3) + take_bytes(int64_t(p.comp[i].d_room) + 3);
+            }
+            const series_plan &c = p.comp[i];
+            uint64_t s_frame = s.ok() ? c.frame_bytes : s.needed;
+            if (s.c == code::insufficient) mem_fail = true;
+            const uint64_t q_hold = f.n == 1 ? 0 : take_bytes(k + 2);
+            uint64_t df = 0;
+            const status ds = div_frame_b(k, int64_t(c.d_room) + 2, p.threads,
+                                          mem_fail ? 1 : sub_budget(lim.memory_bytes, kept + rooms + q_hold + 128), df);
+            if (!ds.ok() && ds.c != code::insufficient) return ds;
+            if (ds.c == code::insufficient) mem_fail = true, df = ds.needed;
+            const uint64_t div = f.n == 1 ? sbn4::algo::max(take_bytes(k + 2), df) : q_hold + df;
+            const uint64_t cf = rooms + sbn4::algo::max(s_frame, div);
+            comp_frame = sbn4::algo::max(comp_frame, cf);
+            min_need = sbn4::algo::max(min_need, kept + cf + 128);
+            stack = sbn4::algo::max(stack, c.worker_stack_bytes);
+        }
+        if (mem_fail) return insufficient(min_need, lim.memory_bytes);
+        frame = kept + comp_frame;   // one component: no sums (execute)
     } else {
-        // pi = C R rsqrt(R) D / N: the series, rsqrt, the division q = D / N and r = q y each 2^(leps - 2), weighted by
-        // their effect on the value v (v / S, v sqrt(R), v S = C sqrt(R), C R)
+        // pi = C R rsqrt(R) D / N: series + q = D / N into z first (N, D rewound), then y = rsqrt(R) and r = q y
         const double lv = f.log2_value, lr = 0.5 * std::log2(double(f.root)), lc = std::log2(double(f.scale));
         const double bits = double(-leps) + 2 + 2 * lv - (lc + lr);
         // y and q two limbs past r's grid besides: r = q y is then the high product (k limbs at its grid L2)
         p.op_leps[2] = leps - 2 - int64_t(std::ceil(lc + 2 * lr));                                // r (C R)
         p.op_leps[0] = sbn4::algo::min(leps - 2 - int64_t(std::ceil(lv + lr)), p.op_leps[2] - 128);    // rsqrt
         p.op_leps[1] = sbn4::algo::min(leps - 2 - int64_t(std::ceil(lc + lr)), p.op_leps[2] - 128);    // q
-        series_facts F{};
-        if (const status s = series_analyze(f.term[0], F); !s.ok()) return s;
-        if (const status s = series_query(F, bits, sl, sw, p.comp[0]); !s.ok()) return s;
-        const series_plan &c = p.comp[0];
         const limb rl = limb(f.root);
         const fx x{&rl, 1, 1};
         const int64_t ky = fp::rsqrt_need(x, p.op_leps[0]);
@@ -471,10 +523,41 @@ status constant_query(const constant_formula &f, int64_t leps, const series_limi
         const int64_t kr = ms.k <= 0 ? 1 : ms.full ? ms.ka + ms.kb : ms.k;
         p.room[0] = ky + 1, p.room[1] = kq + 2, p.room[2] = kr + 2;
         p.limbs = sbn4::algo::max(p.room[1], p.room[2] + 1);
-        const uint64_t rooms = take_bytes(int64_t(c.n_room) + 3) + take_bytes(int64_t(c.d_room) + 3);
-        const uint64_t series_part = rooms + sbn4::algo::max(c.frame_bytes, div_frame(kq, int64_t(c.n_room) + 2, p.threads));
-        frame = take_bytes(p.room[0]) + sbn4::algo::max({rsqrt_frame(ky, p.threads), series_part,
-                                                  take_bytes(p.room[2]) + mul_frame(ms, p.threads)});
+        series_facts F{};
+        if (const status s = series_analyze(f.term[0], F); !s.ok()) return s;
+        bool mem_fail = false;
+        sl.memory_bytes = sub_budget(lim.memory_bytes, 128);
+        status s = series_query(F, bits, sl, sw, p.comp[0]);
+        if (!s.ok() && s.c != code::insufficient) return s;
+        uint64_t rooms = take_bytes(int64_t(p.comp[0].n_room) + 3) + take_bytes(int64_t(p.comp[0].d_room) + 3);
+        for (unsigned retry = 0; retry < 2 && s.ok() && lim.memory_bytes &&
+                                 rooms + p.comp[0].frame_bytes + 128 > lim.memory_bytes; ++retry) {
+            sl.memory_bytes = sub_budget(lim.memory_bytes, rooms + 128);
+            s = series_query(F, bits, sl, sw, p.comp[0]);
+            if (!s.ok() && s.c != code::insufficient) return s;
+            rooms = take_bytes(int64_t(p.comp[0].n_room) + 3) + take_bytes(int64_t(p.comp[0].d_room) + 3);
+        }
+        const series_plan &c = p.comp[0];
+        uint64_t s_frame = s.ok() ? c.frame_bytes : s.needed;
+        if (s.c == code::insufficient) mem_fail = true;
+        uint64_t df = 0, rsqf = 0, mulf = 0;
+        const status ds = div_frame_b(kq, int64_t(c.n_room) + 2, p.threads,
+                                      mem_fail ? 1 : sub_budget(lim.memory_bytes, rooms + 128), df);
+        if (!ds.ok() && ds.c != code::insufficient) return ds;
+        if (ds.c == code::insufficient) mem_fail = true, df = ds.needed;
+        const uint64_t y_bytes = take_bytes(p.room[0]), r_bytes = take_bytes(p.room[2]);
+        const status rs = rsqrt_frame_b(ky, p.threads,
+                                        mem_fail ? 1 : sub_budget(lim.memory_bytes, y_bytes + 128), rsqf);
+        if (!rs.ok() && rs.c != code::insufficient) return rs;
+        if (rs.c == code::insufficient) mem_fail = true, rsqf = rs.needed;
+        const status ms_st = mul_frame_b(ms, p.threads,
+                                         mem_fail ? 1 : sub_budget(lim.memory_bytes, y_bytes + r_bytes + 128), mulf);
+        if (!ms_st.ok() && ms_st.c != code::insufficient) return ms_st;
+        if (ms_st.c == code::insufficient) mem_fail = true, mulf = ms_st.needed;
+        const uint64_t series_part = rooms + sbn4::algo::max(s_frame, df);
+        const uint64_t root_part = y_bytes + sbn4::algo::max(rsqf, r_bytes + mulf);
+        frame = sbn4::algo::max(series_part, root_part);
+        if (mem_fail) return insufficient(frame + 128, lim.memory_bytes);
         stack = c.worker_stack_bytes;
     }
     p.frame_bytes = frame + 128, p.worker_stack_bytes = stack;
@@ -561,12 +644,7 @@ fxr constant_execute(const constant_plan &p, const exec &e, limb *z) noexcept {
         std::memcpy(z, sum.d, size_t(fp::len(sum.ns)) * 8);
         return fxr{sum.e, sum.ns};
     }
-    // pi: y = rsqrt(R), q = D / N into z, r = q y, z = C R r
-    const limb rl = limb(p.root);
-    const fx x{&rl, 1, 1};
-    limb *y = take(p.room[0]);
-    fxr yr{};
-    SBN4_INVARIANT(fp::rsqrt(e, yr, y, x, p.op_leps[0]).ok(), "constant: rsqrt within its quote");
+    // pi: q = D / N into z first (N, D rewound before rsqrt), then y = rsqrt(R), r = q y, z = C R r
     fxr qr{};
     {
         const auto mk = e.stack.save();
@@ -578,6 +656,11 @@ fxr constant_execute(const constant_plan &p, const exec &e, limb *z) noexcept {
                        "constant: the division within its quote");
         e.stack.rewind(mk);
     }
+    const limb rl = limb(p.root);
+    const fx x{&rl, 1, 1};
+    limb *y = take(p.room[0]);
+    fxr yr{};
+    SBN4_INVARIANT(fp::rsqrt(e, yr, y, x, p.op_leps[0]).ok(), "constant: rsqrt within its quote");
     limb *r = take(p.room[2]);
     fxr rr{};
     SBN4_INVARIANT(fp::mul(e, rr, r, fx{z, qr.e, qr.ns}, fx{y, yr.e, yr.ns}, p.op_leps[2]).ok() &&
@@ -666,9 +749,27 @@ status constant_digits_query(const constant_formula &f, uint64_t digits, const s
     d.layout = {}, d.frame_bytes = 0, d.fmt_on = 0;   // (the value's plan: constant_query resets its head)
     d.digits = digits;
     const int64_t leps = -int64_t(std::ceil(double(digits) * 3.3219280948873623)) - digits_guard_bits;
-    series_limits vl = lim;
-    vl.memory_bytes = 0;
-    if (const status s = constant_query(f, leps, vl, sw, d.value); !s.ok()) return s;
+    status s = constant_query(f, leps, lim, sw, d.value);
+    if (!s.ok() && s.c != code::insufficient) return s;
+    const int64_t g = result_grid(d.value), top = result_top(d.value), t = sbn4::algo::max<int64_t>(0, leps - 64 * g);
+    const int64_t mlimbs = sbn4::algo::max<int64_t>(d.value.limbs, int64_t(digits_shape(d, g, t + 1, top).limbs)) + 2;
+    const uint64_t z_hold = take_bytes(mlimbs) + 128;
+    if (s.ok() && lim.memory_bytes && z_hold + d.value.frame_bytes > lim.memory_bytes) {
+        series_limits vl = lim;
+        vl.memory_bytes = sub_budget(lim.memory_bytes, z_hold);
+        s = constant_query(f, leps, vl, sw, d.value);
+        if (!s.ok() && s.c != code::insufficient) return s;
+    }
+    if (s.c == code::insufficient) {
+        uint64_t fmt_min = 0;
+        for (int64_t j : {t + 1, t + 2, t + 8, t + 64, t + 128}) {
+            plan::format_plan fp_{};
+            const status fs = plan::format_query(digits_shape(d, g, j, top), ascii_digits, plan::mul_limits{1, d.value.threads}, fp_);
+            if (fs.ok()) fmt_min = sbn4::algo::max(fmt_min, fp_.frame_bytes);
+            else if (fs.c == code::insufficient) fmt_min = sbn4::algo::max(fmt_min, fs.needed);
+        }
+        return insufficient(z_hold + sbn4::algo::max(s.needed, fmt_min), lim.memory_bytes);
+    }
     return digits_layout(d, lim);
 }
 
@@ -677,6 +778,9 @@ status digits_layout(digits_plan &d, const series_limits &lim) noexcept {
     const int64_t g = result_grid(d.value), top = result_top(d.value), t = sbn4::algo::max<int64_t>(0, leps - 64 * g);
     d.layout = plan::format_layout_of(digits_shape(d, g, t + 1, top));
     d.fmt_on = 0, d.fmt_cut = 0;
+    const int64_t mlimbs = sbn4::algo::max<int64_t>(d.value.limbs, int64_t(digits_shape(d, g, t + 1, top).limbs)) + 2;
+    const uint64_t z_hold = take_bytes(mlimbs) + 128;
+    const uint64_t sub = sub_budget(lim.memory_bytes, z_hold);
     if (d.value.kind == terminal::table) {   // the value known now: its cut and that one shape's plan (the run's)
         limb z[gen::constant_table_limbs + 8] = {};
         const gen::constant_table &tb = *table_of(d.value.id);
@@ -684,23 +788,26 @@ status digits_layout(digits_plan &d, const series_limits &lim) noexcept {
         std::memcpy(z, tb.frac + (L + g), size_t(-g) * 8);
         if (tb.units) z[-g] = tb.units;
         const int64_t j = enclosure_cut(z, uint64_t(n), t);
-        if (const status s = plan::format_query(digits_shape(d, g, j, top), ascii_digits, plan::mul_limits{0, d.value.threads}, d.fmt);
-            !s.ok())
+        if (const status s = plan::format_query(digits_shape(d, g, j, top), ascii_digits, plan::mul_limits{sub, d.value.threads}, d.fmt);
+            !s.ok()) {
+            if (s.c == code::insufficient) return insufficient(z_hold + sbn4::algo::max(d.value.frame_bytes, s.needed), lim.memory_bytes);
             return s;
+        }
         d.fmt_on = 1, d.fmt_cut = j;
-        const int64_t mlimbs = sbn4::algo::max<int64_t>(d.value.limbs, int64_t(digits_shape(d, g, t + 1, top).limbs)) + 2;
-        d.frame_bytes = take_bytes(mlimbs) + sbn4::algo::max(d.value.frame_bytes, d.fmt.frame_bytes) + 128;
+        d.frame_bytes = z_hold + sbn4::algo::max(d.value.frame_bytes, d.fmt.frame_bytes);
         if (lim.memory_bytes && d.frame_bytes > lim.memory_bytes) return insufficient(d.frame_bytes, lim.memory_bytes);
         return ok_status();
     }
-    uint64_t fmt = 0;
+    uint64_t fmt = 0, fmt_need = 0;
+    bool fmt_fail = false;
     for (int64_t j : {t + 1, t + 2, t + 8, t + 64, t + 128}) {
         plan::format_plan fp_{};
-        if (plan::format_query(digits_shape(d, g, j, top), ascii_digits, plan::mul_limits{0, d.value.threads}, fp_).ok())
-            fmt = sbn4::algo::max(fmt, fp_.frame_bytes);
+        const status s = plan::format_query(digits_shape(d, g, j, top), ascii_digits, plan::mul_limits{sub, d.value.threads}, fp_);
+        if (s.ok()) fmt = sbn4::algo::max(fmt, fp_.frame_bytes);
+        else if (s.c == code::insufficient) fmt_fail = true, fmt_need = sbn4::algo::max(fmt_need, s.needed);
     }
-    const int64_t mlimbs = sbn4::algo::max<int64_t>(d.value.limbs, int64_t(digits_shape(d, g, t + 1, top).limbs)) + 2;
-    d.frame_bytes = take_bytes(mlimbs) + sbn4::algo::max(d.value.frame_bytes, fmt) + 128;
+    if (fmt_fail) return insufficient(z_hold + sbn4::algo::max(d.value.frame_bytes, sbn4::algo::max(fmt, fmt_need)), lim.memory_bytes);
+    d.frame_bytes = z_hold + sbn4::algo::max(d.value.frame_bytes, fmt);
     if (lim.memory_bytes && d.frame_bytes > lim.memory_bytes) return insufficient(d.frame_bytes, lim.memory_bytes);
     return ok_status();
 }

@@ -14,25 +14,34 @@ struct resident {
         limb *base;
         uint64_t room;
         ctx::mark mk;
+        bool borrowed;
     };
     slot s[32];
     unsigned count = 0;
 
     explicit resident(ctx &cc) noexcept : c(cc), s{} {}
     static resident &of(void *p) noexcept { return *static_cast<resident *>(p); }
+    series_handle bind(limb *base, uint64_t room) noexcept {
+        SBN4_INVARIANT(count < 32, "series: the resident backend's handles");
+        slot &k = s[count];
+        k.mk = {};
+        k.base = base, k.room = room, k.borrowed = true;
+        k.v = value{base, c.e ? 0 : room, 0, 0, 0};
+        return {count++};
+    }
     static series_handle make(void *p, uint64_t room) noexcept {
         resident &r = of(p);
         SBN4_INVARIANT(r.count < 32, "series: the resident backend's handles");
         slot &k = r.s[r.count];
         k.mk = r.c.save();
-        k.base = r.c.take(room), k.room = room;
+        k.base = r.c.take(room), k.room = room, k.borrowed = false;
         k.v = value{k.base, r.c.e ? 0 : room, 0, 0, 0};
         return {r.count++};
     }
     static void release(void *p, series_handle h) noexcept {
         resident &r = of(p);
         SBN4_INVARIANT(h.id + 1 == r.count, "series: handles released in the reverse order of their making");
-        r.c.restore(r.s[h.id].mk);
+        if (!r.s[h.id].borrowed) r.c.restore(r.s[h.id].mk);
         --r.count;
     }
     static series_meta meta(void *p, series_handle h) noexcept {
@@ -111,6 +120,7 @@ struct resident {
         resident &x = of(p);
         SBN4_INVARIANT(h.id + 1 == x.count, "series: the last handle made compacts");
         slot &k = x.s[h.id];
+        SBN4_INVARIANT(!k.borrowed, "series: borrowed handles are never compacted");
         value v = k.v;
         if (x.c.e) {
             series_truncate(v, keep);
@@ -123,29 +133,47 @@ struct resident {
         k.v = x.c.e ? value{k.base, v.n, v.e2, v.neg, 0} : value{nullptr, sbn4::algo::min(v.n, keep), 0, 0, 0};
     }
     static void read(void *p, series_handle h, value &out) noexcept {
-        if (of(p).c.e) copy(out, of(p).s[h.id].v);
+        if (!of(p).c.e) return;
+        const slot &k = of(p).s[h.id];
+        if (out.p == k.base) {
+            if (k.v.n && k.v.p != out.p) std::memmove(out.p, k.v.p, k.v.n * 8);
+            out.n = k.v.n, out.e2 = k.v.e2, out.neg = k.v.neg;
+        } else {
+            copy(out, k.v);
+        }
     }
     series_backend backend() noexcept {
         return {this, make, release, meta, node, mul, add, scale, window, truncate, assign, compact, read};
     }
 };
-// the chain on the resident backend into out.t, out.d
+// the chain on the resident backend into out.t, out.d (bound directly to caller rooms: zero duplicate N/D buffers)
 void chain(ctx &c, const uint64_t *cut, unsigned m, double bits, node_value &out) noexcept {
     resident r{c};
     const series_backend B = r.backend();
     if (m == 1 && c.use) {   // one recorded block (series_small): series_chain's one node and truncation
-        const series_handle n = B.make(&r, c.use->chain_room), d = B.make(&r, c.use->chain_room);
+        const series_handle n = r.bind(out.t.p, c.use->chain_room), d = r.bind(out.d.p, c.use->chain_room);
         B.node(&r, cut[0], cut[1], need_t | need_d, n, d, n);
         B.truncate(&r, n, c.use->chain_words), B.truncate(&r, d, c.use->chain_words_d);
         B.read(&r, n, out.t), B.read(&r, d, out.d);
         B.release(&r, d), B.release(&r, n);
         return;
     }
+    // Prepare factored cancellation table ONCE across multi-block chains (m == 1 lets tree() open it directly
+    // so query and series_small execute take identical paths).
+    fac_scope_state fst_scope{};
+    if (m > 1) {
+        uint64_t max_blk = 0;
+        for (unsigned i = 0; i < m; ++i) max_blk = sbn4::algo::max(max_blk, cut[i + 1] - cut[i]);
+        const bool by_rule = !c.opt.gcd_rule || series_exact_room(c.F, part::d, cut[0], cut[m], c.memo) >= cancel_min_limbs;
+        fac_scope_open(c, cut[0], cut[m], max_blk, by_rule, fst_scope);
+    }
+
     const uint64_t room = series_chain_room(c.F, cut, m, bits, c.memo);
-    const series_handle n = B.make(&r, room), d = B.make(&r, room);
+    const series_handle n = r.bind(out.t.p, room), d = r.bind(out.d.p, room);
     series_chain(c.F, B, cut, m, bits, n, d, c.memo);
     B.read(&r, n, out.t), B.read(&r, d, out.d);
     B.release(&r, d), B.release(&r, n);
+    fac_scope_close(c, fst_scope);
 }
 
 }  // namespace sbn4::series::engine
