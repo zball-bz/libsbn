@@ -216,7 +216,7 @@
 - **步骤 1（2026-11-09）：** Bernoulli 数的精确表进库（`special/bernoulli.cpp`，证明 `docs/proofs/bernoulli.md`，`bench/runs/2026-11-09_bernoulli`）。
   - 对 FLINT 3.7 的 `bernoulli_fmpq_vec`：W1 0.46–0.73，W16 对它 16 线程 0.36–0.55（到 B₄₀₀₀₀）。
   - 定点形式（B_2k/(2k)!，按项的精度）和流式生成随步骤 2 的 Stirling 一起做。
-- **步骤 2（2026-11-09）：** Γ、1/Γ、log|Γ| 的 Stirling 路线与调用者持有的上下文（`special/gamma.cpp`，证明 `docs/proofs/gamma-fn.md` §1–§8），x < 0 的反射（§9），对 MPFR 的门。
+- **步骤 2（2026-11-09）：** Γ、1/Γ、log|Γ| 的 Stirling 路线与调用者持有的上下文（`special/gamma.cpp`，2026-11-11 起在它的 `gamma_stirling.inc`；证明 `docs/proofs/gamma-fn.md` §1–§8），x < 0 的反射（§9），对 MPFR 的门。
   - 有上下文时调用是 arb 缓存后的 0.38–0.55（4096–65536 bit）。
 - **步骤 3（2026-11-09）：** 小精度的表路线（§10、§11）。
   - 表：1/Γ(1 + u) 的 379 个系数到 2272 bit，64992 字节（主人定的上限 64 KiB），生成器纯 Python 整数、误差全计（`tools/special/gen_rgamma_taylor.py`）。

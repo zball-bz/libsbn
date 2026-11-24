@@ -200,25 +200,41 @@ void aliasing() {
 }
 
 void reuse_and_status() {
+#if SBN4_CHECKED
     auto &cnt = sbn4::cxx::counters();
+    uint64_t before = 0;
+#endif
     const Integer a = rand_int(10), b = rand_int(10), c = rand_int(10);
     // an rvalue chain: one block for a + b (11 limbs), then reused by the rest (|... + c| fits 12 limbs? no: 11 + 1)
-    uint64_t before = cnt.blocks.load();
+#if SBN4_CHECKED
+    before = cnt.blocks.load();
+#endif
     Integer t = a + b;
+#if SBN4_CHECKED
     const uint64_t first = cnt.blocks.load() - before;
     before = cnt.blocks.load();
+#endif
     Integer u = std::move(t) - c;   // (t's block: 11 limbs hold |a + b - c| <= 11 + ... : at most 12 -> maybe new)
+#if SBN4_CHECKED
     CHECK(first == 1 && cnt.blocks.load() - before <= 1);
+#endif
     // compound assignment with room: none
     Integer acc = Integer::from_limbs(std::vector<limb>(64, 0).data(), 0, false);
     acc = rand_int(40, false);
+#if SBN4_CHECKED
     before = cnt.blocks.load();
+#endif
     for (int i = 0; i < 100; ++i) acc -= Integer(1);   // (a 40-limb value minus 1: its block holds every result)
+#if SBN4_CHECKED
     CHECK(cnt.blocks.load() - before == 100);       // (Integer(1) itself takes a block each time: 100; the subtraction none)
     // move and default construction take none
     before = cnt.blocks.load();
+#endif
     Integer m = std::move(acc), z;
-    CHECK(cnt.blocks.load() == before && acc.is_zero() && z.is_zero());
+#if SBN4_CHECKED
+    CHECK(cnt.blocks.load() == before);
+#endif
+    CHECK(acc.is_zero() && z.is_zero());
     // domain statuses: the targets untouched
     Integer q(7), r(9), s(11);
     const sbn4::status st = sbn4::cxx::divrem(q, r, a, Integer());
@@ -230,20 +246,29 @@ void reuse_and_status() {
 }
 
 void scratch() {
+#if SBN4_CHECKED
     auto &cnt = sbn4::cxx::counters();
-    const Integer a = rand_int(3000, false), b = rand_int(3000, false);
     uint64_t before = cnt.scratch.load();
+#endif
+    const Integer a = rand_int(3000, false), b = rand_int(3000, false);
     const Integer p = a * b;   // (above the S tier: a frame)
+#if SBN4_CHECKED
     CHECK(cnt.scratch.load() - before == 1);
+#endif
     sbn4::region reg;
     sbn4::region_options o;
     o.bytes = uint64_t(1) << 28;
     CHECK(reg.create(o).ok());
     {
         sbn4::cxx::scope sc(reg);
+#if SBN4_CHECKED
         before = cnt.scratch.load();
+#endif
         const Integer p2 = a * b;
-        CHECK(cnt.scratch.load() == before && p2 == p);
+#if SBN4_CHECKED
+        CHECK(cnt.scratch.load() == before);
+#endif
+        CHECK(p2 == p);
         big_cases(true);
     }
     ++cases;
@@ -252,23 +277,35 @@ void scratch() {
 // the one-level proxy (contract 08 v5): c = a op b into c's room without a block, a construction one block, nested
 // expressions, comparisons of expressions, aliasing through the proxy (a = a op b)
 void proxies() {
+#if SBN4_CHECKED
     auto &cnt = sbn4::cxx::counters();
+    uint64_t before = 0;
+#endif
     const Integer a = rand_int(6), b = rand_int(4) + Integer(3), c0 = rand_int(5);
     Integer c = rand_int(20);   // (20 limbs of room)
-    uint64_t before = cnt.blocks.load();
+#if SBN4_CHECKED
+    before = cnt.blocks.load();
+#endif
     c = a + b;
     c = a - b;
     c = a * b;
     c = a / b;
+#if SBN4_CHECKED
     CHECK(cnt.blocks.load() == before);
+#endif
     Integer s, d, p, q, r;
     sbn4::cxx::add(s, a, b), sbn4::cxx::sub(d, a, b), sbn4::cxx::mul(p, a, b);
     CHECK(sbn4::cxx::divrem(q, r, a, b).ok());
     c = a % b;
     CHECK(c == r);
+#if SBN4_CHECKED
     before = cnt.blocks.load();
+#endif
     const Integer x = a * b;
-    CHECK(cnt.blocks.load() == before + 1 && x == p);
+#if SBN4_CHECKED
+    CHECK(cnt.blocks.load() == before + 1);
+#endif
+    CHECK(x == p);
     CHECK((a + b) * c0 == s * c0 && a + b + c0 == s + c0 && -(a - b) == -d && a * b == b * a && a + b != a - b);
     CHECK((a + b) / b == s / b && (a * b) % b == Integer());
     Integer y = a;

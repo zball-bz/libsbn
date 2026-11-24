@@ -15,6 +15,7 @@
 #include "support/guard.hpp"
 #include "support/oracle.hpp"
 #include "team/team.hpp"
+#include <algorithm>
 #include <sched.h>
 #include <cstdlib>
 #include <cstring>

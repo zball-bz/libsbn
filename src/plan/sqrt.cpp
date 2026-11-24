@@ -5,7 +5,7 @@
 #include "plan/fp.hpp"
 #include "core/u52/u52.hpp"
 #include "plan/fold.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cmath>
 #include <cstring>
 
@@ -134,9 +134,9 @@ status single_quote(sqrt_plan &p, const tuning &tu, int force, status *beyond) n
         residue_plan_for(p, tu, force);
         const mul_rule rule{&tu, p.threads, false, false, beyond};
         res = limbs_bytes(residue_limbs(p.res)) + residue_hold_bytes(p.res) +
-              std::max<uint64_t>(residue_prepare_bytes(p.res), residue_step_bytes(p.res, sn, sn, rule, true));
+              sbn4::algo::max<uint64_t>(residue_prepare_bytes(p.res), residue_step_bytes(p.res, sn, sn, rule, true));
     }
-    p.frame_bytes = limbs_bytes(m + 2) + std::max(fpb, res);   // Qe: the fp root's sn limbs at grid -1, in place
+    p.frame_bytes = limbs_bytes(m + 2) + sbn4::algo::max(fpb, res);   // Qe: the fp root's sn limbs at grid -1, in place
     return ok_status();
 }
 
@@ -198,7 +198,6 @@ void run_small(limb *s, limb *r, const limb *a, size_t n, root_want want, const 
         alignas(64) unsigned char room[sqrt_small_frame];
         frame f(room, sizeof room);
         mullo(exec{f}, Z, sc, sn, sc, sn, sn, true, rule);
-        SBN4_FRAME_RETIRED(f);
     } else {
         core::mullo_u52(Z, sc, sc, sn);
     }

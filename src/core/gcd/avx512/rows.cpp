@@ -4,7 +4,7 @@
 // the persistent u52 rows by fused signed IFMA rows.
 #include "core/gcd/rows.hpp"
 #include "common/check.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <immintrin.h>
 
 namespace sbn4::core::gcd {
@@ -248,7 +248,7 @@ size_t rows_reduce(limb *a, limb *b, size_t n, const word_matrix &m, row_split s
 }
 
 void rows_compose(limb *x, limb *y, size_t n, const word_matrix &m, row_split split) noexcept {
-    const limb largest = std::max({m.u[0][0], m.u[0][1], m.u[1][0], m.u[1][1]});
+    const limb largest = sbn4::algo::max({m.u[0][0], m.u[0][1], m.u[1][0], m.u[1][1]});
     SBN4_REQUIRE(n >= 1 && largest < (limb(1) << 63), "rows_compose: n >= 1, entries below 2^63");
     if (split == row_split::half32)
         compose_vector(x, y, n, m, [](V v, limb c) { return multiply32(v, c); });
@@ -261,7 +261,7 @@ void rows_compose(limb *x, limb *y, size_t n, const word_matrix &m, row_split sp
 }
 
 size_t rows_reduce52(limb *a, limb *b, size_t n, const word_matrix &m) noexcept {
-    const limb largest = std::max({m.u[0][0], m.u[0][1], m.u[1][0], m.u[1][1]});
+    const limb largest = sbn4::algo::max({m.u[0][0], m.u[0][1], m.u[1][0], m.u[1][1]});
     SBN4_REQUIRE(n >= 1 && largest < (limb(1) << 63), "rows_reduce52: n >= 1, entries below 2^63");
     // A final unusually large quotient can widen the matrix past 52 bits even though the usual head stop leaves about
     // 76 bits; it is exact, only not a 52-bit coefficient.

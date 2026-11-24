@@ -70,8 +70,8 @@ status ntt48_query_ring_at(size_t an, size_t bn, unsigned np, unsigned row_log, 
 // `width` team ranks (whole primes per rank, then the emit chunks; 1: the caller alone). The transforms cover about
 // an + 8 trunks (the window of the short side over the long), truncated (TFT granularity, no ring steps). Unsupported
 // when the CRT bound of np primes fails for these operands or the Flat length does not hold them.
-// bailey: the same on Bailey's layout (v3's TMP recipe, never fused; on a team row strips, tile chunks and the
-// transposed rows by items, then the emit chunks).
+// bailey: the same on Bailey's layout (fused with row-major product planes when M2 <= 8192, else in-place tile +
+// transposed rows + emit; on a team row strips, lag-2 tile chunks, and fused row ranges).
 status ntt48_query_middle(size_t an, size_t bn, unsigned np, ntt48_plan &, unsigned width = 1, bool bailey = false) noexcept;
 
 // The loaded rule (src/gen/znver5/ntt48_loaded_rule.hpp; docs/design/bsplit.md 3.10): for a product that runs while every

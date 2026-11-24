@@ -4,7 +4,7 @@
 #include "core/div_word.hpp"
 #include "core/radix/word_base.hpp"
 #include "core/word.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cstring>
 
 namespace sbn4::plan {
@@ -24,7 +24,7 @@ void emit(uint8_t *out, uint64_t room, const limb *words, size_t count, uint64_t
     const unsigned K = cr::word_bases[dp.base].digits;
     uint64_t at = 0;
     for (size_t j = 0; j < count; j += 8) {
-        const unsigned c = unsigned(std::min<size_t>(8, count - j));
+        const unsigned c = unsigned(sbn4::algo::min<size_t>(8, count - j));
         const uint64_t n = uint64_t(c) * K;
         if (!skip && at + n <= room) {
             cr::emit_word_chunks(out + at, words + j, c, dp);
@@ -33,7 +33,7 @@ void emit(uint8_t *out, uint64_t room, const limb *words, size_t count, uint64_t
         }
         uint8_t chunk[8 * 64];
         cr::emit_word_chunks(chunk, words + j, c, dp);
-        const uint64_t from = std::min(skip, n), take = std::min(n - from, room - at);
+        const uint64_t from = sbn4::algo::min(skip, n), take = sbn4::algo::min(n - from, room - at);
         std::memcpy(out + at, chunk + from, size_t(take));
         at += take;
         skip -= from;

@@ -3,6 +3,7 @@
 // radius's size for the midpoint's leps, the fp function (once more finer when the estimate was high), the radius from a
 // bound of |f'| over the ball (mag arithmetic, rounded up).
 #include "ball/elem.hpp"
+#include "common/algo.hpp"
 #include "series/constant.hpp"
 #include <bit>
 #include <cmath>
@@ -20,7 +21,7 @@ using detail::no_top;
 using detail::pick;
 using detail::top_bits;
 
-const mag one = mag_pow2(0), two = mag_pow2(1);
+constexpr mag one = mag_pow2(0), two = mag_pow2(1);
 constexpr double log2e = 1.4426950408889634;
 constexpr int64_t exactly_zero = -(int64_t(1) << 59);   // the fp tops of an exactly zero value: -2^60 (log 1, atan2(0, x > 0))
 constexpr int64_t retry_bits = 128;   // the second run at most this much finer (two limbs)
@@ -460,7 +461,8 @@ status fn_call(const exec &e, bxr &out, limb *z, const bx &x, const fn_prepared 
 // ======== atan2, pow, root, constants ========
 namespace {
 
-const mag half_pi_up = mag_set_d(1.5707963267948968), ln2_up = mag_set_d(0.6931471805599454);
+// Exact compile-time equivalents of mag_set_d(1.5707963267948968) and mag_set_d(0.6931471805599454)
+constexpr mag half_pi_up{843314857ull, 1}, ln2_up{744261118ull, 0};
 
 // atan2's specials: none when an input radius is +inf, both midpoints are 0, the box reaches the origin (rx + ry at
 // least max(|mx|, |my|), a lower bound of the midpoint's distance) or crosses the cut (y around 0 with ry > 0, x not
@@ -522,7 +524,7 @@ estimate pow_estimate(const bx &x, const bx &y) {
     // log2(ry |log x| + |y| rx / |x|) from the two terms' logs (mags: no clamp below 2^-1000)
     const double t1 = mag_log2(y.r) + std::log2(std::fabs(std::log(std::fabs(xd)))),
                  t2 = std::log2(std::fabs(yd)) + mag_log2(x.r) - std::log2(std::fabs(xd));
-    const double tm = std::max(t1, t2), lw = tm + std::log2(1 + std::exp2(std::min(t1, t2) - tm));
+    const double tm = sbn4::algo::max(t1, t2), lw = tm + std::log2(1 + std::exp2(sbn4::algo::min(t1, t2) - tm));
     return estimate{tb, std::isfinite(lw) ? bits_of(l + lw, no_top) : no_top};
 }
 

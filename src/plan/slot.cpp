@@ -2,7 +2,7 @@
 // Product slots (plan/slot.hpp).
 #include "plan/slot.hpp"
 #include "common/check.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cstring>
 
 namespace sbn4::plan {
@@ -17,12 +17,12 @@ slot slot_of(size_t an, size_t bn, const mul_rule &rule) noexcept {
     // on a team, the workers' stack of any product's route: a smaller product needing more stack than the bound's route
     // (2^20 x 2^20 on 16 ranks: NTT48 Bailey's 64 KiB, the smaller ones' Flat 160 KiB) ran padded to the bound's shape
     // (2026-11-08: fp exp's lean step at 2^20 limbs on 16 ranks 14.1 s, against 3.0 s on 15)
-    if (rule.threads > 1) s.need.stack = std::max<uint64_t>(s.need.stack, mul_worker_stack_max());
+    if (rule.threads > 1) s.need.stack = sbn4::algo::max<uint64_t>(s.need.stack, mul_worker_stack_max());
     if (an + bn >= slot_envelope_min)
         for (size_t i = 2; i <= 8; ++i)
             for (size_t j = 2; j <= 8; ++j)
                 if (i < 8 || j < 8)
-                    s.need = max_need(s.need, mul_need_of(std::max<size_t>(an * i / 8, 1), std::max<size_t>(bn * j / 8, 1),
+                    s.need = max_need(s.need, mul_need_of(sbn4::algo::max<size_t>(an * i / 8, 1), sbn4::algo::max<size_t>(bn * j / 8, 1),
                                                           false, rule));
     return s;
 }
@@ -77,7 +77,7 @@ void slot_product_blocks(const exec &e, limb *r, const limb *a, size_t an, const
     limb *t = e.stack.take<limb>(s.an + s.bn + 1);
     std::memset(r, 0, (an + bn) * sizeof(limb));
     for (size_t j = 0; j < an; j += bn) {
-        const size_t l = std::min(bn, an - j);
+        const size_t l = sbn4::algo::min(bn, an - j);
         slot_product(e, t, a + j, l, b, bn, s, rule);
         const limb c = core::add_n(r + j, r + j, t, l + bn);
         SBN4_INVARIANT(!c || j + l + bn < an + bn, "gcd: a block product's carry within the result");

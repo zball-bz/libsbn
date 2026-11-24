@@ -4,10 +4,8 @@
 #include "nt/word.hpp"
 #include "common/check.hpp"
 #include "core/bdiv.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cstring>
-#include <numeric>
-
 namespace sbn4::series {
 
 namespace {
@@ -16,6 +14,26 @@ using i128 = __int128;
 using u128 = unsigned __int128;
 
 constexpr uint64_t align64(uint64_t n) noexcept { return (n + 63) & ~uint64_t(63); }
+
+// First cancel_lanes odd primes at compile time so cancel_query avoids repeated primality tests per block.
+struct small_odd_primes {
+    uint16_t p[cancel_lanes];
+};
+constexpr small_odd_primes make_small_odd_primes() noexcept {
+    small_odd_primes t{};
+    unsigned n = 0;
+    for (uint32_t q = 3; n < cancel_lanes; q += 2) {
+        bool prime = true;
+        for (uint32_t d = 3; d * d <= q; d += 2)
+            if (q % d == 0) {
+                prime = false;
+                break;
+            }
+        if (prime) t.p[n++] = uint16_t(q);
+    }
+    return t;
+}
+constexpr small_odd_primes odd_primes = make_small_odd_primes();
 
 // The progressions in order, lane by lane: each form's prime powers p^t up to the cap and its largest value, a side's
 // powers taken while the lane's exponent a term (the constant's included) stays within a row's byte: fn(form, m,
@@ -53,7 +71,7 @@ bool cancel_query(const series_facts &F, uint64_t k0, uint64_t k1, uint32_t span
     std::memset(&p, 0, sizeof p);
     const series_term &t = F.term;
     if (!series_cancels(F) || k0 < F.factored || k1 < k0 + cancel_min_terms || span < 2 || !vectors) return false;
-    vectors = std::min(vectors, cancel_max_vectors);
+    vectors = sbn4::algo::min(vectors, cancel_max_vectors);
     // the cancelling primes' bound: max |a c d + b c - a e| over Q's factors a k + b, R's c j + e, 1 <= d < 2 span
     // (linear in d: its ends); a pair where it vanishes for some d leaves every prime open
     i128 B = 2;
@@ -64,15 +82,15 @@ bool cancel_query(const series_facts &F, uint64_t k0, uint64_t k1, uint32_t span
             const i128 a = t.Q.f[i].alpha, b = t.Q.f[i].beta, c = t.R.f[j].alpha, e = t.R.f[j].beta;
             const i128 s = a * c, r = b * c - a * e, x1 = s + r, x2 = s * dmax + r;
             if (((x1 <= 0 && x2 >= 0) || (x1 >= 0 && x2 <= 0)) && r % s == 0 && -r / s >= 1 && -r / s <= dmax) open = true;
-            B = std::max({B, x1 < 0 ? -x1 : x1, x2 < 0 ? -x2 : x2});
+            B = sbn4::algo::max({B, x1 < 0 ? -x1 : x1, x2 < 0 ? -x2 : x2});
         }
-    p.bound = open ? UINT64_MAX : uint64_t(std::min<i128>(B, i128(UINT64_MAX)));
+    p.bound = open ? UINT64_MAX : uint64_t(sbn4::algo::min<i128>(B, i128(UINT64_MAX)));
     p.rows = 2 * span;
     // the forms: Q's and R's distinct linear factors, primitive ones (a common factor of alpha and beta would be the
     // constant's: such a form is left out, an under-count)
     auto form = [&](const linear_factor &f, bool q) {
         const uint64_t b = f.beta < 0 ? uint64_t(-(f.beta + 1)) + 1 : uint64_t(f.beta);
-        if (std::gcd(f.alpha, b) != 1) return;
+        if (sbn4::algo::gcd(f.alpha, b) != 1) return;
         uint32_t i = 0;
         while (i < p.nforms && !(p.alpha[i] == f.alpha && p.beta[i] == f.beta)) ++i;
         if (i == p.nforms) {
@@ -81,7 +99,7 @@ bool cancel_query(const series_facts &F, uint64_t k0, uint64_t k1, uint32_t span
             p.largest[i] = v >> 64 ? UINT64_MAX : uint64_t(v);
         }
         const uint32_t e = (q ? p.pq[i] : p.pr[i]) + f.power;
-        (q ? p.pq[i] : p.pr[i]) = uint8_t(std::min<uint32_t>(e, 255));
+        (q ? p.pq[i] : p.pr[i]) = uint8_t(sbn4::algo::min<uint32_t>(e, 255));
     };
     for (unsigned i = 0; i < t.Q.nf; ++i) form(t.Q.f[i], true);
     for (unsigned i = 0; i < t.R.nf; ++i) form(t.R.f[i], false);
@@ -99,23 +117,22 @@ bool cancel_query(const series_facts &F, uint64_t k0, uint64_t k1, uint32_t span
         if (t.R.c[i].p != 2 && !t.R.c[i].unfactored) add(t.R.c[i].p);
     nconst = nc;
     const uint32_t most = 64 * vectors;   // all narrow
-    for (uint64_t q = 3; nc < most && q <= p.bound; q += 2)
-        if (q != 2 && nt::is_prime(q)) add(q);
+    for (uint32_t idx = 0; nc < most && idx < cancel_lanes && odd_primes.p[idx] <= p.bound; ++idx) add(odd_primes.p[idx]);
     if (!nc) return false;
     // wide: the constants and the primes whose expected exponent sum over a node's rows reaches cancel_wide_sum (a
     // prefix: it falls with p); groups of 32 wide and 64 narrow lanes within cancel_max_vectors
     uint32_t sq = 0, sr = 0;
     for (uint32_t f = 0; f < p.nforms; ++f) sq += p.pq[f], sr += p.pr[f];
     uint32_t wide = nconst;
-    while (wide < nc && uint64_t(p.rows) * std::max(sq, sr) >= uint64_t(cancel_wide_sum) * (cand[wide] - 1)) ++wide;
-    const uint32_t n16 = std::min<uint32_t>(vectors, (wide + 31) / 32);
-    const uint32_t in16 = std::min(nc, 32 * n16), rest = nc - in16;   // a wide group's lanes all used
-    const uint32_t n8 = std::min<uint32_t>(vectors - n16, (rest + 63) / 64);
+    while (wide < nc && uint64_t(p.rows) * sbn4::algo::max(sq, sr) >= uint64_t(cancel_wide_sum) * (cand[wide] - 1)) ++wide;
+    const uint32_t n16 = sbn4::algo::min<uint32_t>(vectors, (wide + 31) / 32);
+    const uint32_t in16 = sbn4::algo::min(nc, 32 * n16), rest = nc - in16;   // a wide group's lanes all used
+    const uint32_t n8 = sbn4::algo::min<uint32_t>(vectors - n16, (rest + 63) / 64);
     p.w16 = 32 * n16, p.w8 = 64 * n8, p.lanes = p.w16 + p.w8, p.vec_bytes = 2 * p.w16 + p.w8;
     for (uint32_t i = 0; i < p.lanes; ++i) p.prime[i] = 1;
     for (uint32_t i = 0; i < in16; ++i) p.prime[i] = cand[i];
-    for (uint32_t i = 0; i < std::min(rest, p.w8); ++i) p.prime[p.w16 + i] = cand[in16 + i];
-    p.primes = in16 + std::min(rest, p.w8);
+    for (uint32_t i = 0; i < sbn4::algo::min(rest, p.w8); ++i) p.prime[p.w16 + i] = cand[in16 + i];
+    p.primes = in16 + sbn4::algo::min(rest, p.w8);
     auto lane_of = [&](uint64_t q) -> int {
         for (uint32_t i = 0; i < p.w16; ++i)
             if (p.prime[i] == q) return int(i);
@@ -176,10 +193,22 @@ void cancel_rows(cancel_feed *f, uint32_t n, uint8_t *eq, uint8_t *er) noexcept 
     const cancel_prog *g = f->prog;
     uint32_t *next = f->next;
     for (uint32_t i = 0; i < p.progressions; ++i) {
-        uint8_t *base = (g[i].side ? er : eq) + g[i].lane;
-        const uint32_t m = g[i].m, power = g[i].power;
         uint32_t j = next[i];
-        for (; j < n; j += m) base[size_t(j) * L] = uint8_t(base[size_t(j) * L] + power);
+        if (j >= n) {
+            next[i] = j - n;
+            continue;
+        }
+        const cancel_prog pr = g[i];
+        uint8_t *base = (pr.side ? er : eq) + pr.lane;
+        const uint32_t m = pr.m;
+        const uint8_t power = pr.power;
+        uint8_t *ptr = base + size_t(j) * L;
+        const size_t step = size_t(m) * L;
+        do {
+            *ptr = uint8_t(*ptr + power);
+            j += m;
+            ptr += step;
+        } while (j < n);
         next[i] = j - n;
     }
     f->pos += n;

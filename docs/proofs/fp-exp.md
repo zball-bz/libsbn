@@ -70,8 +70,8 @@ exp(u)，u < 2^−R，N 项：(N + 1)R + lg((N + 1)!) ≥ 64W + 3（lg 用下界
 - **延迟的分母**：保存 T/d（d < 2^64）。H_i = (P_i·d·(bm + i + 1) + T)/(d·(bm + i + 1))：d ← d(bm + i + 1)（溢出一个 limb 之前先
   T ← ⌊T/d⌋、d ← 1），T += P_i d（addmul_1 只扫 P_i 窗口里非零的低 W_b − z(i) 个 limb，精确）。块边界 T ← P_m T：P_m 窗口的高
   z(m) 个 limb 为零，用 T 的高 n' = W_b − z(m) 个 limb 乘 P_m 的低 n' 个（T 的低 z 个 limb 截掉：T_low·P_m/B^(W_b) < B^z·B^(W_b−z)/B^(W_b)
-  = 1 单位），mulhigh 1；整数 limb t0、t1 乘 P_m 用 addmul_1（精确），d 不变。最后 ⌊T/d⌋（64 limb 起四条链交错：同一个
-  下取整）。T/d ≤ 2，d < 2^64：T < 2^65，两个整数 limb。
+  = 1 单位），mulhigh 1；整数 limb t0、t1 乘 P_m 用 addmul_1（精确），d 不变。最后 ⌊T/d⌋（`xp::div1`：48 limb 起五路并行 `mod_1s_2p`
+  求块余数，再五路并行自底向上 Hensel 精确除法：与朴素长除逐位相同）。T/d ≤ 2，d < 2^64：T < 2^65，两个整数 limb。
 - **渐缩**：块 b 在高 W_b = W − ⌊bmR/64⌋ 个 limb 上算。块 b 的误差 ε_b（W_b 网格上的单位）经过上面各块的 P_m/(…) 传到 G_0 时乘以
   u^(bm)/(bm)! ≤ 2^(−Rbm)，而 W_b 的单位是 W 的单位乘 B^(W−W_b) ≤ 2^(Rbm)：每块折合 < ε_b/(bm)! 个 W 单位。
 - 每块的 ε_b：P_i 的 3.01 单位乘上系数（T/d 的尺度下相当于 Σ_i P_i 的相对贡献，< 1.72），块边界的乘积 3（mulhigh 2、截掉的
@@ -157,7 +157,7 @@ y(1 + 2^−s) 不跨过 2：这段在现行参数下不可达；链只用到 W =
 
 - §3 的块误差 ε_b < 10.2 和合计 e_s < 13 是粗略的上界推导，没有逐项写满；门的最差观测是界的 0.25。
 - 补减循环和商的修正循环在正常输入上几乎不执行（门覆盖不到；正确性靠推导）。
-- div1 块边界的保存、shift_add 的高位进位：随机测试覆盖不到（见 §8），正确性靠推导。
+- div1（五路并行 `mod_1s_2p` + Hensel 精确除法，原地 `tz > 0` 块边界保存）已由 `fp_exp_gate` 直接对照 128/64 参照核对；shift_add 的高位进位随机测试覆盖不到（见 §8），正确性靠推导。
 - 全部推导是新写的，需要独立复核。
 
 ## 10. 512 limb 以上：多素数约化（`dioph_exp`，k ≤ 4101）
@@ -247,16 +247,16 @@ y(1 + 2^−s) 不跨过 2：这段在现行参数下不可达；链只用到 W =
 ## 13. 余下的级数：sinh，exp = sinh + √(1 + sinh²)（`exp_sinh`）
 
 f = f_rest < 2^−R，R = f 的前导零位数（f = 0：y = 1 精确）。|t'| < 0.7（§11）：f < 0.7 < asinh 1，sinh f < 1（加法没有个位进位）。
-- s = hmul(f, f)（精确乘积的高 Wd 个 limb：下取整，< 1 个单位），s < 2^−2R。S = Σ_(n≤N) s^n/(2n + 1)!：`series_rect`（§3）以 2R 为它
-  的 R、mult(j) = (2j + 2)(2j + 3)，hmul 是精确的下取整（误差 < 1，§3 用的是 mulhigh 的 < 2），系数和 < 1.18（§3 的 1.72 更宽）：
-  e_s < 13 个 B^−Wd 单位；s 的误差经 dS/ds < 0.2 传上来 < 0.2。N 是使 (N + 1)·2R + lg((2N + 1)!) ≥ 64 Wd + 3 的最小 N：余项
+- s = hmul(f, f)（高 Wd 个 limb：下取整或下取整减 1，误差 < 2 个单位；`n ≤ 288` 非平方 / `n ≤ 448` 平方直调 `core::mulhigh`，大尺寸在有前导零时只乘高 `m + 1` 个 limb，截断与 `mulhigh` 的界不同时取满），s < 2^−2R。S = Σ_(n≤N) s^n/(2n + 1)!：`series_rect`（§3）以 2R 为它
+  的 R、mult(j) = (2j + 2)(2j + 3)，hmul 误差 < 2（同 §3 的 mulhigh），系数和 < 1.18（§3 的 1.72 更宽）：
+  e_s < 13 个 B^−Wd 单位；s 的误差经 dS/ds < 0.2 传上来 < 0.4。N 是使 (N + 1)·2R + lg((2N + 1)!) ≥ 64 Wd + 3 的最小 N：余项
   < 2^(−64Wd−3)/12。块长 m = ⌊√(2N/3)⌋ 夹到 [4, 32]、≤ N + 1（m < 4 只在只有一块时：§3 的 Σ_(b≥1) 为空）。R = 0 也成立
   （s < 1：误差不放大，块不缩）。
-- sh = f + hmul(f, S − 1)：sinh f = f S，误差 < 1 + 13.2 f。
-- r = √q，q = 1 + hmul(sh, sh)（误差 < 1 + 2 sh·err(sh)，√ 的导数 ≤ 1/2），fp sqrt 的 leps = −64 Wd + 2：< 4 个单位；补齐形状时
-  （§15）在 g.Wd 上算再丢掉 −Wd 以下的 limb：< 1 + 4/B。所以 r 的误差 < 5 + (1 + 2 err(sh))/2。
-- y = sh + r：∂(sh + √(1 + sh²))/∂sh < 1.71，err(y) < 1.71 err(sh) + 5.5 + err(sh) < 2.71(1 + 13.2·2^−R) + 5.5 < 36（R ≥ 0），R ≥ 64 时
-  < 8.3。
+- sh = f + hmul(f, S − 1)：sinh f = f S，误差 < 2 + 13.4 f。
+- r = √q，q = 1 + hmul(sh, sh)（误差 < 2 + 2 sh·err(sh)，√ 的导数 ≤ 1/2），fp sqrt 的 leps = −64 Wd + 2：< 4 个单位；补齐形状时
+  （§15）在 g.Wd 上算再丢掉 −Wd 以下的 limb：< 1 + 4/B。所以 r 的误差 < 5 + (2 + 2 err(sh))/2。
+- y = sh + r：∂(sh + √(1 + sh²))/∂sh < 1.71，err(y) < 1.71 err(sh) + 6 + err(sh) < 2.71(2 + 13.4·2^−R) + 6 < 47（R ≥ 0），R ≥ 64 时
+  < 11.5（§16 的 1.01 单位与 2^19.01 界不变）。
 
 ## 14. expm1（`run`、`minus_one`、`tiny_series<false>`：plan/fexp_parts.hpp，log1p 共用）
 
@@ -518,8 +518,8 @@ limb、拆块的项数少 16 位、不查散列、对的 log 高一个 limb、ke
 
 ## 25. 团队上的块（`run_chunks`、`chunks_part`、`chunk_split`、`part_groups`、`team_one`、`bs_team`、`team_stop`）
 
-（2026-11-06 起：二分、团队分叉、报价和"块分成部分"在 `plan/fexp_parts.hpp` 里只写一份，按环模板化：实数环（exp、log，
-`plan/fexp_parts.cpp` 的 `real_ring`）和旋转环（三角，`plan/ftrig.cpp` 的 `rot_ring`）各给分子的类型、叶、单项、合并和因子
+（2026-11-06 起：二分、团队分叉、报价和"块分成部分"在 `plan/fexp_parts.hpp`（2026-11-11 起分在它包含的 `fexp_parts_bsplit.hpp`、`fexp_parts_tree.hpp`、`fexp_parts_chunks.hpp` 里）只写一份，按环模板化：实数环（exp、log，
+`plan/fexp_parts.cpp` 的 `real_ring`）和旋转环（三角，`plan/ftrig_ring.inc` 的 `rot_ring`）各给分子的类型、叶、单项、合并和因子
 的累乘。下面的名字是通用模板的；`chunk_team` 现在是实数环的 `team_one`。算术与此前逐位相同，见
 `bench/runs/2026-11-06_dedup/README.md`。）
 

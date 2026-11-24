@@ -1,6 +1,7 @@
 # 源码布局
 
-状态：2026-11-03 起草并迁移（第 5 节的进度表）。L4（拆 `plan/fp.cpp`）和 L8b（生成器搬进 `tools/<领域>/`）还没做。
+状态：2026-11-03 起草并迁移（第 5 节的进度表）。L4 做了一半：`plan/fp.cpp` 2026-11-11 拆成 `plan/fp_*.cpp` 七个翻译单元（重构
+R5），短除数内核进 `core/fp`、目录 `plan/fp/` 还没做（随 R4）。L8b（生成器搬进 `tools/<领域>/`）推迟。大文件拆成部分的规则：第 2.6 节。
 
 主人 2026-11-03：
 - "整理一下binary splitting的代码，让它的架构更合理；并且我们可以将低层（叶层）的抽象抽出，因为里面有AVX512的部分，所以理应也backend化。（不过这个东西支持AVX2之类显然比乘法要简单多了，逻辑几乎没变只是宽度和一些调教上需要有调整）"
@@ -140,6 +141,29 @@
   - 纯搬家的一步必须完全相同；不相同的函数逐个列出。
 - 机器码有变化的一步（拆翻译单元改变了内联、换了内建函数），按受影响的运算做计时 A/B，见第 5 节。
 
+### 2.6 大文件拆成部分
+
+（2026-11-11 重构 R5 定下，`bench/runs/2026-11-11_split`。）
+- **部分文件 `.inc`** 是恰好一个翻译单元的一部分：
+  - 只在一处被包含：在它所属的文件里，就在原来那段代码的位置；
+  - 名字是 `<文件>_<部分>.inc`，和所属文件在同一目录（`plan/mul.cpp` 的 `plan/mul_route.inc`）；
+  - 开头一段注释写明所属的文件、在哪个命名空间里被包含、前后各是哪一部分（从 GNU MP 移植的部分先放原样的版权声明，紧跟着
+    这段注释）。
+  
+  它不是头文件，不自己包含依赖，只用所属文件和前面的部分定义的东西。词法记号流和拆之前一样，所以 `same_code.py` 必须报相同。
+  R5 这样拆的：`special/gamma.cpp`、`plan/gcd.cpp`、`series/harmonic.cpp`、`plan/ftrig.cpp`、`partitions/pn.cpp`、`plan/mul.cpp`（第 3 节）。
+- **成为自己的翻译单元：** 一个部分要单独编译，必须同时有
+  - 一个内部头文件，放各单元共用的东西：各单元内联编译的小函数，一处定义、别处调用的函数的声明；
+  - 一次计时的 A/B（第 5 节），机器码不同的函数逐个列出大小。
+  
+  R5 只有 `plan/fp.cpp` 这样拆了（内部头文件 `plan/fp_parts.hpp`）：28 个函数的机器码变了，A/B 两次都没有一行过 3 %。另外六个
+  文件试切或数过耦合以后留在一个单元里：一刀就会改热路径的代码（乘积的路线、HGCD 的递归），见 R5 记录的第 2 节。
+- **定位说明：** `.inc` 文本包含仅作为 R5 上述六个现有文件的过渡组织形式；新增或继续拆分大文件时优先采用独立 `.cpp` 翻译单元 + 内部头文件（配合 A/B 计时验证），避免扩大对非自包含 `.inc` 片段的依赖。
+- **头文件**按段拆的时候（`plan/fexp_parts.hpp` 的四个部分头文件），每个部分包含前一个，旧路径按序包含全部：包含者看到的
+  声明和顺序不变。
+- 早于这条规则、不合它的两处：`team/x86_64/wait.inc`（team.cpp 在 ISA 目录里的部分，第 2.2 节，名字没有所属文件的前缀）和
+  `core/u52/avx512/addsub_nc.inc`（从 v3 移植的宏模板，`interp.hpp` 用不同的宏包含它三次）。
+
 ## 3. 目标结构
 
 ```
@@ -172,7 +196,7 @@ src/
       format.hpp          fx、fxr、上限（命名空间 sbn4::fp，契约 04 的值类型）
       kernel.hpp          S 级内核 sbn4::core::fp::{add, sub, mul, sqr, div, inv, sqrt, rsqrt}、need/exact、
                           栈界（来自 gen/entries.hpp）、每个运算的分级表
-      short.hpp/.cpp      短除数内核（← plan/fp.cpp 的 fp_inv_short、fp_div_short）
+      short.hpp/.cpp      短除数内核（← plan/fp_inv.cpp 的 fp_inv_short、plan/fp_km.cpp 的 fp_div_short）
       x86_64/             recip_1024.s（← recip_u1024.s）
         gen/              mul.S
       avx512/             addsub.S、div_km.cpp、inv_ifma.cpp（← inv_qv.cpp）、inv_sched.hpp、rsqrt_entry.S（← rsqrt.S）、
@@ -182,8 +206,17 @@ src/
                           rsqrt_mid.S（← rsqrt_rsp.S）、rsqrt_chain.S（← rsqrt_engine.S）、sqrt_entry.S
   plan/
     exec、slot、linear、fold、mul、mulmid、div、sqrt、residue、gcd、bdiv、radix*、spectrum、ntt48（查询）、tune、tuning
+    gcd.cpp 和按序包含的同一翻译单元的部分（2026-11-11，R5）：gcd_recursion、gcd_engine（HGCD）、gcd_ext、gcd_jacobi.inc；
+                          mul.cpp 和它的部分 mul_route（route_mul）、mul_ntt48（L 级）、mul_blocked.inc（分块的积）
+    fexp、flog、ftrig、fhyp、fpow（fp 的初等函数）；fexp_parts.hpp（它们共用的部件，2026-11-11 拆成按序包含的 fexp_parts_run、
+                          fexp_parts_bsplit、fexp_parts_tree、fexp_parts_chunks 四个头文件，自己留实数环的调用）；ftrig.cpp 和按序
+                          包含的同一翻译单元的部分（R5）：ftrig_ring、ftrig_atan、ftrig_burst、ftrig_sct、ftrig_basis、ftrig_inverse.inc
     fp/                   ← plan/fp.cpp 按运算拆：route.cpp（查询、描述、一次调用）、mul.cpp、inv.cpp（Newton 阶梯）、
                           rsqrt.cpp（Newton、Halley）、km.cpp（div、sqrt 的 Karp–Markstein）、root.cpp（km_root、short_root）
+                          2026-11-11（L4，R5）先在 plan/ 下拆成七个翻译单元：fp.cpp（路线 fp_route_method、路线表条目的
+                          检查 fp_entry_runs、描述 fp_describe）、fp_mul、fp_inv（inv 的 Newton 阶梯、各阶梯共用的一级、
+                          fp_inv_short）、fp_rsqrt（Newton、Halley）、fp_km（div、sqrt 的 Karp–Markstein，fp_div_short）、
+                          fp_root（km_root、short_root）、fp_cbrt，共用内部头文件 fp_parts.hpp（第 2.6 节）；目录随 R4
     avx512/               route_lookup.hpp（← tuning.hpp 的向量查键）
   api/                    每个运算一个头文件；只做转发
   gen/                    entries.hpp
@@ -199,6 +232,12 @@ src/
       avx512/             diff.hpp（8 道差分步进）
     cancel/               cancel.hpp/.cpp（查询、行、精确除法；判素和模逆用 nt）
       avx512/             vectors.cpp（指数向量的链、合并、展开）
+    harmonic.cpp          和按序包含的同一翻译单元的部分（2026-11-11，R5）：harmonic_pair、harmonic_lcm、harmonic_leaf、
+                          harmonic_merge、harmonic_fork、harmonic_chain.inc
+  special/                bernoulli；gamma.cpp（数、运行的尺寸、反射、分派）和按序包含的同一翻译单元的部分（2026-11-11，R5）：
+                          gamma_context、gamma_factorial、gamma_stirling、gamma_table、gamma_low、gamma_int.inc
+  partitions/             cospi、hrr 之外：pn.cpp（数、整数、运行、查询）和按序包含的同一翻译单元的部分（R5）：pn_shared、pn_big、
+                          pn_small.inc
 tools/
   build.py、check_layout.py、same_code.py
   core/、fp/、plan/、nt/  各自的生成器（gen_*.py）和输入
@@ -252,6 +291,11 @@ tools/
 - 生成器 → `tools/fp/`。三个输入目录 `tools/fp_inv`、`tools/fp_qv`、`tools/fp_rsqrt` 并进 `tools/fp/inputs/`。
 - `kernel.hpp` 拆成 `format.hpp`（值类型）和 `kernel.hpp`（S 级）。栈界的公式进 `spec/entries.json`，由 `gen_entries.py` 生成，头文件不再手写（契约 03"界作为数据"）。
 - `plan/fp.cpp` 按运算拆成 `plan/fp/*.cpp`。拆开后跨文件的调用（div 的 Karp–Markstein 用 inv 的路线）可能改变内联，所以这一步要比较机器码，变了的话计时。
+  - 2026-11-11（重构 R5）先在 `plan/` 下拆成 `plan/fp_*.cpp`（第 3 节）。28 个函数的机器码变了：`fp_route_method` 不再内联进阶梯和
+    查询（`high_method` 243 → 42 B），跨文件的调用丢了编译器对被调函数的了解，一处定义、别处调用的函数也没有了内部链接时的
+    特化（`km_spec_plan` 686 → 1002 B）。
+  - 计时：七个运算 k 201–8000 的一次调用、查询加执行、单独的查询，共 103 行，测了两次，没有一行两次都过 3 %，按族
+    0.980–1.005（`bench/runs/2026-11-11_split` 第 3、4 节）。目录 `plan/fp/` 和改名随 R4。
 - `recip_u1024`（只给 sqrt 的块根用的 16 limb 倒数）和 inv 在同一级里是两份倒数。这次只搬家改名，在 `kernel.hpp` 里标出这一处待定，合并与否另行测量后定。
 
 ### 4.3 series（binary splitting）
@@ -341,7 +385,7 @@ tools/
 | L2 | 机器原语（`common/machine.hpp`）、team 的 MWAITX 等待、cpu、路线查表（4.6、4.7 后两条） | 只有 worker_main 两个栈槽对调 | — | 完成 |
 | L3a | fp 按 ISA 搬进 `core/fp/`、改名、`gen/` 子目录 | 相同 | — | 完成 |
 | L3b | `format.hpp`、S 级 `sbn4::core::fp`、`api/fp.hpp` 的规则表、规格的名字 | 相同 | — | 完成 |
-| L4 | plan/fp 拆分、短除数内核进 core/fp | 可能变 | fp 的 inv、div、sqrt、rsqrt 大尺寸 | 未做 |
+| L4 | plan/fp 拆分、短除数内核进 core/fp | 拆分：28 个 fp 函数变了（跨单元的调用不再内联） | 拆分：fp 七个运算 k 201–8000，103 行两次，没有一行两次都过 3 %（`bench/runs/2026-11-11_split`） | 拆分完成（2026-11-11，R5：`plan/fp_*.cpp`）；短除数内核进 core/fp、目录 `plan/fp/` 未做（随 R4） |
 | L5 | core 的家族（4.4） | 相同 | — | 完成 |
 | L6 | NTT48（4.5） | 相同 | — | 完成 |
 | L7 | plan 的一次调用分派（4.7） | 相同 | — | 完成 |

@@ -210,9 +210,14 @@ Ball ref(char o, const Ball &a, const Ball &b) {
 }
 uint64_t op_cases = 0, op_blocks_aliased = 0, op_aliased = 0;
 template <class F> uint64_t blocks_of(F &&f) {
+#if SBN4_CHECKED
     const uint64_t b0 = sbn4::cxx::counters().blocks.load();
     f();
     return sbn4::cxx::counters().blocks.load() - b0;
+#else
+    f();
+    return 0;
+#endif
 }
 void operators() {
     for (int64_t p : {2, 64, 300, 2000}) {
@@ -257,7 +262,11 @@ void operators() {
                         const Ball x = o == '+' ? Ball(a + b) : o == '-' ? Ball(a - b) : o == '*' ? Ball(a * b) : Ball(a / b);
                         CHECK(same_ball(x, want));
                     });
+#if SBN4_CHECKED
                     CHECK(nb == (sbn4::fp::len(want.view().m.ns) ? 1u : 0u) || !sbn4::fp::len(want.view().m.ns));
+#else
+                    (void)nb;
+#endif
                 }
                 // aliasing: a = a o b, a o= b, b = a o b (the target an operand: a new block of the need)
                 Ball x = a;
@@ -305,7 +314,11 @@ void operators() {
             {   // negation of an expiring value: in place, no block
                 Ball t = a;
                 const uint64_t nb = blocks_of([&] { Ball u = -std::move(t); CHECK(same_ball(-u, a)); });
+#if SBN4_CHECKED
                 CHECK(nb == (sbn4::fp::len(a.view().m.ns) ? 1u : 0u));   // (the one copy -u makes)
+#else
+                (void)nb;
+#endif
             }
             const auto px = a * b;   // (auto: the proxy; a and b outlive its use)
             Ball fromx = px;

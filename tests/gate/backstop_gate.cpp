@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// Release backstops (refactor R2, bench/runs/2026-11-11_backstops): frame::take checks its bound only in checked builds,
-// so in a release build an under-quote or an over-deep chain would write into whatever lies next. Each backstop here
-// must stop that at the first byte past its range, in every build, a forked child each (non-dumpable, gate::dies):
+// Release backstops (refactor R2, bench/runs/2026-11-11_backstops; hardened 2026-11-22): frame::take enforces bounds
+// and typed-count overflow via SBN4_INVARIANT in every build (S-tier local stack scratch uses frame::take_unchecked),
+// backed by guard pages against out-of-bounds writes past a taken slice. Each backstop here must stop violations in
+// every build, a forked child each (non-dumpable, gate::dies):
 // - A, the region: no access for 64 MiB after its value stack (/proc/self/maps shows it). A child that maps a page
 //   right after the stack where it can (it cannot while the guard is there) and then writes 4 KiB past what it took
 //   dies; so do a take past the end (checked builds stop at take's precondition) and a take that starts past it.
@@ -9,8 +10,8 @@
 //   (team::guarded, the maps); a worker that recurses past its stack dies, and so does one whose single 160 KiB frame
 //   starts inside its stack and ends below it (a one-page guard would be jumped); team_destroy gives the guards back
 //   their access (the storage is written whole afterwards).
-// - F, a child frame's retirement: an exec_fork part that takes past its bytes into its sibling's (with and without a
-//   team), and the C++ layer's heap scratch frame (cxx::run) taken past its bytes, stop at SBN4_FRAME_RETIRED.
+// - F, frame::take bounds check in every build: an exec_fork part that takes past its bytes into its sibling's (with
+//   and without a team), and the C++ layer's heap scratch frame (cxx::run) taken past its bytes, stop at frame::take.
 // - D, under ASan only: the C++ layer's heap scratch is tracked (mimalloc's ASan tracking in the asan variant, and a
 //   poisoned 64-byte redzone after a scratch frame's bytes): a write one byte past a frame and a write to freed
 //   scratch are reported.
@@ -249,13 +250,13 @@ void team_guard_cases() {
     }));
 }
 
-// ---- F: a child frame's retirement ----
+// ---- F: frame::take bounds check in every build ----
 struct fork_ctx {
     size_t take0;
 };
 void fork_part(void *p, unsigned part, const exec &e) {
     const auto &c = *static_cast<const fork_ctx *>(p);
-    if (part == 0) (void)e.stack.take(c.take0, 64);   // (release: unchecked; part 1's frame is the next 4 KiB)
+    if (part == 0) (void)e.stack.take(c.take0, 64);   // (checked in every build: stops before touching part 1's frame)
 }
 void retire_cases() {
     region r;
@@ -293,6 +294,14 @@ void retire_cases() {
     };
     CHECK(!gate::dies([&] { run_with(4096); }));
     CHECK_MSG(gate::dies([&] { run_with(8192); }), "cxx::run: a heap scratch frame past its bytes was not stopped");
+    // typed frame::take<uint64_t> multiplication overflow must abort in every build
+    CHECK_MSG(gate::dies([&] {
+                  alignas(64) uint8_t buf[128];
+                  frame f(buf, sizeof buf);
+                  const volatile size_t n = (SIZE_MAX / sizeof(uint64_t)) + 1;
+                  (void)f.take<uint64_t>(n);
+              }),
+              "frame::take<T>: count * sizeof(T) overflow was not stopped");
 }
 
 // ---- D: heap scratch under ASan ----

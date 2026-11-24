@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# A spec for ../split_inc.py: the line ranges of the original file (f59f8a2a) that became its parts.
+SRC = 'src/special/gamma.cpp'
+P = "Part of special/gamma.cpp's translation unit, included there at its place inside the file's anonymous namespace (not a header of its own: it uses what the file and the parts before it define). "
+PARTS = [
+ (314, 496, 'src/special/gamma_context.inc', P + "The context's shape and sizes, and the product tree (ptree, tree_run) the factorial, the context's build and the integer points use. After it: special/gamma_factorial.inc.", "the context's shape, the product tree"),
+ (497, 791, 'src/special/gamma_factorial.inc', P + "m! by prime swing (fact_shape, fact_run; docs/proofs/gamma-fn.md 15.2), for the context's build and the integer points. Before it: special/gamma_context.inc; after it: special/gamma_stirling.inc.", "m! by prime swing"),
+ (793, 1396, 'src/special/gamma_stirling.inc', P + "It ends outside that namespace, with gamma_ctx_query and gamma_ctx_execute in sbn4::special. Stirling's series: the context's build (build_ctx), a call's shape and run (the rising factorial rf_rect, psi, Gamma, 1/Gamma, log Gamma) and the context's plan (ctx_query). Before it: special/gamma_factorial.inc; after it: the reflection in special/gamma.cpp, then special/gamma_table.inc.", "Stirling: the context's build, a call, the context's plan"),
+ (1471, 2228, 'src/special/gamma_table.inc', P + "The table route for small precisions (1/Gamma(1 + u) from special/gen/rgamma_taylor.hpp, Stirling's rf_rect; docs/proofs/gamma-fn.md 11). Before it: the reflection in special/gamma.cpp; after it: special/gamma_low.inc.", "small precisions: the table route"),
+ (2230, 2423, 'src/special/gamma_low.inc', P + "The low-memory route (no Bernoulli numbers; docs/proofs/gamma-fn.md 12). Before it: special/gamma_table.inc; after it: special/gamma_int.inc.", "the low-memory route"),
+ (2425, 2614, 'src/special/gamma_int.inc', P + "The integer points (docs/proofs/gamma-fn.md 15; the product tree of special/gamma_context.inc, the factorial of special/gamma_factorial.inc). Before it: special/gamma_low.inc; after it: the dispatch in special/gamma.cpp.", "the integer points"),
+]
+HEAD_EDIT = ("// The Gamma family by Stirling's series (special/gamma.hpp; docs/proofs/gamma-fn.md).\n",
+ "The Gamma family by Stirling's series (special/gamma.hpp; docs/proofs/gamma-fn.md). One translation unit in parts, included in this order at their places: special/gamma_context.inc (the context's shape, the product tree), gamma_factorial.inc (m! by prime swing), gamma_stirling.inc (the context's build, a call, the context's plan), gamma_table.inc (small precisions), gamma_low.inc (the low-memory route), gamma_int.inc (the integer points); here the plan's numbers, the run and its sizing, the reflection and the dispatch.")

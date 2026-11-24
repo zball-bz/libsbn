@@ -8,6 +8,7 @@
 // x. The method's boundaries (dioph to 4101, burst above) and its end (2^22; expm1 3145726): the query there, one more
 // unsupported.
 #include "support/exp_checks.hpp"
+#include <algorithm>
 #include <cstdlib>
 
 using namespace expchk;

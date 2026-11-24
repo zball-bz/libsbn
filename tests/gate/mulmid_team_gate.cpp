@@ -225,7 +225,57 @@ int main() {
                 team_ring(k - 1, k / 2, np, w, pattern++, true);
                 team_ring(k - 1, k / 9 + 1, np, w, pattern++, true);
             }
-    if (!gate::tsan) team_ring(140000, 70001, 6, 16, pattern++, true);
+    if (!gate::tsan) {
+        team_ring(140000, 70001, 6, 16, pattern++, true);
+        // Cached Flat middle on 16 ranks (FlatTeamRun fallback when cached, np=6, w=16) bit-identical to serial
+        sbn4::plan::ntt48_plan mp, mps;
+        CHECK(sbn4::plan::ntt48_query_middle(140000, 70001, 6, mp, 16, false).ok() && mp.width == 16);
+        CHECK(sbn4::plan::ntt48_query_middle(140000, 70001, 6, mps, 1, false).ok());
+        const size_t len = 140000 - 70001 + 1;
+        vec a(140000), b(70001), r_par(len), r_ser(len);
+        fill(a.data(), a.size(), pattern++);
+        fill(b.data(), b.size(), pattern++);
+        const uint64_t sb = sbn4::plan::ntt48_spectrum_bytes(mp);
+        const uint64_t need = sbn4::plan::ntt48_frame_takes(mp) + sbn4::plan::take_bytes(sb);
+        const uint64_t sneed = sbn4::plan::ntt48_frame_takes(mps) + sbn4::plan::take_bytes(sb);
+        CHECK(need <= guard_room && sneed <= guard_room);
+        sbn4::frame f(guard + guard_room - need, need);
+        sbn4::frame tf(f.take(mp.table_bytes, 64), mp.table_bytes);
+        const void *h = sbn4::plan::ntt48_prepare(mp, tf, sbn4::team_view{teams[16], 0, 16});
+        void *wbuf = f.take(mp.work_bytes, mp.work_alignment < 64 ? 64 : mp.work_alignment);
+        void *spec = f.take(sb, 64);
+        sbn4::plan::ntt48_forward(mp, h, spec, b.data(), wbuf, sbn4::team_view{teams[16], 0, 16});
+        sbn4::plan::ntt48_apply(mp, h, r_par.data(), a.data(), spec, wbuf, sbn4::team_view{teams[16], 0, 16});
+        sbn4::frame sf(guard + guard_room - sneed, sneed);
+        sbn4::frame stf(sf.take(mps.table_bytes, 64), mps.table_bytes);
+        const void *hs = sbn4::plan::ntt48_prepare(mps, stf);
+        void *swbuf = sf.take(mps.work_bytes, mps.work_alignment < 64 ? 64 : mps.work_alignment);
+        sbn4::plan::ntt48_apply(mps, hs, r_ser.data(), a.data(), spec, swbuf);
+        CHECK_MSG(r_par == r_ser, "Cached Flat middle np 6 w 16 differs from serial");
+        // Non-power-of-two mulmid_query widths (3, 6, 9, 10, 12, 16, 20, 24, 32): <= 16 scales, >= 16 caps at 16
+        for (unsigned tw : {3u, 6u, 9u, 10u, 12u, 16u, 20u, 24u, 32u}) {
+            const unsigned cap = tw >= 16 ? 16u : tw;
+            sbn4::plan::mulmid_plan qp;
+            CHECK(sbn4::plan::mulmid_query(200000, 100000, {0, tw}, qp).ok() && qp.product.width >= 2 &&
+                  qp.product.width <= cap);
+            CHECK(sbn4::plan::mulmid_query(2000000, 1000000, {0, tw}, qp).ok() &&
+                  sbn4::plan::mulmid_tier(qp.tier) == sbn4::plan::mulmid_tier::ntt48_middle_bailey &&
+                  qp.product.width == cap);
+        }
+        {   // Fill-first guards: W9..15 stay on W8 below an = 1M and widen from 1M
+            sbn4::plan::mulmid_plan qp;
+            CHECK(sbn4::plan::mulmid_query(524288, 262144, {0, 12}, qp).ok() &&
+                  sbn4::plan::mulmid_tier(qp.tier) == sbn4::plan::mulmid_tier::ntt48_middle && qp.product.width == 8);
+            CHECK(sbn4::plan::mulmid_query(800000, 400000, {0, 10}, qp).ok() &&
+                  sbn4::plan::mulmid_tier(qp.tier) == sbn4::plan::mulmid_tier::ntt48_middle_bailey && qp.product.width == 8);
+            CHECK(sbn4::plan::mulmid_query(800000, 400000, {0, 12}, qp).ok() &&
+                  sbn4::plan::mulmid_tier(qp.tier) == sbn4::plan::mulmid_tier::ntt48_middle_bailey && qp.product.width == 8);
+            CHECK(sbn4::plan::mulmid_query(1048576, 524288, {0, 10}, qp).ok() &&
+                  sbn4::plan::mulmid_tier(qp.tier) == sbn4::plan::mulmid_tier::ntt48_middle_bailey && qp.product.width == 10);
+            CHECK(sbn4::plan::mulmid_query(1048576, 524288, {0, 12}, qp).ok() &&
+                  sbn4::plan::mulmid_tier(qp.tier) == sbn4::plan::mulmid_tier::ntt48_middle_bailey && qp.product.width == 12);
+        }
+    }
     if (!gate::tsan) {   // 8 ranks with A's spectrum packed (instance.hpp flat_middle_packed: 2^14 vectors, 16 MB)
         team_ring(2 * 100000 - 1, 100000, 8, 8, pattern++, true);
         team_ring(2 * 100000 - 1, 100000 / 9 + 1, 8, 8, pattern++, true);

@@ -7,6 +7,7 @@
 // frame of exactly its quote ending at a PROT_NONE page, the same plan at that limit, one byte below insufficient
 // needing exactly the quote; the one-call API (nothing allocated; half the quote insufficient, z untouched).
 #pragma once
+#include <algorithm>
 #include "plan/flog.hpp"
 #include "support/exp_checks.hpp"
 

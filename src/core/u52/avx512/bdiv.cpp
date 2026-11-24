@@ -2,7 +2,7 @@
 // The 2-adic quotients by a short odd divisor on IFMA (core/bdiv.hpp: bdiv_q_u52, bdiv_q_u52_many; docs/design/layout.md
 // 4.4): radix-2^52 digit chains, up to three dividends at once.
 #include "core/bdiv.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <immintrin.h>
 
 namespace sbn4::core {
@@ -77,7 +77,7 @@ inline void u52_start(u52_chain<NV> &s, limb *q, size_t h) noexcept {
     // 0 .. NV / 2
     const size_t chunks = (s.D + 15) / 16;
     for (size_t c = 0; c < size_t(NV + 2) / 2 && c < 4; ++c)
-        digits16(s.din + 16 * c, q + 13 * c, c < chunks ? std::min<size_t>(13, h > 13 * c ? h - 13 * c : 0) : 0);
+        digits16(s.din + 16 * c, q + 13 * c, c < chunks ? sbn4::algo::min<size_t>(13, h > 13 * c ? h - 13 * c : 0) : 0);
     for (int k = 0; k < NV; ++k) s.A[k] = _mm512_load_si512(s.din + 8 * k);
     s.next = 8 * NV;   // the next digit to enter (a multiple of 8 when I is reloaded)
     s.I = _mm512_load_si512(s.din + (s.next & 63));
@@ -113,7 +113,7 @@ template <int NV>
         if ((++next & 7) == 0) {
             if ((next & 15) == 0) {   // a new chunk: 16 digits from limbs 13 next / 16
                 const size_t c16 = next / 16, at = 13 * c16;
-                digits16(s.din + (next & 63), s.q + std::min(at, s.h), s.h > at ? std::min<size_t>(13, s.h - at) : 0);
+                digits16(s.din + (next & 63), s.q + sbn4::algo::min(at, s.h), s.h > at ? sbn4::algo::min<size_t>(13, s.h - at) : 0);
             }
             I = _mm512_load_si512(s.din + (next & 63));
         }
@@ -168,8 +168,12 @@ void bdiv_u52_run(limb *const *q, const size_t *h, unsigned k, const limb *bd) n
     d.B[0] = _mm512_maskz_mov_epi64(0xfc, d.B[0]);
     d.S[0] = _mm512_maskz_mov_epi64(0xfc, d.S[0]);
     d.b0 = bd[0], d.b1 = bd[1], d.np = (0 - binvert_limb(bd[0])) & mask52;   // -b^-1 mod 2^52
-    unsigned o[3] = {0, 1, 2};   // by increasing length
-    std::sort(o, o + k, [&](unsigned x, unsigned y) { return h[x] < h[y]; });
+    unsigned o[3] = {0, 1, 2};   // by increasing length (k <= 3)
+    if (k >= 2 && h[o[1]] < h[o[0]]) std::swap(o[0], o[1]);
+    if (k == 3) {
+        if (h[o[2]] < h[o[1]]) std::swap(o[1], o[2]);
+        if (h[o[1]] < h[o[0]]) std::swap(o[0], o[1]);
+    }
     u52_chain<NV> s[3];
     for (unsigned j = 0; j < k; ++j) u52_start(s[j], q[o[j]], h[o[j]]);
     // all k to the shortest's end, then one fewer (three at most where the windows fit the registers: 3 NV + 2 NV
@@ -205,10 +209,10 @@ void bdiv_q_u52_many(limb *const *q, const size_t *h, unsigned k, const limb *b,
     size_t hm = 0;
     for (unsigned j = 0; j < k; ++j) {
         SBN4_REQUIRE(h[j] >= 1, "bdiv_q_u52: a dividend of a limb at least");
-        hm = std::max(hm, h[j]);
+        hm = sbn4::algo::max(hm, h[j]);
     }
-    bn = std::min(bn, hm);   // (limbs from a chain's h on reach only digits it drops)
-    const size_t nd = std::min((64 * bn + 51) / 52, (64 * hm + 51) / 52);
+    bn = sbn4::algo::min(bn, hm);   // (limbs from a chain's h on reach only digits it drops)
+    const size_t nd = sbn4::algo::min((64 * bn + 51) / 52, (64 * hm + 51) / 52);
     alignas(64) limb buf[1 + 8 * 6 + 8] = {};   // buf[0] = 0 below digit 0 (S's lane shift), digits from buf[1]
     limb *bd = buf + 1;
     for (size_t j = 0; j < nd; ++j) bd[j] = digit52(b, bn, j);

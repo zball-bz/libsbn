@@ -570,6 +570,66 @@
    "isa": "any"
   },
   {
+   "path": "src/plan/fp_mul.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "extra_flags": [
+    "-falign-functions=64"
+   ],
+   "isa": "any"
+  },
+  {
+   "path": "src/plan/fp_inv.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "extra_flags": [
+    "-falign-functions=64"
+   ],
+   "isa": "any"
+  },
+  {
+   "path": "src/plan/fp_rsqrt.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "extra_flags": [
+    "-falign-functions=64"
+   ],
+   "isa": "any"
+  },
+  {
+   "path": "src/plan/fp_km.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "extra_flags": [
+    "-falign-functions=64"
+   ],
+   "isa": "any"
+  },
+  {
+   "path": "src/plan/fp_root.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "extra_flags": [
+    "-falign-functions=64"
+   ],
+   "isa": "any"
+  },
+  {
+   "path": "src/plan/fp_cbrt.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "extra_flags": [
+    "-falign-functions=64"
+   ],
+   "isa": "any"
+  },
+  {
    "path": "src/plan/fexp.cpp",
    "language": "cxx",
    "group": "native",
@@ -908,6 +968,13 @@
   },
   {
    "path": "src/series/cancel/cancel.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/series/cancel/factored.cpp",
    "language": "cxx",
    "group": "native",
    "layer": "plan",

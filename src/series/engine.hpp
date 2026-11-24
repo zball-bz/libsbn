@@ -51,7 +51,10 @@ struct series_tree {
     uint32_t leaf = 16;                           // leaf batch terms (>= 1)
     merge_route route = merge_route::automatic;
     tree_split split = tree_split::midpoint;      // the forks' cut
-    uint8_t forks = 1;                            // 0: never fork (one serial subtree on the whole team)
+    uint8_t forks = 1;                            // 0: never fork (serial subtrees only); 1: auto (defers forks on
+                                                  // huge top nodes D >= 16M limbs so top NTT48 saturates W without
+                                                  // summing parallel subframes); 2: eager fork from root; 10..30:
+                                                  // defer forks while node D >= 2^forks limbs (budget ladder / gates)
     uint8_t words = 2;                            // the leaf batches (bsplit.md 4.4): 2 exact_batch (the merge program on
                                                   // exact integers, any recipe; positive hyper on words), 3 the same
                                                   // with word groups for every recipe but binary (e 13 % slower than
@@ -73,7 +76,12 @@ struct series_tree {
                                                   // degree 32. Measured 2026-11-03 (bench/runs/2026-11-03_fd), 2
                                                   // over 0: 3e7 one rank zeta(3) 0.929, Catalan 0.961, pi 0.965,
                                                   // log 2 0.967; 1e9 W16 zeta(3) 0.974, Catalan 0.983, log 2 0.992
-    uint8_t reserved[2] = {};
+    uint8_t gcd_factored = 1;                     // upper-tree prime-factor cancellation (series/cancel/factored.hpp):
+                                                  // 0: off; 1: automatic (uncancelled D >= fac_auto_min_limbs);
+                                                  // 10..31: forced on nodes up to 2^k terms in serial_root (gates/bench);
+                                                  // automatically disabled when effective gcd >= 13
+    uint8_t ntt_lean = 0;                         // NTT48 Bailey prime group size (0: full 2*np planes; 4, 2, 1:
+                                                  // np + g planes via ntt48_query_lean; budget ladder)
 };
 
 // A one-block series' run decisions (bsplit.md 9.2 D): the query's account records them, the run reads them instead of
@@ -140,13 +148,13 @@ double series_product_ns(uint64_t an, uint64_t bn, unsigned threads) noexcept;
 inline uint64_t series_exact_bytes(const series_facts &F, uint64_t a, uint64_t b, unsigned need, uint64_t leaf,
                                    unsigned width = 1, merge_route route = merge_route::automatic) noexcept {
     series_tree t;
-    t.leaf = uint32_t(leaf), t.route = route, t.forks = 0, t.gcd = 0;
+    t.leaf = uint32_t(leaf), t.route = route, t.forks = 0, t.gcd = 0, t.gcd_factored = 0;
     return series_exact_bytes(F, a, b, need, t, width);
 }
 inline void series_exact(const series_facts &F, uint64_t a, uint64_t b, unsigned need, uint64_t leaf, const exec &e,
                          node_value &out, merge_route route = merge_route::automatic) noexcept {
     series_tree t;
-    t.leaf = uint32_t(leaf), t.route = route, t.forks = 0, t.gcd = 0;
+    t.leaf = uint32_t(leaf), t.route = route, t.forks = 0, t.gcd = 0, t.gcd_factored = 0;
     series_exact(F, a, b, need, t, e, out);
 }
 

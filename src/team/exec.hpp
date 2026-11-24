@@ -43,8 +43,6 @@ inline void exec_fork(const exec &e, unsigned split, size_t bytes0, size_t bytes
     frame_scope scope(e.stack);
     detail::exec_fork_job job{{e.stack.sub(bytes0), e.stack.sub(bytes1)}, fn, ctx};
     team_fork(e.team, split, detail::exec_fork_part, &job);
-    SBN4_FRAME_RETIRED(job.part[0]);   // part 0's overrun would sit in part 1's frame, part 1's in the caller's next take
-    SBN4_FRAME_RETIRED(job.part[1]);
 }
 
 // dst[0 .. n) = src[0 .. n) (64-bit words, not overlapping), and dst[0 .. n) = 0: from exec_copy_min words on the

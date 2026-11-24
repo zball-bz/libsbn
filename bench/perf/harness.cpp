@@ -6,6 +6,7 @@
 // (cool_waits). Downclocking below the gate temperature is part of the measured performance (the owner).
 #include "perf.hpp"
 #include "team/team.hpp"
+#include <algorithm>
 #include <csignal>
 #include <climits>
 #include <fcntl.h>

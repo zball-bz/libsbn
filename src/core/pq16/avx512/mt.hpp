@@ -36,7 +36,7 @@
 #pragma once
 #include "core/pq16/segcarry.hpp"
 #include "team/team.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cstring>
 
 #ifdef SBN4_MT_PROFILE
@@ -284,7 +284,7 @@ template <unsigned B, bool S> struct vx_mt_front_geometry {
 template <unsigned B, bool S> static vx_mt_front_geometry<B, S> vx_mt_fronts(const vx_mt<B, S> &c) {
     const unsigned N = c.t->shape.nfull;
     return {c.cyclic ? size_t(N) * B / 32 : c.an + c.bn, size_t(c.M == 1 ? c.n / 4 : c.n) * B / 32,
-            c.cyclic ? unsigned(std::max<size_t>(N, 64 * std::min(c.an, c.bn) / B + 1)) : N};
+            c.cyclic ? unsigned(sbn4::algo::max<size_t>(N, 64 * sbn4::algo::min(c.an, c.bn) / B + 1)) : N};
 }
 // The first point of run `run` of a front (rank 0's part of it): M = 1 eighth e = run, M > 1 (quarter, eighth) =
 // (run / 8, run % 8).
@@ -326,7 +326,7 @@ template <unsigned B, bool S> static void vx_mt_rows_store(vx_mt<B, S> &c, unsig
             c.tr[base + i] = c.segs[base + i].carry;
             const size_t start = f * g.limbs_front + (vx_mt_run_point(c, run) + 8 * size_t(c.L) * rank) * B / 32;
             if (p != c.r + start) {
-                const size_t direct = start < g.size ? std::min(seg_limbs, g.size - start) : 0;
+                const size_t direct = start < g.size ? sbn4::algo::min(seg_limbs, g.size - start) : 0;
                 std::memcpy(c.r + start, p, 8 * direct);
                 for (size_t k = direct; k < seg_limbs; ++k) vx_mt_put(fr.target, start + k, p[k]);
             }
@@ -361,7 +361,7 @@ template <unsigned B, bool S> static void vx_mt_rows_inverse_emit(vx_mt<B, S> &c
             }
         for (unsigned e = 0; e < 8; ++e)
             for (unsigned k0 = 0; k0 < C; k0 += vx_seg / 8) {  // the stage holds vx_seg points of each front
-                const unsigned kn = std::min(C - k0, vx_seg / 8);
+                const unsigned kn = sbn4::algo::min(C - k0, vx_seg / 8);
                 const double *const qp[4] = {
                     vx_mt_stg(c, rank, c.A, 0, e, tc, k0), vx_mt_stg(c, rank, c.A, 1, e, tc, k0),
                     vx_mt_stg(c, rank, c.A, 2, e, tc, k0), vx_mt_stg(c, rank, c.A, 3, e, tc, k0)};
@@ -419,7 +419,7 @@ template <unsigned M, unsigned B, bool S> static void vx_mt_rows_inverse_emit_m(
         }
         for (unsigned run = 0; run < 32; ++run)
             for (unsigned k0 = 0; k0 < C; k0 += vx_seg / 8) {  // the stage holds vx_seg points of each front
-                const unsigned kn = std::min(C - k0, vx_seg / 8), j0 = unsigned(vx_mt_run_point(c, run)) + 8 * (tc + k0);
+                const unsigned kn = sbn4::algo::min(C - k0, vx_seg / 8), j0 = unsigned(vx_mt_run_point(c, run)) + 8 * (tc + k0);
                 const double *bp[M];
                 for (unsigned b = 0; b < M; ++b)
                     bp[b] = c.staging ? vx_mt_stg_m(c, rank, b, run, k0) : c.A + 2 * (size_t(b) * n + j0);
@@ -544,7 +544,7 @@ template <unsigned B, bool S> static void vx_mt_rows_repair(vx_mt<B, S> &c, unsi
         bool nonzero = false;
         for (unsigned run = 0; run < c.R; ++run) {
             const size_t start = fr.F * g.limbs_front + (vx_mt_run_point(c, run) + 8 * size_t(c.L) * rank) * B / 32;
-            for (size_t pos = std::max(start, g.size), hi = std::min(start + seg_limbs, end_F); pos < hi; ++pos)
+            for (size_t pos = sbn4::algo::max(start, g.size), hi = sbn4::algo::min(start + seg_limbs, end_F); pos < hi; ++pos)
                 nonzero |= c.tail[pos - fr.target.tail_base] != 0;
         }
         c.tail_nonzero[rank] = nonzero;
@@ -679,7 +679,7 @@ template <unsigned B, bool S> static void vx_mt_emit(vx_mt<B, S> &c) {
     }
     const unsigned N = c.t->shape.nfull;
     c.ok = vx_emit<B, S>(c.r, c.cyclic ? size_t(N) * B / 32 : c.an + c.bn, c.A, *c.t, c.tail,
-                         c.cyclic ? unsigned(std::max<size_t>(N, 64 * std::min(c.an, c.bn) / B + 1)) : N, c.cyclic);
+                         c.cyclic ? unsigned(sbn4::algo::max<size_t>(N, 64 * sbn4::algo::min(c.an, c.bn) / B + 1)) : N, c.cyclic);
 }
 
 // Phase k of rank `rank`: 0 input (+ stage 0 in rows mode), 1 stage 0 (shared), 2 units, 3 inverse stage 0 (+ the
@@ -951,7 +951,7 @@ template <unsigned B, bool S> static unsigned vx_mt_check(uint64_t *r, const uin
     for (unsigned k = T; k-- > 0;) vx_mt_phase(c, 4, k, T);
     if (!c.staging && std::memcmp(c.A, s.A, 8 * spec)) bad |= 4;
     s.ok = vx_emit<B, S>(s.r, size, s.A, t, s.tail,
-                         cyclic ? unsigned(std::max<size_t>(N, 64 * std::min(an, bn) / B + 1)) : N, cyclic);
+                         cyclic ? unsigned(sbn4::algo::max<size_t>(N, 64 * sbn4::algo::min(an, bn) / B + 1)) : N, cyclic);
     vx_mt_emit(c);
     if (!s.ok || !c.ok || std::memcmp(r, r0, 8 * size)) bad |= 8;
     return bad;

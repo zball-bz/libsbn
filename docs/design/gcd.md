@@ -72,7 +72,7 @@ v3 的资料：
 
 ## 4. 大尺寸：HGCD（plan/gcd，第 2、3 步，已做）
 
-结构同 GMP 和 v3（`plan/gcd.cpp` 是 GMP `mpn_hgcd`、`hgcd_step`、`gcd_subdiv_step`、`hgcd_matrix_{adjust,update_q,mul,
+结构同 GMP 和 v3（`plan/gcd.cpp`，HGCD 在它包含的 `gcd_engine.inc`，是 GMP `mpn_hgcd`、`hgcd_step`、`gcd_subdiv_step`、`hgcd_matrix_{adjust,update_q,mul,
 mul_1}`、`mpn_gcd` 的控制结构，保留 GMP 声明；内核、乘积、除法和存储是 v4 的）：
 - **外层（gcd）**：只要 n 大于 finish（768 limb）：
   1. 对高位的一段（前缀）做 HGCD 得到 M；
@@ -130,7 +130,7 @@ mul_1}`、`mpn_gcd` 的控制结构，保留 GMP 声明；内核、乘积、除�
 
 ## 5. 扩展 GCD（第 5 步，已做）
 
-- 代码（`plan/gcd.cpp` `gcdext_pair`，2026-11-07 核对）：
+- 代码（`plan/gcd_ext.inc` `gcdext_pair`，2026-11-07 核对）：
   - 外层：HGCD（`reduce`）或一步 `subdiv` 的每个约化矩阵都留在帧里（`keep`，history），不在外层乘余因子；
   - 先得到 g：一对降到收尾（`gcdext_finish` = 64 limb）以下时，在副本上做 GMP 的带余因子 Lehmer（`gcdext_lehmer`：头矩阵同时施加到
     值的行和余因子的行，`gcdext_hook`、`gcdext_1`），只算一个余因子 u，另一个 v = (g − u a)/b 用精确除法（`compute_v`）；外层

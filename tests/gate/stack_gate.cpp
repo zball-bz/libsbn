@@ -32,6 +32,7 @@
 #include "special/gamma.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"
+#include <algorithm>
 #include <cstring>
 #include <functional>
 #include <memory>

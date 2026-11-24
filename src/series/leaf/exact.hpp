@@ -2,6 +2,7 @@
 // The exact leaf batch's integers (docs/design/bsplit.md 4.4): signed limb integers (sint) and words (wint), the
 // recipe's merge program on them expanded at compile time (exact_out), word groups.
 #pragma once
+#include "common/algo.hpp"
 #include "series/engine/internal.hpp"
 
 namespace sbn4::series::engine {
@@ -80,7 +81,7 @@ inline void sint_addmul(sint &r, const sint &x0, const sint &y0) noexcept {
     }
     const sint &x = x0.n >= y0.n ? x0 : y0, &y = x0.n >= y0.n ? y0 : x0;
     const uint32_t s = x.neg ^ y.neg;
-    const uint64_t m = std::max(r.n, x.n + y.n) + 1;
+    const uint64_t m = sbn4::algo::max(r.n, x.n + y.n) + 1;
     r.p[r.n] = 0, r.p[r.n + 1] = 0;   // (m - r.n is 1 or 2 but for a short r: no memset call per term)
     for (uint64_t i = r.n + 2; i < m; ++i) r.p[i] = 0;
     if (s == r.neg) {
@@ -141,7 +142,7 @@ inline void sint_addmul(sint &r, const sint &x, const wint &y) noexcept {
         return;
     }
     const uint32_t s = x.neg ^ y.neg;
-    const uint64_t m = std::max(r.n, x.n + 1) + 1;
+    const uint64_t m = sbn4::algo::max(r.n, x.n + 1) + 1;
     r.p[r.n] = 0, r.p[r.n + 1] = 0;   // (m - r.n is 1 or 2 but for a short r: no memset call per term)
     for (uint64_t i = r.n + 2; i < m; ++i) r.p[i] = 0;
     if (s == r.neg) {

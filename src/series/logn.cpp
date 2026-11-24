@@ -6,7 +6,7 @@
 #include "nt/factor.hpp"
 #include "series/catalog.hpp"
 #include "series/gen/log_relations.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <array>
 #include <cmath>
 #include <limits>
@@ -303,7 +303,7 @@ unsigned near_smooth(uint64_t q, relation *out) noexcept {
                                 // u / v = (q m) / s over their common factor
                                 uint64_t A = uint64_t(Tm), B = s;
                                 for (unsigned k = 0; k < 5; ++k)
-                                    for (int c = std::min(me[k], se[k]); c > 0; --c) A /= small_base[k], B /= small_base[k];
+                                    for (int c = sbn4::algo::min(me[k], se[k]); c > 0; --c) A /= small_base[k], B /= small_base[k];
                                 const bool qtop = A > B;
                                 const uint64_t u = qtop ? A : B, v = qtop ? B : A;
                                 if (u / 2 >= v) continue;
@@ -367,11 +367,11 @@ struct context {
         for (unsigned i = 0; i < nn; ++i) admit(ns[i]);
         unsigned order[most];
         for (unsigned i = 0; i < na; ++i) order[i] = i;
-        std::sort(order, order + na, [&](unsigned a, unsigned b) {
+        sbn4::algo::sort(order, order + na, [&](unsigned a, unsigned b) {
             if (est[a] != est[b]) return est[a] < est[b];
             return all[a].u != all[b].u ? all[a].u < all[b].u : all[a].v < all[b].v;
         });
-        c.n = std::min(na, cand_max);
+        c.n = sbn4::algo::min(na, cand_max);
         for (unsigned i = 0; i < c.n; ++i) c.r[i] = all[order[i]];
     }
     const prime_choices *of(uint64_t q) noexcept {
@@ -469,7 +469,7 @@ struct search {
             const double total = cost + gen::log_support_cost[t.support()];
             if (total < best) {
                 best = total, nchosen = ncur;
-                std::copy(cur, cur + ncur, chosen);
+                sbn4::algo::copy(cur, cur + ncur, chosen);
             }
             return;
         }

@@ -76,7 +76,7 @@
 `harmonic_execute`（`series/harmonic.hpp`）：n、项数 N，根 [1, N) 的 B = 1 + T/D²、A = E/D³（开 lcm 时 A = E/(M D²)），各在相对 2^−bits 内。
 
 - **精确结点。** (U, D, T, C, E) 的定义、叶子 (n², k, n², 1, n²) 和合并式写在 harmonic.hpp 文件头；gamma.md §2.2 推导了 E 那一行（左右两部分的项分别给出 E_L/D_L³ 和 (U_L/D_L²)[(C_L/D_L)(T_R/D_R²) + E_R/D_R³]，两边乘 D³），"其余同理"；C、E 是整数因为 H(a,k) 的分母整除 D。设计时用 90 棵随机切点的树和直接求和的有理数核对过（`recursion.txt`，不在门禁里）。乘积走 PQ16 时继承它的经验保证。
-- **块链**（gamma.md 3.4、4.3，`harmonic.cpp` `merge_chain`）：项全为正，块的尾作右操作数，只留 D、T、E，各截到它在 B 中的份额所需的 limb（`keep`）；项为正，所以截断误差相对于份额，不会被抵消放大。
+- **块链**（gamma.md 3.4、4.3，`harmonic_chain.inc`（harmonic.cpp 的部分）`merge_chain`）：项全为正，块的尾作右操作数，只留 D、T、E，各截到它在 B 中的份额所需的 limb（`keep`）；项为正，所以截断误差相对于份额，不会被抵消放大。
 - 块链的计数（2026-11-07 补；gamma.md 3.3 的"c·m·ε"）。份额：结点 [a, b) 的 T/D² = Σ_{k∈[a,b)} t_k/t_{a−1}，E/D³ =
   Σ_k (t_k/t_{a−1})·H(a, k)，H(a, k) = Σ_{a≤j≤k} 1/j，C/D = H(a, b−1)；所以乘 ω_a = t_{a−1} 后，T 一侧是 B 在 [a, N) 的份额 β_a，
   E 一侧 ≤ H_N·β_a。`share_log2(n, a)` 是 β_a/B 的上界（a ≤ n + 1 时取 0；之后 t_a/(1 − n²/a²) 除以 B ≥ t_n）。

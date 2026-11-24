@@ -3,13 +3,13 @@
 src/ 下每个源文件恰好属于 config/families.json 的一个家族；每个家族写明它按函数、按级有哪些实现，并点出同一函数的
 第二份实现（现在没有）。新文件不归类，构建就失败。
 
-21 个家族，317 个文件。
+21 个家族，359 个文件。
 
-## infrastructure（20 个文件）
+## infrastructure（21 个文件）
 
 Not a function family: status, frame, checks and plan shapes (common), the CPU check, the team runtime, the memory region, and the entry specification generated from spec/entries.json.
 
-`common/check.cpp`, `common/check.hpp`, `common/f64.hpp`, `common/frame.hpp`, `common/machine.hpp`, `common/overlap.hpp`, `common/plan_shape.hpp`, `common/query_count.cpp`, `common/query_count.hpp`, `common/status.hpp`, `common/x86_64/machine.hpp`, `cpu/cpu.hpp`, `cpu/x86_64/cpu.cpp`, `gen/entries.hpp`, `region/region.cpp`, `region/region.hpp`, `team/exec.hpp`, `team/team.cpp`, `team/team.hpp`, `team/x86_64/wait.inc`
+`common/algo.hpp`, `common/check.cpp`, `common/check.hpp`, `common/f64.hpp`, `common/frame.hpp`, `common/machine.hpp`, `common/overlap.hpp`, `common/plan_shape.hpp`, `common/query_count.cpp`, `common/query_count.hpp`, `common/status.hpp`, `common/x86_64/machine.hpp`, `cpu/cpu.hpp`, `cpu/x86_64/cpu.cpp`, `gen/entries.hpp`, `region/region.cpp`, `region/region.hpp`, `team/exec.hpp`, `team/team.cpp`, `team/team.hpp`, `team/x86_64/wait.inc`
 
 ## linear word kernels（9 个文件）
 
@@ -35,11 +35,11 @@ NTT48: number-theoretic transforms over primes a 2^36 + 1 (Flat and Bailey, on a
 
 `core/ntt48/avx512/arith.hpp`, `core/ntt48/avx512/codec.hpp`, `core/ntt48/avx512/col.hpp`, `core/ntt48/avx512/emit.hpp`, `core/ntt48/avx512/engine.hpp`, `core/ntt48/avx512/flat.hpp`, `core/ntt48/avx512/fuse.hpp`, `core/ntt48/avx512/instance.hpp`, `core/ntt48/avx512/np10.cpp`, `core/ntt48/avx512/np4.cpp`, `core/ntt48/avx512/np5.cpp`, `core/ntt48/avx512/np6.cpp`, `core/ntt48/avx512/np7.cpp`, `core/ntt48/avx512/np8.cpp`, `core/ntt48/avx512/np9.cpp`, `core/ntt48/avx512/rows.hpp`, `core/ntt48/avx512/tables.hpp`, `core/ntt48/avx512/tile.hpp`, `core/ntt48/build_contract.hpp`, `core/ntt48/coefficient_bound.hpp`, `core/ntt48/geom.hpp`, `core/ntt48/geometry_policy.hpp`, `core/ntt48/instances.hpp`, `core/ntt48/plan.hpp`, `core/ntt48/root_bank.cpp`, `core/ntt48/root_bank.hpp`, `core/ntt48/scratch_adapter.hpp`, `gen/znver5/ntt48_loaded_rule.hpp`, `gen/znver5/ntt48_rule.hpp`, `gen/znver5/ntt48_team_rule.hpp`, `plan/ntt48.cpp`, `plan/ntt48.hpp`
 
-## integer product, routing and spectra（12 个文件）
+## integer product, routing and spectra（15 个文件）
 
 One router for every product (sbn4::mul / sqr and the planned callers): the tier by the measured route table, unbalanced shapes, folds with a short product, product slots for composites, and stored spectra (PQ16 and NTT48). It runs the tiers above; it has no arithmetic of its own.
 
-`gen/znver5/route_mul.hpp`, `gen/znver5/team_load_cost.hpp`, `plan/avx512/route_lookup.hpp`, `plan/backend.hpp`, `plan/fold.cpp`, `plan/fold.hpp`, `plan/mul.cpp`, `plan/mul.hpp`, `plan/slot.cpp`, `plan/slot.hpp`, `plan/spectrum.cpp`, `plan/spectrum.hpp`
+`gen/znver5/route_mul.hpp`, `gen/znver5/team_load_cost.hpp`, `plan/avx512/route_lookup.hpp`, `plan/backend.hpp`, `plan/fold.cpp`, `plan/fold.hpp`, `plan/mul.cpp`, `plan/mul.hpp`, `plan/mul_blocked.inc`, `plan/mul_ntt48.inc`, `plan/mul_route.inc`, `plan/slot.cpp`, `plan/slot.hpp`, `plan/spectrum.cpp`, `plan/spectrum.hpp`
 
 ## middle product（3 个文件）
 
@@ -59,11 +59,11 @@ Integer sqrtrem / sqrt / exact square root by the fp inverse root (Newton) on th
 
 `plan/sqrt.cpp`, `plan/sqrt.hpp`
 
-## gcd（9 个文件）
+## gcd（13 个文件）
 
 gcd, gcdext, jacobi: the small (Lehmer, AVX-512) core and the subquadratic recursion on the product tiers (team dots).
 
-`core/gcd/avx512/rows.cpp`, `core/gcd/avx512/small.cpp`, `core/gcd/head.hpp`, `core/gcd/jacobi.hpp`, `core/gcd/odd.hpp`, `core/gcd/rows.hpp`, `core/gcd/small.hpp`, `plan/gcd.cpp`, `plan/gcd.hpp`
+`core/gcd/avx512/rows.cpp`, `core/gcd/avx512/small.cpp`, `core/gcd/head.hpp`, `core/gcd/jacobi.hpp`, `core/gcd/odd.hpp`, `core/gcd/rows.hpp`, `core/gcd/small.hpp`, `plan/gcd.cpp`, `plan/gcd.hpp`, `plan/gcd_engine.inc`, `plan/gcd_ext.inc`, `plan/gcd_jacobi.inc`, `plan/gcd_recursion.inc`
 
 ## radix conversion（28 个文件）
 
@@ -77,11 +77,11 @@ S-tier fp functions to 512 limbs (add / sub, mul / sqr, inv, div, sqrt, rsqrt, c
 
 `core/fp/avx512/addsub.S`, `core/fp/avx512/div_km.cpp`, `core/fp/avx512/gen/div_entry.S`, `core/fp/avx512/gen/ifma_kit.S`, `core/fp/avx512/gen/inv_chain.S`, `core/fp/avx512/gen/inv_entry.S`, `core/fp/avx512/gen/rsqrt_chain.S`, `core/fp/avx512/gen/rsqrt_mid.S`, `core/fp/avx512/gen/sqrt_entry.S`, `core/fp/avx512/inv_ifma.cpp`, `core/fp/avx512/inv_sched.hpp`, `core/fp/avx512/rsqrt_entry.S`, `core/fp/avx512/rsqrt_ifma.S`, `core/fp/avx512/sqrt_block.cpp`, `core/fp/avx512/sqrt_block_digits.hpp`, `core/fp/cbrt.cpp`, `core/fp/exp.cpp`, `core/fp/exp_parts.hpp`, `core/fp/format.hpp`, `core/fp/gen/elem_tables.cpp`, `core/fp/gen/elem_tables.hpp`, `core/fp/gen/trig_tables.cpp`, `core/fp/gen/trig_tables.hpp`, `core/fp/kernel.hpp`, `core/fp/log.cpp`, `core/fp/mul_glue.cpp`, `core/fp/sqrt_km.cpp`, `core/fp/trig.cpp`, `core/fp/x86_64/gen/mul.S`, `core/fp/x86_64/recip_u1024.s`, `core/fp/x86_64/shift_add.s`, `core/fp/x86_64/sqrt_fix.cpp`
 
-## fp routes（15 个文件）
+## fp routes（32 个文件）
 
-The fp functions above 512 limbs and the composites: Newton / Karp-Markstein routes (fp.cpp), the exp burst engine (one engine for exp, log and trig since the 2026-11-06 dedup, fexp_parts), log, trig and inverse trig, hyperbolic, pow and n-th root.
+The fp functions above 512 limbs and the composites: Newton / Karp-Markstein routes (fp.cpp and its parts fp_*.cpp), the exp burst engine (one engine for exp, log and trig since the 2026-11-06 dedup, fexp_parts), log, trig and inverse trig, hyperbolic, pow and n-th root.
 
-`plan/fcompose.hpp`, `plan/fexp.cpp`, `plan/fexp.hpp`, `plan/fexp_parts.cpp`, `plan/fexp_parts.hpp`, `plan/fhyp.cpp`, `plan/fhyp.hpp`, `plan/flog.cpp`, `plan/flog.hpp`, `plan/fp.cpp`, `plan/fp.hpp`, `plan/fpow.cpp`, `plan/fpow.hpp`, `plan/ftrig.cpp`, `plan/ftrig.hpp`
+`plan/fcompose.hpp`, `plan/fexp.cpp`, `plan/fexp.hpp`, `plan/fexp_parts.cpp`, `plan/fexp_parts.hpp`, `plan/fexp_parts_bsplit.hpp`, `plan/fexp_parts_chunks.hpp`, `plan/fexp_parts_run.hpp`, `plan/fexp_parts_tree.hpp`, `plan/fhyp.cpp`, `plan/fhyp.hpp`, `plan/flog.cpp`, `plan/flog.hpp`, `plan/fp.cpp`, `plan/fp.hpp`, `plan/fp_cbrt.cpp`, `plan/fp_inv.cpp`, `plan/fp_km.cpp`, `plan/fp_mul.cpp`, `plan/fp_parts.hpp`, `plan/fp_root.cpp`, `plan/fp_rsqrt.cpp`, `plan/fpow.cpp`, `plan/fpow.hpp`, `plan/ftrig.cpp`, `plan/ftrig.hpp`, `plan/ftrig_atan.inc`, `plan/ftrig_basis.inc`, `plan/ftrig_burst.inc`, `plan/ftrig_inverse.inc`, `plan/ftrig_ring.inc`, `plan/ftrig_sct.inc`
 
 ## tuning（5 个文件）
 
@@ -101,11 +101,11 @@ Word number theory (Montgomery arithmetic, Miller-Rabin, modular inverse and squ
 
 `nt/avx512/lanes.hpp`, `nt/avx512/sieve.hpp`, `nt/avx512/trial.hpp`, `nt/backend.hpp`, `nt/buckets.hpp`, `nt/ecm_lanes.hpp`, `nt/factor.hpp`, `nt/factor_tune.hpp`, `nt/factor_word.cpp`, `nt/gen/ecm_tables.hpp`, `nt/gen/sieve_wheel.hpp`, `nt/hrr.cpp`, `nt/hrr.hpp`, `nt/lane_moduli.hpp`, `nt/lanes.hpp`, `nt/poly_sieve.cpp`, `nt/poly_sieve.hpp`, `nt/prime_lanes.hpp`, `nt/prime_sieve.cpp`, `nt/prime_sieve.hpp`, `nt/prime_word.cpp`, `nt/word.cpp`, `nt/word.hpp`
 
-## binary splitting and constants（46 个文件）
+## binary splitting and constants（54 个文件）
 
 The series engine (trees, leaves, exact leaf batches, cancellation), the constants catalog (pi, e, log 2, zeta 3, Catalan, gamma, log n), the exp and trig bases.
 
-`series/basis_lattice.hpp`, `series/cancel/avx512/vectors.cpp`, `series/cancel/cancel.cpp`, `series/cancel/cancel.hpp`, `series/catalog.cpp`, `series/catalog.hpp`, `series/chain.cpp`, `series/constant.cpp`, `series/constant.hpp`, `series/engine.hpp`, `series/engine/account.cpp`, `series/engine/internal.hpp`, `series/engine/limited.cpp`, `series/engine/merge.cpp`, `series/engine/product.cpp`, `series/engine/serial.cpp`, `series/engine/tree.cpp`, `series/engine/values.cpp`, `series/exp_basis.cpp`, `series/exp_basis.hpp`, `series/facts.cpp`, `series/facts.hpp`, `series/gen/constant_tables.hpp`, `series/gen/exp_basis_pairs.hpp`, `series/gen/log_relations.hpp`, `series/harmonic.cpp`, `series/harmonic.hpp`, `series/leaf/avx512/diff.hpp`, `series/leaf/backend.hpp`, `series/leaf/batch.cpp`, `series/leaf/diff.cpp`, `series/leaf/diff.hpp`, `series/leaf/exact.cpp`, `series/leaf/exact.hpp`, `series/leaf/values.cpp`, `series/leaf/values.hpp`, `series/leaf/words.cpp`, `series/logn.cpp`, `series/logn.hpp`, `series/merge.hpp`, `series/ops.hpp`, `series/plan.cpp`, `series/plan.hpp`, `series/term.hpp`, `series/trig_basis.cpp`, `series/trig_basis.hpp`
+`series/basis_lattice.hpp`, `series/cancel/avx512/vectors.cpp`, `series/cancel/cancel.cpp`, `series/cancel/cancel.hpp`, `series/cancel/factored.cpp`, `series/cancel/factored.hpp`, `series/catalog.cpp`, `series/catalog.hpp`, `series/chain.cpp`, `series/constant.cpp`, `series/constant.hpp`, `series/engine.hpp`, `series/engine/account.cpp`, `series/engine/internal.hpp`, `series/engine/limited.cpp`, `series/engine/merge.cpp`, `series/engine/product.cpp`, `series/engine/serial.cpp`, `series/engine/tree.cpp`, `series/engine/values.cpp`, `series/exp_basis.cpp`, `series/exp_basis.hpp`, `series/facts.cpp`, `series/facts.hpp`, `series/gen/constant_tables.hpp`, `series/gen/exp_basis_pairs.hpp`, `series/gen/log_relations.hpp`, `series/harmonic.cpp`, `series/harmonic.hpp`, `series/harmonic_chain.inc`, `series/harmonic_fork.inc`, `series/harmonic_lcm.inc`, `series/harmonic_leaf.inc`, `series/harmonic_merge.inc`, `series/harmonic_pair.inc`, `series/leaf/avx512/diff.hpp`, `series/leaf/backend.hpp`, `series/leaf/batch.cpp`, `series/leaf/diff.cpp`, `series/leaf/diff.hpp`, `series/leaf/exact.cpp`, `series/leaf/exact.hpp`, `series/leaf/values.cpp`, `series/leaf/values.hpp`, `series/leaf/words.cpp`, `series/logn.cpp`, `series/logn.hpp`, `series/merge.hpp`, `series/ops.hpp`, `series/plan.cpp`, `series/plan.hpp`, `series/term.hpp`, `series/trig_basis.cpp`, `series/trig_basis.hpp`
 
 ## balls（4 个文件）
 
@@ -113,17 +113,17 @@ The radius type (mag) and the real ball operations and elementary functions over
 
 `ball/ball.hpp`, `ball/elem.cpp`, `ball/elem.hpp`, `ball/mag.hpp`
 
-## partition numbers（6 个文件）
+## partition numbers（9 个文件）
 
 p(n) by the Hardy-Ramanujan-Rademacher series over the fp functions, the constants engine, the polynomial sieve and nt/hrr's A_k(n); exact fixed-point accumulation of the terms; Euler's recurrence for small n.
 
-`partitions/cospi.cpp`, `partitions/cospi.hpp`, `partitions/fixed.hpp`, `partitions/pn.cpp`, `partitions/pn.hpp`, `partitions/pn_double.hpp`
+`partitions/cospi.cpp`, `partitions/cospi.hpp`, `partitions/fixed.hpp`, `partitions/pn.cpp`, `partitions/pn.hpp`, `partitions/pn_big.inc`, `partitions/pn_double.hpp`, `partitions/pn_shared.inc`, `partitions/pn_small.inc`
 
-## special functions（6 个文件）
+## special functions（12 个文件）
 
 Bernoulli numbers (exact and fixed point, by the zeta series run backwards), the Gamma family and real zeta over the fp functions, the constants engine and the integer products (docs/design/special-gamma.md).
 
-`special/bernoulli.cpp`, `special/bernoulli.hpp`, `special/gamma.cpp`, `special/gamma.hpp`, `special/gen/rgamma_taylor.cpp`, `special/gen/rgamma_taylor.hpp`
+`special/bernoulli.cpp`, `special/bernoulli.hpp`, `special/gamma.cpp`, `special/gamma.hpp`, `special/gamma_context.inc`, `special/gamma_factorial.inc`, `special/gamma_int.inc`, `special/gamma_low.inc`, `special/gamma_stirling.inc`, `special/gamma_table.inc`, `special/gen/rgamma_taylor.cpp`, `special/gen/rgamma_taylor.hpp`
 
 ## C++ types（6 个文件）
 

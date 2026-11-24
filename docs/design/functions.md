@@ -263,7 +263,7 @@ v3 的 `src/float/` 有根、exp/expm1、log/log1p、AGM、bit-burst、sin/cos�
   - 倒数立方根的 Newton 级按 Ry = ⌈(P + 5)/2⌉ 倒推，种子是表加一次 Halley（约 52 位），第一步的余数认证它；
   - 最后一步 Karp-Markstein，r = a − c0³ 从 H = 12 起用中间积；
   - k ≤ 6（P ≤ 386）走定长路径（一步或两步，l0 内核，920 B 栈），以上的缓冲按 k 分配。
-- **k > 512**（`plan/fp.cpp` 的 `cbrt_run`）：S 核的根加除法的 Newton 级 c′ = c + (x − c³)/(3c²)，每级 c² 精确、c²c 的高
+- **k > 512**（`plan/fp_cbrt.cpp` 的 `cbrt_run`）：S 核的根加除法的 Newton 级 c′ = c + (x − c³)/(3c²)，每级 c² 精确、c²c 的高
   n′ + 3 个 limb、商 n′ − n + 5 个 limb，各走自己的路线；报价精确（`fp_cbrt_query`）。没有调优表。
 - **对比**（bh fcbrt v4-1104h，hot，对手 / v4）：MPFR 1.8–5.5×，FLINT arb 1.9–6.2×，mp_real 3.2–11×（最弱的一段是
   k 17..64）。探针：FLINT root_ui 的 0.09–0.31（k ≤ 6 约 1/10，达到 4.1 的目标），v4 sqrt 的 2.0–3.3 倍（大精度端

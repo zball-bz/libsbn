@@ -68,7 +68,8 @@
     "src/plan/backend.hpp",
     "src/plan/avx512/route_lookup.hpp",
     "src/gen/znver5/route_mul.hpp",
-    "src/gen/znver5/team_load_cost.hpp"
+    "src/gen/znver5/team_load_cost.hpp",
+    "src/plan/mul_*"
    ],
    "implementations": "One router for every product (sbn4::mul / sqr and the planned callers): the tier by the measured route table, unbalanced shapes, folds with a short product, product slots for composites, and stored spectra (PQ16 and NTT48). It runs the tiers above; it has no arithmetic of its own."
   },
@@ -104,7 +105,8 @@
    "name": "gcd",
    "files": [
     "src/core/gcd/*",
-    "src/plan/gcd.*"
+    "src/plan/gcd.*",
+    "src/plan/gcd_*"
    ],
    "implementations": "gcd, gcdext, jacobi: the small (Lehmer, AVX-512) core and the subquadratic recursion on the product tiers (team dots)."
   },
@@ -132,9 +134,11 @@
     "src/plan/ftrig.*",
     "src/plan/fhyp.*",
     "src/plan/fpow.*",
-    "src/plan/fcompose.hpp"
+    "src/plan/fcompose.hpp",
+    "src/plan/fp_*",
+    "src/plan/ftrig_*"
    ],
-   "implementations": "The fp functions above 512 limbs and the composites: Newton / Karp-Markstein routes (fp.cpp), the exp burst engine (one engine for exp, log and trig since the 2026-11-06 dedup, fexp_parts), log, trig and inverse trig, hyperbolic, pow and n-th root."
+   "implementations": "The fp functions above 512 limbs and the composites: Newton / Karp-Markstein routes (fp.cpp and its parts fp_*.cpp), the exp burst engine (one engine for exp, log and trig since the 2026-11-06 dedup, fexp_parts), log, trig and inverse trig, hyperbolic, pow and n-th root."
   },
   {
    "name": "tuning",

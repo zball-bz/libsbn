@@ -10,11 +10,9 @@
 #include "team/team.hpp"
 #include "core/ntt48/avx512/engine.hpp"
 #include "core/ntt48/avx512/flat.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cstring>
 #include <new>
-#include <numeric>
-
 namespace sbn4::ntt48::SBN4_P48_NS {
 
 using plan::ntt48_plan;
@@ -72,9 +70,13 @@ inline size_t emit_och(const Plan &g, const ntt48_plan &p) {
 // A team plan's journal holds up to this many fused items per rank.
 constexpr size_t fuse_items_per_rank_max = 4;
 // Row strip for tiled transpose + forward rows: CR_STRIP_ROWS (16 = 2 UR) rows own whole UR groups and whole 64B plane
-// lines.
+// lines. Inside each claimed strip, transpose+decode runs in stream_inner_rows (4) sub-strips so x.xp stays L2-resident
+// (4x smaller per worker, shrinking both L2 spill and worker frame quotes).
 constexpr unsigned stream_row_grain = CR_STRIP_ROWS;
+constexpr unsigned stream_inner_rows = 4;
 static_assert(stream_row_grain % unsigned(UR) == 0 && (stream_row_grain * unsigned(TB) * unsigned(SLOT)) % 64 == 0);
+static_assert(stream_row_grain % stream_inner_rows == 0 && unsigned(UR) % stream_inner_rows == 0 &&
+              (stream_inner_rows * unsigned(TB) * unsigned(SLOT)) % 64 == 0);
 
 size_t up(size_t n, size_t a) { return (n + a - 1) / a * a; }
 
@@ -110,18 +112,20 @@ XposeCtx transpose_shape(const Plan &g, size_t limbs) {
 // v3 worker_bytes for LEAF 8 linear products (no MAC2).
 size_t worker_bytes(const Plan &g, bool fused, const XposeCtx &x, unsigned codec_mode, bool streamed) {
     size_t largest = 0;
-    auto finish = [&](const sizer &s) { SBN4_INVARIANT(s.ok, "ntt48 scratch sizer"); largest = std::max(largest, s.at); };
+    auto finish = [&](const sizer &s) { SBN4_INVARIANT(s.ok, "ntt48 scratch sizer"); largest = sbn4::algo::max(largest, s.at); };
     {
         sizer s;
-        if (streamed) s.take(stream_row_grain * x.xrs + 4096);
-        const size_t run = up((streamed ? stream_row_grain : x.tr) * x.T + 16, 64), output = up(x.xtc * x.xs, 64);
-        s.take(run * x.xtc);
-        s.take(output + 64);
+        if (streamed) s.take(stream_inner_rows * x.xrs + 4096);
+        if (!streamed || (x.T & 7) != 0 || x.xs != x.T) {
+            const size_t run = up((streamed ? stream_inner_rows : x.tr) * x.T + 16, 64);
+            s.take(run * x.xtc);
+            if (!streamed) s.take(up(x.xtc * x.xs, 64) + 64);
+        }
         finish(s);
     }
     {
         sizer s;
-        if (streamed) s.take(stream_row_grain * x.xrs + 4096);
+        if (streamed) s.take(stream_inner_rows * x.xrs + 4096);
         const size_t gb = ((32 + 8 * size_t(g.T) + 63) >> 6) + 2 + (g.T > 192 ? 16 : 8);
         const size_t pcs = ((size_t(g.T) + 47) / 48) * 8;
         s.words(g.M2 * (codec_mode == 3 && pcs > gb ? pcs : gb) + 16);
@@ -205,7 +209,7 @@ size_t table_bytes(const Plan &g, bool flat) {
 // A two-term dot's CRT terms: twice the product's (each output coefficient a sum of both products' terms).
 size_t mac_terms(size_t an, size_t bn, int T) {
     const size_t nat = (an * 64 + size_t(T) - 1) / size_t(T), nyt = (bn * 64 + size_t(T) - 1) / size_t(T);
-    return 2 * std::min(nat, nyt);
+    return 2 * sbn4::algo::min(nat, nyt);
 }
 // The widest trunk whose CRT range holds a two-term dot of an x bn; -1: none.
 int mac_T(size_t an, size_t bn) {
@@ -242,13 +246,13 @@ layout work_layout(const ntt48_plan &p, const Plan &g) {
     l.prime_batch = p.width > 1 ? 2 : 1;   // spare product planes: a team's tile runs two primes behind (team_rank)
     const XposeCtx xa = transpose_shape(g, g.an), xb = transpose_shape(g, g.yn);
     const XposeCtx &xl = xa.xrs >= xb.xrs ? xa : xb;
-    l.transpose = (p.flat || p.borrow_output || p.streamed) ? 0 : g.C * std::max(xa.xrs, xb.xrs) + 4096;
+    l.transpose = (p.flat || p.borrow_output || p.streamed) ? 0 : g.C * sbn4::algo::max(xa.xrs, xb.xrs) + 4096;
     const size_t row_bytes = g.C * padded_row_stride(g.lbw * SLOT, 1) + 4096;
-    const bool row_major = p.fused && !p.middle;   // the fused middle pass reads the tile's blocked planes in place
+    const bool row_major = p.fused;   // fused linear and middle passes read row-major product planes with rolling prefetch
     size_t need = row_major && row_bytes > g.plane_bytes ? row_bytes : g.plane_bytes;
     // Flat decoded once: each plane first holds both operands' residues, a's at slot 0, b's at slot bslot (4k).
     if (p.flat && flat_decode_once(g))
-        need = std::max(need, (p.square ? g.natv_a : ((g.natv_a + 3) & ~size_t(3)) + g.natv_y) * 48 + 128);
+        need = sbn4::algo::max(need, (p.square ? g.natv_a : ((g.natv_a + 3) & ~size_t(3)) + g.natv_y) * 48 + 128);
     l.alignment = p.flat ? 64 : need >= huge_alignment ? huge_alignment : 4096;
     l.plane_pitch = up(need + 128, 64);
     if (!p.flat && !(l.plane_pitch & 64)) l.plane_pitch += 64;
@@ -256,7 +260,7 @@ layout work_layout(const ntt48_plan &p, const Plan &g) {
     l.pool = l.plane_pitch * slots;
     // A two-term dot (flat_product_fn<3>): both b slots' transform buffers, the a slots stored.
     const size_t transform = p.mac ? 2 * (g.M2 + 16) * 64 : flat_transform_bytes(g, p.square, p.width > 1, p.middle, p.width);
-    if (p.flat) l.per_worker = up(std::max(transform, size_t(PN) * (OCH / 8 + 3) * 64), 64);
+    if (p.flat) l.per_worker = up(sbn4::algo::max(transform, size_t(PN) * (OCH / 8 + 3) * 64), 64);
     else l.per_worker = worker_bytes(g, p.fused, xl, p.codec_mode, p.streamed);
     // A team plan: one span per rank (page-aligned, so no two ranks share a page) and one journal row per item.
     const size_t width = p.width > 1 ? p.width : 1;
@@ -289,7 +293,7 @@ template <class F> void run(uint64_t lo, uint64_t hi, uint64_t grain, bool dynam
     }
     for (uint64_t a = lo; a < hi; a += grain) {
         frame_scope s(f);
-        fn(ctx, a, std::min(hi, a + grain), 0, &f);
+        fn(ctx, a, sbn4::algo::min(hi, a + grain), 0, &f);
     }
 }
 
@@ -301,9 +305,9 @@ void stream_rows(void *ptr, uint64_t lo, uint64_t hi, int w, frame *ws) {
     auto call = *static_cast<StreamRows *>(ptr);
     auto &c = call.context;
     auto &x = call.shape;
-    x.tr = stream_row_grain;
+    x.tr = stream_inner_rows;
     x.cached_store = true;
-    x.xp = static_cast<uint8_t *>(ws->take(stream_row_grain * x.xrs + 4096));
+    x.xp = static_cast<uint8_t *>(ws->take(stream_inner_rows * x.xrs + 4096));
     c.xp = x.xp; c.xrs = x.xrs; c.xs = x.xs; c.a = x.a; c.an = x.an; c.natv = x.natv;
     SBN4_INVARIANT(lo % stream_row_grain == 0 && hi % stream_row_grain == 0, "streamed E1 whole-line row unit");
 #ifdef SBN4_NTT48_TEAM_TRACE
@@ -320,16 +324,43 @@ void stream_rows(void *ptr, uint64_t lo, uint64_t hi, int w, frame *ws) {
         for (unsigned q = 0; q < PN; ++q) c.fp[q] = dummy;
     }
 #endif
-    for (size_t row = lo; row < hi; row += stream_row_grain) {
+    if ((x.T & 7) == 0 && x.xs == x.T) {
+        c.xp_dst = x.xp;
+        c.xp_tr = stream_inner_rows;
+        c.xp_ncv = x.ncv;
+        frame_scope mark(*ws);
+        rows_fn<8, 0>(&c, lo, hi, w, ws);
+        return;
+    }
+    for (size_t row = lo; row < hi; row += stream_inner_rows) {
         frame_scope mark(*ws);
         x.row0 = row;
         c.xp_row0 = row;
         {
             frame_scope transpose(*ws);
-            xpose_fn(&x, row / stream_row_grain, row / stream_row_grain + 1, w, ws);
+            xpose_fn(&x, row / stream_inner_rows, row / stream_inner_rows + 1, w, ws);
         }
-        rows_fn<8, 0>(&c, row, row + stream_row_grain, w, ws);
+        rows_fn<8, 0>(&c, row, row + stream_inner_rows, w, ws);
     }
+}
+
+// Streamed reversed transpose + inverse rows for the middle product's long side (only called when p.streamed, so
+// worker_bytes covers stream_inner_rows * xrs + 4096).
+void stream_rows_mid(void *ptr, uint64_t lo, uint64_t hi, int w, frame *ws) {
+    Ctx c = *static_cast<Ctx *>(ptr);
+    const Plan &g = *c.pl;
+    if (c.codec_mode == 3 && g.T > 88 && (g.T & 7) == 0 && CR_ROWW == 1 &&
+        lo % stream_inner_rows == 0 && hi % stream_inner_rows == 0) {
+        const size_t xs = size_t(g.T);
+        const size_t ncv = sbn4::algo::min((c.Zv + g.C - 1) / g.C, g.M2);
+        const size_t xrs = padded_row_stride(ncv * xs, 2);
+        uint8_t *xp = static_cast<uint8_t *>(ws->take(stream_inner_rows * xrs + 4096));
+        c.xp = xp; c.xp_dst = xp; c.xrs = xrs; c.xs = xs; c.xp_tr = stream_inner_rows; c.xp_ncv = ncv;
+        frame_scope mark(*ws);
+        rows_fn<8, 1>(&c, lo, hi, w, ws);
+        return;
+    }
+    rows_fn<8, 1>(&c, lo, hi, w, ws);
 }
 
 // ---- a Bailey product on a team (p.width > 1) ---------------------------------------------
@@ -390,7 +421,7 @@ void team_rank(void *ptr, unsigned w, unsigned) {
 #ifdef SBN4_NTT48_TEAM_TRACE
         const uint64_t t0 = __rdtsc();
 #endif
-        const uint64_t lo = q * s.nbi + (i % chunks) * s.tile_grain, hi = std::min<uint64_t>(lo + s.tile_grain, (q + 1) * s.nbi);
+        const uint64_t lo = q * s.nbi + (i % chunks) * s.tile_grain, hi = sbn4::algo::min<uint64_t>(lo + s.tile_grain, (q + 1) * s.nbi);
         {
             frame_scope m(f);
             s.tile(s.c, lo, hi, int(w), &f);   // ends with sfence: its stores are visible before the count
@@ -409,9 +440,10 @@ void team_rank(void *ptr, unsigned w, unsigned) {
 }
 
 // ---- the Bailey middle product on a team (p.width > 1) ------------------------------------
-// v3's TMP is never fused, so its passes are independent per item: the short side's row strips and the long side's
-// transposed inverse rows, a barrier, the tile chunks (in place), a barrier, the transposed forward rows, a barrier,
-// the emit chunks; the caller joins the spills.
+// Fused (default when M2 <= 8192): the short side's row strips and the long side's streamed reversed inverse rows, a
+// barrier, the tile chunks writing row-major product planes with lag-2 spare recycling (as TeamRun), a barrier, then
+// the fused transposed-forward + reversed-emit row ranges (irowemit_mid_fn); the caller joins the journaled carries.
+// Unfused fallback: in-place tile chunks, barrier, irow_fn<ARM_TMP>, barrier, emit chunks; the caller joins the spills.
 struct MiddleTeamRun {
     team_view view;
     uint8_t *spans;
@@ -419,14 +451,16 @@ struct MiddleTeamRun {
     StreamRows rows;          // the short side's forward rows (strips of stream_row_grain rows)
     size_t strips;
     Ctx *c;                   // the long side's rows (c->reversed), then the tile and the transposed forward rows
-    size_t mid_items;         // rows_fn<8, 1> items of UR rows
+    size_t mid_items;         // stream_rows_mid items of UR rows
     void (*tile)(void *, uint64_t, uint64_t, int, scratch *);
-    uint64_t tile_items;      // PN * nblk
+    size_t nbi;               // fused: padded block item space per prime for row-major product planes
+    uint64_t tile_items;      // unfused: PN * nblk
     uint64_t irow_items;      // PN * nrows / IROW_G
     EmitCtx *e;
     uint64_t tasks;
     FuseCtx *f;               // fused: the transposed rows and the emit by row items (then no irow and emit phases)
     TeamCounter next[4];
+    TeamCounter done[PN];     // fused: tile chunks finished, per prime (lag-2 spare plane recycling)
 };
 // Probe stamps (SBN4_NTT48_TEAM_TRACE): 0 start, 1 rows done, 2 rows barrier passed, 3 tile cycles, 4 tile barrier
 // passed, 5 fused (or transposed rows) done, 6 their barrier passed, 7 emit done.
@@ -446,7 +480,7 @@ void middle_team_rank(void *ptr, unsigned w, unsigned) {
         if (i < s.strips) stream_rows(&s.rows, i * stream_row_grain, (i + 1) * stream_row_grain, int(w), &f);
         else {
             const uint64_t k = (i - s.strips) * UR;
-            rows_fn<8, 1>(s.c, k, std::min<uint64_t>(k + UR, s.c->pl->C / CR_ROWW), int(w), &f);
+            stream_rows_mid(s.c, k, sbn4::algo::min<uint64_t>(k + UR, s.c->pl->C / CR_ROWW), int(w), &f);
         }
         NTT48_STAMP_ADD(w, i < s.strips ? 6 : 7, __rdtsc() - t0);
     }
@@ -456,15 +490,37 @@ void middle_team_rank(void *ptr, unsigned w, unsigned) {
 #ifdef SBN4_NTT48_TEAM_TRACE
     sbn4_ntt48_trace[w][3] = 0;
 #endif
-    for (uint64_t i = claim(s.next[1], 8); i < s.tile_items; i = claim(s.next[1], 8)) {
+    if (s.f) {
+        const uint64_t chunks = (s.nbi + 7) / 8, all = PN * chunks;
+        for (uint64_t i = claim(s.next[1], 1); i < all; i = claim(s.next[1], 1)) {
+            const unsigned q = unsigned(i / chunks);
+            if (q >= 2)
+                for (unsigned k = 0; s.done[q - 2].v.load(std::memory_order_acquire) < chunks; ++k) {
+                    if (k >= 4096) _mm_pause();
+                    if (k >= (1u << 20)) team::yield();
+                }
 #ifdef SBN4_NTT48_TEAM_TRACE
-        const uint64_t t0 = __rdtsc();
+            const uint64_t t0 = __rdtsc();
 #endif
-        {
-            frame_scope m(f);
-            s.tile(s.c, i, std::min<uint64_t>(i + 8, s.tile_items), int(w), &f);
+            const uint64_t lo = q * s.nbi + (i % chunks) * 8, hi = sbn4::algo::min<uint64_t>(lo + 8, (q + 1) * s.nbi);
+            {
+                frame_scope m(f);
+                s.tile(s.c, lo, hi, int(w), &f);   // ends with sfence: its stores are visible before the count
+            }
+            s.done[q].v.fetch_add(1, std::memory_order_release);
+            NTT48_STAMP_ADD(w, 3, __rdtsc() - t0);
         }
-        NTT48_STAMP_ADD(w, 3, __rdtsc() - t0);
+    } else {
+        for (uint64_t i = claim(s.next[1], 8); i < s.tile_items; i = claim(s.next[1], 8)) {
+#ifdef SBN4_NTT48_TEAM_TRACE
+            const uint64_t t0 = __rdtsc();
+#endif
+            {
+                frame_scope m(f);
+                s.tile(s.c, i, sbn4::algo::min<uint64_t>(i + 8, s.tile_items), int(w), &f);
+            }
+            NTT48_STAMP_ADD(w, 3, __rdtsc() - t0);
+        }
     }
     team_barrier(s.view, w);
     NTT48_STAMP(w, 4);
@@ -496,6 +552,48 @@ void middle_team_rank(void *ptr, unsigned w, unsigned) {
 // measured 2026-10-24 against Bailey on as many ranks: 0.60-0.86 up to ~150K limbs on 8 ranks, ~300K on 4, ~700K on 2,
 // where each rank's two buffers still fit its share of the L3), a barrier, then the emit chunks; the caller joins the
 // spills. More ranks than primes idle in the first phase (the team rule picks the width).
+// Dual-rank-per-prime Flat team execution: when fw >= 2 * PN, adjacent rank pair (2*q, 2*q+1) cooperates on
+// prime q (each pair shares one CCD's L3 and uses its two existing per-worker spans A and Y with zero extra workspace),
+// then all fw ranks claim emit chunks after the barrier.
+struct DualFlatTeamRun {
+    team_view view;
+    uint8_t *spans;
+    size_t span;
+    FlatCtx *c;
+    void (*dual_fn)(FlatCtx &, unsigned, unsigned, V *, V *, FlatPairSync &, uint32_t &);
+    EmitCtx *e;
+    uint64_t tasks;
+    TeamCounter next_emit;
+    FlatPairSync sync[PN];
+};
+void dual_flat_team_rank(void *ptr, unsigned w, unsigned) {
+    DualFlatTeamRun &s = *static_cast<DualFlatTeamRun *>(ptr);
+    frame f(s.spans + size_t(w) * s.span, s.span);
+    NTT48_STAMP(w, 0);
+    const unsigned q = w / 2, side = w & 1;
+    if (q < PN) {
+        frame_scope m(f);
+        V *mine = f.template take<V>(s.c->pl->M2 + 16);
+        SBN4_CHECKED_INVARIANT(mine == reinterpret_cast<V *>(s.spans + size_t(w) * s.span), "dual flat span base");
+        (void)mine;
+        uint32_t step = 0;
+        flat_pair_sync(s.sync[q], side, step);
+        V *A = reinterpret_cast<V *>(s.spans + size_t(2 * q) * s.span);
+        V *Y = reinterpret_cast<V *>(s.spans + size_t(2 * q + 1) * s.span);
+        s.dual_fn(*s.c, q, side, A, Y, s.sync[q], step);
+        flat_pair_sync(s.sync[q], side, step);
+    }
+    NTT48_STAMP(w, 1);
+    team_barrier(s.view, w);
+    NTT48_STAMP(w, 2);
+    NTT48_STAMP(w, 4);
+    for (uint64_t i = claim(s.next_emit, 1); i < s.tasks; i = claim(s.next_emit, 1)) {
+        frame_scope m(f);
+        emit_fn<8>(s.e, int(i), int(w), &f);
+    }
+    NTT48_STAMP(w, 5);
+}
+
 struct FlatTeamRun {
     team_view view;
     uint8_t *spans;
@@ -549,7 +647,7 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
     if (lean) forced = 0;
     const bool mac = (forced == 34 || forced >= 96) && !square;
     const int ring_log = forced >= 96 ? forced - 96 : forced >= 64 ? forced - 64 : -1;
-    p.flat = forced < 0 ? std::max(an, bn) <= (size_t(1) << 19) : forced == 1 || mac || forced >= 64;
+    p.flat = forced < 0 ? sbn4::algo::max(an, bn) <= (size_t(1) << 19) : forced == 1 || mac || forced >= 64;
     p.mac = mac;
     int T = mac ? mac_T(an, bn) : plan_T_auto(an, bn);
     if (T < 0) { *limit = ntt48_limit_crt; return false; }
@@ -591,7 +689,7 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
     p.row_log = uint8_t(clog2(g.M2));
     const unsigned root_order = unsigned(g.lgC) + unsigned(clog2(g.M2)) + 1;
     if (root_order > ROOT_LOG) { *limit = ntt48_limit_root_order; return false; }
-    p.codec_mode = p.flat ? 1 : (g.T > 88 && g.M2 <= 2048 ? 3 : 1);
+    p.codec_mode = p.flat ? 1 : (g.T > 88 && g.M2 <= 8192 ? 3 : 1);
     p.crt_mode = PN == 4 ? 1 : 2;
     p.lean = uint8_t(lean);
     p.fused = !p.flat && !lean && g.M2 <= 8192 && g.C >= fuse_row_grain(g.T);   // (lean: the tile in place, then irow)
@@ -602,7 +700,7 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
         if (g.C % stream_row_grain == 0) p.streamed = 1;
         else {
             const XposeCtx xa = transpose_shape(g, g.an), xb = transpose_shape(g, g.yn);
-            const size_t transpose = g.C * std::max(xa.xrs, xb.xrs) + 4096;
+            const size_t transpose = g.C * sbn4::algo::max(xa.xrs, xb.xrs) + 4096;
             if (transpose <= g.outcap * 8) p.borrow_output = 1;
         }
     }
@@ -610,7 +708,7 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
     // then the emit chunks: the small-size candidate, owner 2026-10-24 "Both"), rings too (the middle product's,
     // 2026-10-25: the ring's wrapped carry after the team's emit; the fold-back's team rings were measured without a
     // gain and its query asks for the caller alone).
-    p.width = width > 1 && (p.flat || (p.streamed && (p.fused || lean))) ? uint8_t(std::min(width, plan::ntt48_max_width)) : 1;
+    p.width = width > 1 && (p.flat || (p.streamed && (p.fused || lean))) ? uint8_t(sbn4::algo::min(width, plan::ntt48_max_width)) : 1;
     const layout l = work_layout(p, g);
     p.work_bytes = l.total;
     p.work_alignment = l.alignment;
@@ -628,8 +726,8 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
 // 8 floor((nat - 1) / 8) up to 8 Zv - dlt (plan_window), exact but for the carry of the diagonals below it, less than
 // 2^(T + 1 + log2 nat) (v3's certificate). lead zero limbs below the long side lift the window's bottom 64 (bn - 1)
 // that far above T t0 (c = -1 or 0, docs/proofs/mulmid-error.md), top zero limbs above it let the certified window
-// reach the window's top 64 (lead + an). bailey (forced 33): the same window on Bailey's layout (v3's TMP recipe:
-// plan_make ARM_TMP; never fused; on a team its own phases, middle_team_rank; a team's rows balanced as the product's).
+// reach the window's top 64 (lead + an). bailey (forced 33): the same window on Bailey's layout (plan_make ARM_TMP;
+// fused with row-major product planes when M2 <= 8192, else in-place tile + irow + emit; on a team middle_team_rank).
 bool query_middle(size_t an, size_t bn, ntt48_plan &p, uint32_t *limit, unsigned width, bool bailey) {
     std::memset(&p, 0, sizeof p);
     p.an = an; p.bn = bn; p.np = uint8_t(PN); p.middle = 1; p.flat = !bailey;
@@ -664,12 +762,12 @@ bool query_middle(size_t an, size_t bn, ntt48_plan &p, uint32_t *limit, unsigned
     p.column_log = uint8_t(g.lgC);
     p.row_log = uint8_t(clog2(g.M2));
     if (unsigned(g.lgC) + unsigned(clog2(g.M2)) + 1 > ROOT_LOG) { *limit = ntt48_limit_root_order; return false; }
-    p.codec_mode = bailey && g.T > 88 && g.M2 <= 2048 ? 3 : 1;
+    p.codec_mode = bailey && g.T > 88 && g.M2 <= 8192 ? 3 : 1;
     p.crt_mode = PN == 4 ? 1 : 2;
     if (bailey) p.streamed = g.C % stream_row_grain == 0;   // the short side's rows in strips (else a transpose region)
     // v4: the transposed rows and the emit in one pass (fuse.hpp irowemit_mid_w) where the product fuses them
     if (bailey) p.fused = g.M2 <= 8192 && g.C >= fuse_row_grain(g.T);
-    p.width = width > 1 && (!bailey || p.streamed) ? uint8_t(std::min(width, plan::ntt48_max_width)) : 1;
+    p.width = width > 1 && (!bailey || p.streamed) ? uint8_t(sbn4::algo::min(width, plan::ntt48_max_width)) : 1;
     const layout l = work_layout(p, g);
     p.work_bytes = l.total;
     p.work_alignment = l.alignment;
@@ -705,7 +803,7 @@ const void *prepare(const ntt48_plan &p, frame &storage, team_view team) {
     auto *t = ::new (storage.take(sizeof(Tables), 64)) Tables{};
     t->primes = ::new (storage.take(sizeof(Primes))) Primes{};
     const size_t lg = size_t(clog2(plan_tower_entries(g)));
-    const unsigned width = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
+    const unsigned width = sbn4::algo::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
     bool on_team = width > 1 && !published_tower(lg);
 #ifdef SBN4_NTT48_TEAM_TRACE
     if (sbn4_ntt48_knob[14]) on_team = false;
@@ -713,7 +811,7 @@ const void *prepare(const ntt48_plan &p, frame &storage, team_view team) {
     t->primes->init(storage, lg, on_team);
     if (on_team) {
         TowerRun s{t->primes, {}};
-        team_run(team_part(team, 0, std::min<unsigned>(width, PN)), tower_rank, &s);
+        team_run(team_part(team, 0, sbn4::algo::min<unsigned>(width, PN)), tower_rank, &s);
     }
     if (!p.flat) t->primes->factors_for(storage, g.M2, size_t(g.lgC));
     for (unsigned k = 0; k < PN; ++k)
@@ -788,7 +886,7 @@ void lean_team_rank(void *ptr, unsigned w, unsigned) {
     for (uint64_t i = s.tile_lo + claim(s.next[1], lean_tile_grain); i < s.tile_hi;
          i = s.tile_lo + claim(s.next[1], lean_tile_grain)) {
         frame_scope m(f);
-        s.tile(s.c, i, std::min<uint64_t>(i + lean_tile_grain, s.tile_hi), int(w), &f);
+        s.tile(s.c, i, sbn4::algo::min<uint64_t>(i + lean_tile_grain, s.tile_hi), int(w), &f);
     }
     team_barrier(s.view, w);
     for (uint64_t i = s.irow_lo + claim(s.next[2], 1); i < s.irow_hi; i = s.irow_lo + claim(s.next[2], 1)) {
@@ -827,7 +925,7 @@ void execute_lean(const ntt48_plan &p, const Plan &g, const Tables &t, const lay
     EmitMap map;
     ec.map = &map;
     const int tasks = emit_tasks(map, g, ec.nch, 0);
-    const unsigned width = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
+    const unsigned width = sbn4::algo::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
     // the rows' contexts of one group: a's into the group's planes (with a's plane scale), b's into its own planes
     auto rows_ctx = [&](unsigned q0, unsigned q1, bool side_a) {
         Ctx x = c;
@@ -837,7 +935,7 @@ void execute_lean(const ntt48_plan &p, const Plan &g, const Tables &t, const lay
         return x;
     };
     for (unsigned q0 = 0; q0 < PN; q0 += p.lean) {
-        const unsigned q1 = std::min<unsigned>(PN, q0 + p.lean);
+        const unsigned q1 = sbn4::algo::min<unsigned>(PN, q0 + p.lean);
         for (unsigned q = q0; q < q1; ++q) c.hp[q] = group[q - q0];
         if (width > 1) {
             LeanTeamRun s{};
@@ -952,17 +1050,31 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         EmitMap map;
         e.map = &map;
         const int tasks = emit_tasks(map, g, e.nch, 1);
-        if (const unsigned fw = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1); fw > 1) {
-            c.packa = flat_middle_packed(g, p.width);   // one transform buffer per rank (flat_middle_packed_a)
-            FlatTeamRun s{};
-            s.view = team_part(team, 0, fw);
-            s.spans = base + l.worker_at;
-            s.span = l.per_worker;
-            s.c = &c;
-            s.product = fn;
-            s.e = &e;
-            s.tasks = uint64_t(tasks);
-            team_run(s.view, flat_team_rank, &s);
+        if (const unsigned fw = sbn4::algo::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1); fw > 1) {
+            if (fw >= 2 * PN && g.M2 > CR_BLK_MIN && !cached && !c.decoded && (g.full || g.lbv > g.M2 / 2)) {
+                DualFlatTeamRun s{};
+                s.view = team_part(team, 0, fw);
+                s.spans = base + l.worker_at;
+                s.span = l.per_worker;
+                s.c = &c;
+                s.dual_fn = t.scaled ? flat_dual_prime<2, true> : flat_dual_prime<2, false>;
+                s.e = &e;
+                s.tasks = uint64_t(tasks);
+                NTT48_STAMP(63, 1);
+                team_run(s.view, dual_flat_team_rank, &s);
+                NTT48_STAMP(63, 2);
+            } else {
+                c.packa = flat_middle_packed(g, p.width);   // one transform buffer per rank (flat_middle_packed_a)
+                FlatTeamRun s{};
+                s.view = team_part(team, 0, fw);
+                s.spans = base + l.worker_at;
+                s.span = l.per_worker;
+                s.c = &c;
+                s.product = fn;
+                s.e = &e;
+                s.tasks = uint64_t(tasks);
+                team_run(s.view, flat_team_rank, &s);
+            }
         } else {
             run(0, PN, 1, false, fn, &c, worker);
             auto emit = [](void *ctx, uint64_t lo, uint64_t hi, int w, frame *f) {
@@ -1011,7 +1123,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         }
         auto fn = p.square ? (t.scaled ? flat_product_fn<1, true> : flat_product_fn<1, false>)
                            : (t.scaled ? flat_product_fn<0, true> : flat_product_fn<0, false>);
-        if (const unsigned fw = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1); fw > 1) {
+        if (const unsigned fw = sbn4::algo::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1); fw > 1) {
             EmitCtx e{};
             e.pl = &g; e.PS = t.primes; e.G = &t.garner; e.rp = r; e.tail = tail; e.spill = spill;
             e.och = emit_och(g, p);
@@ -1019,6 +1131,30 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
             for (unsigned k = 0; k < PN; ++k) e.plane[k] = b_planes[k];
             EmitMap map;
             e.map = &map;
+            if (fw >= 2 * PN && g.M2 > CR_BLK_MIN && !cached && !c.decoded && (g.full || g.lbv > g.M2 / 2)) {
+                DualFlatTeamRun s{};
+                s.view = team_part(team, 0, fw);
+                s.spans = base + l.worker_at;
+                s.span = l.per_worker;
+                s.c = &c;
+                s.dual_fn = p.square ? (t.scaled ? flat_dual_prime<1, true> : flat_dual_prime<1, false>)
+                                     : (t.scaled ? flat_dual_prime<0, true> : flat_dual_prime<0, false>);
+                s.e = &e;
+                s.tasks = uint64_t(emit_tasks(map, g, e.nch, 0));
+#ifdef SBN4_NTT48_TEAM_TRACE
+                if (sbn4_ntt48_knob[15]) {
+                    team_run(s.view, dual_flat_team_rank, &(s.tasks = 0, s));
+                    return;
+                }
+#endif
+                NTT48_STAMP(63, 1);
+                team_run(s.view, dual_flat_team_rank, &s);
+                NTT48_STAMP(63, 2);
+                emit_join(e);
+                NTT48_STAMP(63, 3);
+                if (g.ring_rn) fold_cyc(r, g.ring_rn, tail, g.nl - g.outcap);
+                return;
+            }
             // One transform buffer per rank: A's spectrum waits packed in its plane (8 ranks with two buffers fill the
             // CCD's L3 from ~185K limbs: 1.26-1.48 of Bailey there; one buffer 0.89-1.00, the same below).
             c.packa = true;
@@ -1062,11 +1198,13 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
     }
 
     if (p.middle) {
-        // The transposed recipe on Bailey's layout (v3 SBN3_PRODUCT_TMP): the short side's forward rows (the
-        // product's), the long side's transposed inverse rows (rows_fn<8, 1>: reversed, with its lead zero limbs), the
-        // tile's transposed columns and products (block_fn4<8, 1>, in place), the transposed forward rows (irow_fn
-        // <ARM_TMP>), the reversed emit of the trunk window (straight into r as the Flat middle product's).
+        // The transposed recipe on Bailey's layout (ARM_TMP): the short side's forward rows, the long side's reversed
+        // transposed inverse rows (stream_rows_mid / rows_fn<8, 1>, with its lead zero limbs), the tile's transposed
+        // columns and products (block_fn4<8, 1>, row-major into spare-recycled product planes when fused, else in
+        // place), then fused transposed forward + reversed emit (irowemit_mid_fn) or irow_fn<ARM_TMP> + emit_fn.
         for (unsigned k = 0; k < PN; ++k) { a_planes[k] = pool + k * l.plane_pitch; b_planes[k] = pool + (PN + k) * l.plane_pitch; }
+        if (p.fused)
+            for (unsigned k = 0; k < l.prime_batch; ++k) spares[k] = pool + (2 * PN + k) * l.plane_pitch;
         if (cached)   // the short side's stored spectrum (middle_forward: rows and columns): no rows, the tile skips its columns
             for (unsigned k = 0; k < PN; ++k)
                 a_planes[k] = const_cast<uint8_t *>(bailey_planes(cached, l)) + k * l.plane_pitch;
@@ -1074,10 +1212,10 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         Ctx c{};
         c.codec_mode = p.codec_mode; c.pl = &g; c.PS = t.primes; c.gates = gates; c.smalltw = 1;
         c.hbs = g.bstride; c.obs = g.bstride_o; c.rpf = 4; c.ipf = 2; c.tpf = 2;
-        c.nts = g.plane_bytes >= (size_t(1) << 20); c.prm = 0; c.rms = padded_row_stride(g.lbw * SLOT, 1);
+        c.nts = g.plane_bytes >= (size_t(1) << 20); c.prm = p.fused; c.rms = padded_row_stride(g.lbw * SLOT, 1);
         c.frontier[0] = cached != nullptr;
         for (unsigned term = 0; term < 2; ++term) { c.leaf_k[term] = t.k[term]; c.leaf_rec[term] = t.kr[term]; }
-        const unsigned width = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
+        const unsigned width = sbn4::algo::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
         if (width > 1) {   // the product's team rows' store policy (NT across CCDs, cached up to 2 MiB / 1 MiB planes)
             const size_t threshold = width > 8 ? 0 : width > 4 ? size_t(2) << 20 : size_t(1) << 20;
             c.nts = g.plane_bytes >= threshold;
@@ -1118,7 +1256,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
                 fu.rp = window; fu.head = 0; fu.outcap = g.nl; fu.tail = tail;
                 std::memset(window, 0, (g.nl + 24) * 8);
             }
-            fu.W = int(std::min<size_t>(width > 1 ? width * fuse_items_per_rank_max : 1, g.C / fuse_row_grain(g.T)));
+            fu.W = int(sbn4::algo::min<size_t>(width > 1 ? width : 1, g.C / fuse_row_grain(g.T)));
         }
         if (width > 1) {
             MiddleTeamRun s{};
@@ -1127,10 +1265,14 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
             s.span = l.per_worker;
             s.rows = StreamRows{ca, xs};
             s.strips = cached ? 0 : g.C / stream_row_grain;
-            for (unsigned k = 0; k < PN; ++k) { c.hp[k] = a_planes[k]; c.op[k] = nullptr; }
+            for (unsigned k = 0; k < PN; ++k) {
+                c.hp[k] = a_planes[k];
+                c.op[k] = p.fused ? (k >= 2 ? b_planes[k - 2] : spares[k]) : nullptr;
+            }
             s.c = &c;
             s.mid_items = (g.C / CR_ROWW + UR - 1) / UR;
             s.tile = tile;
+            s.nbi = (g.nblk + 7) & ~size_t(7);
             s.tile_items = uint64_t(PN) * g.nblk;
             s.irow_items = uint64_t(PN) * (g.nrows / IROW_G);
             s.e = &e;
@@ -1150,11 +1292,22 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
                 ca.a = b; ca.an = xs.an; ca.natv = xs.natv; ca.xp = xs.xp; ca.xrs = xs.xrs; ca.xs = xs.xs; ca.xp_row0 = 0;
                 run(0, xs.C, UR, false, rows_fn<8, 0>, &ca, worker);
             }
-            run(0, g.C / CR_ROWW, UR, false, rows_fn<8, 1>, &c, worker);
+            if (p.streamed) run(0, g.C / CR_ROWW, UR, false, stream_rows_mid, &c, worker);
+            else run(0, g.C / CR_ROWW, UR, false, rows_fn<8, 1>, &c, worker);
             for (unsigned k = 0; k < PN; ++k) { c.hp[k] = a_planes[k]; c.op[k] = nullptr; }
-            run(0, PN * g.nblk, 8, true, tile, &c, worker);
-            if (p.fused) run(0, uint64_t(fu.W), 1, false, irowemit_mid_fn<8>, &fu, worker);
-            else {
+            if (p.fused) {
+                uint8_t *spare[PN]{};
+                for (unsigned k = 0; k < l.prime_batch; ++k) spare[k] = spares[k];
+                const size_t nbi = (g.nblk + 7) & ~size_t(7);
+                for (unsigned first = 0; first < PN; first += unsigned(l.prime_batch)) {
+                    const unsigned count = first + l.prime_batch <= PN ? unsigned(l.prime_batch) : PN - first;
+                    for (unsigned k = 0; k < count; ++k) c.op[first + k] = spare[k];
+                    run(first * nbi, (first + count) * nbi, 8, true, tile, &c, worker);
+                    for (unsigned k = 0; k < count; ++k) spare[k] = b_planes[first + k];
+                }
+                run(0, uint64_t(fu.W), 1, false, irowemit_mid_fn<8>, &fu, worker);
+            } else {
+                run(0, PN * g.nblk, 8, true, tile, &c, worker);
                 run(0, PN * (g.nrows / IROW_G), 1, false, irow_fn<ARM_TMP>, &c, worker);
                 auto emit = [](void *ctx, uint64_t lo, uint64_t hi, int w, frame *f) {
                     for (uint64_t i = lo; i < hi; ++i) { frame_scope m(*f); emit_fn<8>(ctx, int(i), w, f); }
@@ -1197,7 +1350,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
     for (unsigned term = 0; term < 2; ++term) { c.leaf_k[term] = t.k[term]; c.leaf_rec[term] = t.kr[term]; }
 
     // On a team: the plan's width, or fewer ranks when the view is narrower (the layout serves any count up to it).
-    const unsigned width = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
+    const unsigned width = sbn4::algo::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
     if (width > 1) {
         TeamRun s{};
         s.view = team_part(team, 0, width);
@@ -1244,9 +1397,9 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         unsigned per_rank = 1;
 #ifdef SBN4_NTT48_TEAM_TRACE
         if (sbn4_ntt48_knob[0]) s.tile_grain = unsigned(sbn4_ntt48_knob[0]);
-        if (sbn4_ntt48_knob[1]) per_rank = std::min<unsigned>(unsigned(sbn4_ntt48_knob[1]), fuse_items_per_rank_max);
+        if (sbn4_ntt48_knob[1]) per_rank = sbn4::algo::min<unsigned>(unsigned(sbn4_ntt48_knob[1]), fuse_items_per_rank_max);
         if (sbn4_ntt48_knob[2]) c.fused_start_skew_us = unsigned(sbn4_ntt48_knob[2] - 1);
-        if (sbn4_ntt48_knob[5]) s.core_ranks = std::min<unsigned>(width, unsigned(sbn4_ntt48_knob[5]));
+        if (sbn4_ntt48_knob[5]) s.core_ranks = sbn4::algo::min<unsigned>(width, unsigned(sbn4_ntt48_knob[5]));
         if (sbn4_ntt48_knob[8]) c.nts = s.rows[0].context.nts = s.rows[1].context.nts = c.tile_nts = 0;   // cached plane stores
         if (sbn4_ntt48_knob[10]) s.rows[0].context.nts = s.rows[1].context.nts = 0;   // the rows' stores only
         if (sbn4_ntt48_knob[11]) s.rows[0].context.nts = s.rows[1].context.nts = 1;   // the rows' stores NT at any size
@@ -1254,7 +1407,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         FuseCtx f{};
         f.c = &c; f.EK = &t.emit.EK; f.rp = r; f.tail = tail; f.nts = g.outcap * 8 >= (size_t(1) << 20);
         // Items of whole row grains: at most C / grain of them (wider teams leave ranks idle in this pass).
-        f.W = int(std::min<size_t>(width * per_rank, g.C / fuse_row_grain(g.T))); f.prefix = 0; f.jrn = journal;
+        f.W = int(sbn4::algo::min<size_t>(width * per_rank, g.C / fuse_row_grain(g.T))); f.prefix = 0; f.jrn = journal;
 #ifdef SBN4_NTT48_TEAM_TRACE
         if (sbn4_ntt48_knob[9]) f.nts = 0;   // cached output stores
 #endif
@@ -1413,7 +1566,7 @@ void bailey_forward_rank(void *ptr, unsigned w, unsigned) {
     team_barrier(s.view, w);
     for (uint64_t i = claim(s.next[1], 8); i < s.items; i = claim(s.next[1], 8)) {
         frame_scope m(f);
-        acol_fn4<8>(s.c, i, std::min<uint64_t>(i + 8, s.items), int(w), &f);
+        acol_fn4<8>(s.c, i, sbn4::algo::min<uint64_t>(i + 8, s.items), int(w), &f);
     }
 }
 // Bailey: the short side's forward rows into the stored A planes as execute's middle branch runs them, then their
@@ -1430,7 +1583,7 @@ void bailey_middle_forward(const ntt48_plan &p, const Plan &g, const Tables &t, 
     c.hbs = g.bstride; c.obs = g.bstride_o; c.rpf = 4; c.ipf = 2; c.tpf = 2;
     c.nts = g.plane_bytes >= (size_t(1) << 20); c.prm = 0; c.rms = padded_row_stride(g.lbw * SLOT, 1);
     for (unsigned term = 0; term < 2; ++term) { c.leaf_k[term] = t.k[term]; c.leaf_rec[term] = t.kr[term]; }
-    const unsigned width = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
+    const unsigned width = sbn4::algo::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
     if (width > 1) {
         const size_t threshold = width > 8 ? 0 : width > 4 ? size_t(2) << 20 : size_t(1) << 20;
         c.nts = g.plane_bytes >= threshold;
@@ -1485,7 +1638,7 @@ void middle_forward(const ntt48_plan &p, const void *tables, void *const *storag
     auto *base = static_cast<uint8_t *>(work);
     MiddleForward m{&g, static_cast<const Tables *>(tables), {}, p.bn, {}, count, base + l.worker_at, l.per_worker, {}};
     for (unsigned j = 0; j < count; ++j) m.b[j] = b[j], m.planes[j] = const_cast<uint8_t *>(middle_planes(storage[j]));
-    const unsigned fw = std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
+    const unsigned fw = sbn4::algo::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
     if (fw > 1) {
         team_run(team_part(team, 0, fw), middle_forward_rank, &m);
         return;
@@ -1552,7 +1705,7 @@ void mac_join(MacRun &m, core::limb *r) {
     if (m.g.ring_rn) fold_cyc(r, m.g.ring_rn, m.e.tail, m.g.nl - m.g.outcap);
 }
 unsigned mac_width(const ntt48_plan &p, team_view team) {
-    return std::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
+    return sbn4::algo::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
 }
 void mac_team(MacRun &m, team_view team, unsigned fw) {
     FlatTeamRun s{};

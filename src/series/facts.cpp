@@ -2,7 +2,7 @@
 // The binary-splitting library's analysis (series/facts.hpp; docs/design/bsplit.md section 3.2).
 #include "series/facts.hpp"
 #include "nt/word.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cfloat>
 #include <cmath>
 #include <cstring>
@@ -53,7 +53,7 @@ unsigned degree(const product &x) noexcept {
 // The radius of a product's log2 (product_log2_edge, product_log2_at): its 1 + nc + nf nonnegative terms, each within a
 // relative 1.53 eps, summed with (nc + nf) roundings of eps / 2: (1.53 + (nc + nf) / 2) eps of the value
 // (docs/proofs/series.md#terms); unit up to 28 terms, beyond it the count's own
-double product_unit(const product &x) noexcept { return std::max(unit, (2 + double(x.nc + x.nf) / 2) * DBL_EPSILON); }
+double product_unit(const product &x) noexcept { return sbn4::algo::max(unit, (2 + double(x.nc + x.nf) / 2) * DBL_EPSILON); }
 // log2 |c| of a product's constant
 double log2_constant(const product &x) noexcept {
     double v = std::log2(double(x.cofactor));
@@ -91,7 +91,7 @@ unsigned bits_constant(const product &x, unsigned &twos) noexcept {
 
 // Canonical order and merging: factors by (alpha, beta), primes by p; equal ones add their powers.
 void canonical(product &x) noexcept {
-    std::sort(x.f, x.f + x.nf, [](const linear_factor &l, const linear_factor &r) {
+    sbn4::algo::sort(x.f, x.f + x.nf, [](const linear_factor &l, const linear_factor &r) {
         return l.alpha != r.alpha ? l.alpha < r.alpha : l.beta < r.beta;
     });
     unsigned m = 0;
@@ -99,7 +99,7 @@ void canonical(product &x) noexcept {
         if (m && x.f[m - 1].alpha == x.f[i].alpha && x.f[m - 1].beta == x.f[i].beta) x.f[m - 1].power += x.f[i].power;
         else x.f[m++] = x.f[i];
     x.nf = m;
-    std::sort(x.c, x.c + x.nc, [](const prime_power &l, const prime_power &r) { return l.p < r.p; });
+    sbn4::algo::sort(x.c, x.c + x.nc, [](const prime_power &l, const prime_power &r) { return l.p < r.p; });
     m = 0;
     for (unsigned i = 0; i < x.nc; ++i)
         if (m && x.c[m - 1].p == x.c[i].p) x.c[m - 1].e += x.c[i].e, x.c[m - 1].unfactored &= x.c[i].unfactored;
@@ -117,7 +117,7 @@ void cancel_common(product *const *xs, unsigned count) noexcept {
             uint32_t pj = 0;
             for (unsigned t = 0; t < xs[j]->nf; ++t)
                 if (xs[j]->f[t].alpha == a.f[i].alpha && xs[j]->f[t].beta == a.f[i].beta) pj = xs[j]->f[t].power;
-            m = std::min(m, pj);
+            m = sbn4::algo::min(m, pj);
         }
         if (!m) continue;
         const linear_factor key = a.f[i];
@@ -131,7 +131,7 @@ void cancel_common(product *const *xs, unsigned count) noexcept {
             uint32_t ej = 0;
             for (unsigned t = 0; t < xs[j]->nc; ++t)
                 if (xs[j]->c[t].p == a.c[i].p) ej = xs[j]->c[t].e;
-            m = std::min(m, ej);
+            m = sbn4::algo::min(m, ej);
         }
         if (!m) continue;
         const uint64_t key = a.c[i].p;
@@ -295,7 +295,7 @@ uint64_t bit_sweep(const product &r, unsigned bits_cr, const product &q, unsigne
                     w[side] += uint64_t(bitlen(v[side][i])) * sides[side]->f[i].power;
                     v[side][i] += sides[side]->f[i].alpha;
                 }
-            s += std::max(w[0], w[1]);
+            s += sbn4::algo::max(w[0], w[1]);
         }
         return s;
     }
@@ -343,9 +343,9 @@ uint64_t bit_sweep(const product &r, unsigned bits_cr, const product &q, unsigne
     uint64_t s = 0, k = a;
     for (;;) {
         u128 m = b;
-        for (unsigned i = 0; i < n; ++i) m = std::min(m, cur[i].next);
+        for (unsigned i = 0; i < n; ++i) m = sbn4::algo::min(m, cur[i].next);
         const uint64_t kk = uint64_t(m);
-        s += (kk - k) * std::max(w[0], w[1]);
+        s += (kk - k) * sbn4::algo::max(w[0], w[1]);
         if (kk >= b) break;
         for (unsigned i = 0; i < n; ++i)
             if (cur[i].next == m) {
@@ -520,7 +520,7 @@ uint64_t bits_of(const series_facts &F, part x, uint64_t a, uint64_t b, bounds_m
         const uint64_t ru = F.kind == recipe::common ? series_bits(F, part::u, F.factored, b, m) : 0;
         if (x == part::u) return bu + ru;
         const uint64_t rt = series_bits(F, part::t, F.factored, b, m);
-        return std::max<uint64_t>(bt + rd, bu + rt) + 1;   // T = t D_rest + u T_rest
+        return sbn4::algo::max<uint64_t>(bt + rd, bu + rt) + 1;   // T = t D_rest + u T_rest
     }
     const uint64_t len = b - a;
     // D and U: the interval log sum's upper bound + 1 (bitlen(prod x) <= floor(sum log2 x) + 1), the exact sums of the
@@ -675,13 +675,13 @@ double series_range_log2(const series_facts &F, uint64_t a, uint64_t b) noexcept
         if (F.kind == recipe::binary) step = -double(t.stride);
         else if (F.kind == recipe::hyper) step = -qx;
         else step = product_log2_at(t.R, F.log2_cr, y - 1, true) - qx;
-        lm += std::max(0.0, step) * double(y - 1 - x) - attenuation(x) + std::log2(double(y - x));
+        lm += sbn4::algo::max(0.0, step) * double(y - 1 - x) - attenuation(x) + std::log2(double(y - x));
         return lm + unit * (std::fabs(lm) + 1);
     };
     double sum = none;
     uint64_t widen = 1;
     for (uint64_t x = a; x < b;) {
-        const uint64_t w = std::max<uint64_t>(1, x / 64);
+        const uint64_t w = sbn4::algo::max<uint64_t>(1, x / 64);
         uint64_t y;
         double c;
         for (;;) {
@@ -694,7 +694,7 @@ double series_range_log2(const series_facts &F, uint64_t a, uint64_t b) noexcept
             break;
         }
         if (c > none / 2) sum = log2_add(sum, c);
-        widen = c < sum - 48 ? std::min<uint64_t>(widen * 2, uint64_t(1) << 40) : 1;
+        widen = c < sum - 48 ? sbn4::algo::min<uint64_t>(widen * 2, uint64_t(1) << 40) : 1;
         x = y;
     }
     return sum;
@@ -747,7 +747,7 @@ double abs_tail_of(const series_facts &F, uint64_t a, bounds_memo *m) noexcept {
     }
     // the geometric bound from n0 on, the terms' own bounds (2^(log2 |P/Q|(k) - attenuation(k))) on [a, n0); where the
     // geometric bound starts past 4096 terms (the terms grow first: gamma.md 3), the range bound up to there
-    uint64_t n0 = std::max<uint64_t>(a, 1);
+    uint64_t n0 = sbn4::algo::max<uint64_t>(a, 1);
     double tail = series_tail_bits(F, n0, m);
     for (uint64_t step = 1; tail <= none / 2 && n0 - a <= 4096; step *= 2) n0 = a + step, tail = series_tail_bits(F, n0, m);
     if (tail <= none / 2) {
@@ -840,7 +840,7 @@ uint64_t series_kept_words(const series_facts &F, double bits, uint64_t a, unsig
 uint64_t series_kept_words(const series_facts &F, double bits, uint64_t a, unsigned blocks, bounds_memo *m) noexcept {
     const double tail = series_abs_tail_log2(F, a, m);
     if (tail >= 1e299) return UINT64_MAX;   // no bound: keep everything
-    const double need = bits + tail + std::log2(16.0 * std::max(blocks, 1u)) + 1e-6 * (std::fabs(bits) + 1);
+    const double need = bits + tail + std::log2(16.0 * sbn4::algo::max(blocks, 1u)) + 1e-6 * (std::fabs(bits) + 1);
     return need <= 0 ? 2 : uint64_t(std::ceil(need / 64)) + 1;
 }
 
@@ -851,12 +851,12 @@ namespace {
 // in a row has its value halved for the next interpolation), bisection where a value is not finite. 0 when f(cap) < 0.
 // Any n returned satisfies f; the least where f is monotone.
 template <class Fn> uint64_t least_passing(Fn &&f, uint64_t lo, double flo, uint64_t cap, uint64_t guess) noexcept {
-    uint64_t n = std::min(std::max(guess, lo + 1), cap), hi = 0;
+    uint64_t n = sbn4::algo::min(sbn4::algo::max(guess, lo + 1), cap), hi = 0;
     double fhi = 0, v = f(n);
     if (v >= 0) {
         hi = n, fhi = v;
     } else {
-        uint64_t step = std::max<uint64_t>(1, (n - lo) / 8);
+        uint64_t step = sbn4::algo::max<uint64_t>(1, (n - lo) / 8);
         for (;;) {
             lo = n, flo = v;
             if (n == cap) return 0;
@@ -874,7 +874,7 @@ template <class Fn> uint64_t least_passing(Fn &&f, uint64_t lo, double flo, uint
         uint64_t m = lo + (hi - lo) / 2;
         if (glo > -1e299 && ghi < 1e299 && ghi > glo) {
             const double x = double(lo) + double(hi - lo) * (-glo / (ghi - glo));
-            m = x >= double(hi) ? hi - 1 : std::max(lo + 1, std::min(hi - 1, uint64_t(std::ceil(x))));
+            m = x >= double(hi) ? hi - 1 : sbn4::algo::max(lo + 1, sbn4::algo::min(hi - 1, uint64_t(std::ceil(x))));
         }
         v = f(m);
         if (v >= 0) {
@@ -899,7 +899,7 @@ template <class Fn> uint64_t least_passing(Fn &&f, uint64_t lo, double flo, uint
 uint64_t series_terms(const series_facts &F, double bits) noexcept { return series_terms(F, bits, nullptr); }
 uint64_t series_terms(const series_facts &F, double bits, bounds_memo *mm) noexcept {
     const series_term &t = F.term;
-    const uint64_t k1 = std::max<uint64_t>(F.factored, 1), limit = (uint64_t(1) << 62) - 1;
+    const uint64_t k1 = sbn4::algo::max<uint64_t>(F.factored, 1), limit = (uint64_t(1) << 62) - 1;
     const double f1 = series_tail_bits(F, k1, mm) - bits;
     if (f1 >= 0) return k1;
     const uint64_t cap = t.end ? t.end : limit;
@@ -913,21 +913,21 @@ uint64_t series_terms(const series_facts &F, double bits, bounds_memo *mm) noexc
         guess = least_passing(one, k1, -1e300, cap - 1, k1 + 1);
         if (!guess) guess = cap;
     } else if (F.kind == recipe::binary) {
-        guess = uint64_t(std::max(1.0, std::ceil((bits + double(t.shift)) / double(t.stride)))) + 1;
+        guess = uint64_t(sbn4::algo::max(1.0, std::ceil((bits + double(t.shift)) / double(t.stride)))) + 1;
     } else if (F.log2_rho > none / 2) {
-        guess = k1 + uint64_t(std::min(double(limit / 2), std::ceil(bits / -F.log2_rho))) + 1;
+        guess = k1 + uint64_t(sbn4::algo::min(double(limit / 2), std::ceil(bits / -F.log2_rho))) + 1;
     } else if (F.deg_q > F.deg_r) {   // d (n log2 n - n log2 e) + c n = bits
         double c = F.log2_cq - F.log2_cr;
         for (unsigned i = 0; i < t.Q.nf; ++i) c += t.Q.f[i].power * std::log2(double(t.Q.f[i].alpha));
         for (unsigned i = 0; i < t.R.nf; ++i) c -= t.R.f[i].power * std::log2(double(t.R.f[i].alpha));
         const double d = double(F.deg_q - F.deg_r), log2e = 1.4426950408889634;
-        double n = std::max(4.0, bits / (d * std::log2(std::max(4.0, bits))));
+        double n = sbn4::algo::max(4.0, bits / (d * std::log2(sbn4::algo::max(4.0, bits))));
         for (int it = 0; it < 6; ++it) {
             const double g = d * (n * std::log2(n) - n * log2e) + c * n - bits, dg = d * std::log2(n) + c;
             if (!(dg > 0)) break;
-            n = std::max(2.0, n - g / dg);
+            n = sbn4::algo::max(2.0, n - g / dg);
         }
-        guess = k1 + uint64_t(std::min(double(limit / 2), std::ceil(n)));
+        guess = k1 + uint64_t(sbn4::algo::min(double(limit / 2), std::ceil(n)));
     }
     return least_passing(tail, k1, f1 > none / 2 ? f1 : -1e300, cap, guess);
 }

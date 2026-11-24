@@ -11,6 +11,7 @@
 #pragma once
 #include "cxx/block.hpp"
 #include "region/region.hpp"
+#include <type_traits>
 
 namespace sbn4::cxx {
 
@@ -30,10 +31,16 @@ public:
     const sbn4::exec &exec() const noexcept { return e_; }
 };
 
-// f(const exec &) -> status: on the current scope's exec, else on an empty frame; insufficient there: again on heap scratch
-// of the largest quote so far, while the quotes grow (f of several library calls, e.g. a ball function's two runs, may
-// quote a later call only once the earlier ones fit; at most four tries). Any other failure, a quote that does not grow,
-// or none quoted: std::bad_alloc (resource_failed).
+// Out-of-line cold heap fallback shared by Integer and Ball (refactor R3b + R1): keeps the hot path
+// of run() a single inlined call site. Preserves s->exec().team on scope overflow, tries the optional
+// preferred-plan quote (degrading to the minimum quote on real OOM), then retries up to 4 times.
+[[gnu::noinline, gnu::cold]] void run_cold_fallback(
+    status st, const scope *s, void *ctx,
+    status (*call)(void *, const sbn4::exec &),
+    uint64_t (*pref_fn)(void *, uint32_t));
+
+// f(const exec &) -> status: on the current scope's exec, else on an empty frame; insufficient there:
+// enters run_cold_fallback on heap scratch (preserving any scope team).
 // The first call is one call site whose status initializes st (refactor R3b): with st declared first and assigned in
 // each branch, the inlined call was emitted twice and its status copied into st through 8-, 4-, 2- and 1-byte moves at
 // odd offsets, and in one stack alignment of four (64-byte lines, 16-byte steps) an 8-byte load of that copy crossed a
@@ -44,48 +51,62 @@ template <class F> void run(F &&f) {
     const sbn4::exec e0{none, {}};
     const scope *s = current_scope;
     status st = f(s ? s->exec() : e0);
-    uint64_t bytes = 0;
-    for (int attempt = 0; attempt < 4; ++attempt) {
-        if (st.ok()) return;
-        if (st.c != code::insufficient || st.needed <= bytes) resource_failed(st);
-        bytes = st.needed;
-        void *p = scratch_new(bytes);
-        frame fr(p, size_t(bytes));
-        const sbn4::exec e{fr, {}};
-        st = f(e);
-        SBN4_FRAME_RETIRED(fr);   // past its bytes is the heap's next block
-        SBN4_UNPOISON(p, size_t(bytes));   // (the frame's rewinds poison what they release; the heap writes its free list there)
-        scratch_free(p);
-    }
-    if (!st.ok()) resource_failed(st);
+    if (st.ok()) [[likely]] return;
+    auto call_thunk = [](void *p, const sbn4::exec &e) -> status {
+        return (*static_cast<std::remove_reference_t<F> *>(p))(e);
+    };
+    run_cold_fallback(st, s, const_cast<void *>(static_cast<const void *>(&f)), call_thunk, nullptr);
+}
+
+// Same single-call-site hot path as run(f), with an optional cold preferred-plan frame sizer
+// pref_fn(uint32_t threads) -> uint64_t used when the first attempt fails with insufficient.
+template <class Pref, class F> void run(Pref &&pref_fn, F &&f) {
+    frame none;
+    const sbn4::exec e0{none, {}};
+    const scope *s = current_scope;
+    status st = f(s ? s->exec() : e0);
+    if (st.ok()) [[likely]] return;
+    struct pair {
+        std::remove_reference_t<F> *f;
+        std::remove_reference_t<Pref> *pref;
+    } ctx{&f, &pref_fn};
+    auto call_thunk = [](void *p, const sbn4::exec &e) -> status { return (*static_cast<pair *>(p)->f)(e); };
+    auto pref_thunk = [](void *p, uint32_t th) -> uint64_t { return (*static_cast<pair *>(p)->pref)(th); };
+    run_cold_fallback(st, s, &ctx, call_thunk, pref_thunk);
 }
 
 // f(const exec &) on a frame of `bytes` from the heap (0: an empty frame, nothing allocated); f never fails (a plan's
-// execution), so the scratch is always freed.
-template <class F> void on_heap_frame(uint64_t bytes, F &&f) {
+// execution), so the scratch is always freed. Preserves `tv` when called as a scope's heap fallback.
+template <class F> void on_heap_frame(uint64_t bytes, F &&f, team_view tv = {}) {
     if (!bytes) {
         frame none;
-        f(sbn4::exec{none, {}});
+        f(sbn4::exec{none, tv});
         return;
     }
     void *p = scratch_new(bytes);
     frame fr(p, size_t(bytes));
-    f(sbn4::exec{fr, {}});
-    SBN4_FRAME_RETIRED(fr);   // past its bytes is the heap's next block
+    f(sbn4::exec{fr, tv});
     SBN4_UNPOISON(p, size_t(bytes));
     scratch_free(p);
 }
 
-// An operation that may need a frame (refactor R3): in a scope, or without one where frameless() (the operation's own
-// test, asked only without a scope: its one call takes no frame at this shape), run(call); else the plan query(Plan &)
-// gives with no memory limit and the caller alone (resource failure: std::bad_alloc), its frame_bytes allocated once
-// (none when it quotes none), and execute(const Plan &, const exec &) on it. No call on an empty frame that fails first,
-// no plan made twice.
+// An operation that may need a frame (refactor R3):
+// - in a scope: run(pref, call) so the hot path uses the scope's stack directly, and scope overflow
+//   upgrades to the preferred (unbounded memory) plan on heap scratch while preserving the scope's team;
+// - without a scope where frameless(): run(call) directly without a query;
+// - without a scope otherwise: query(Plan &, 1u) once, allocate its frame_bytes once, execute(p, e).
 template <class Plan, class Frameless, class Call, class Query, class Execute>
 void run_planned(Frameless &&frameless, Call &&call, Query &&query, Execute &&execute) {
-    if (current_scope || frameless()) return run(call);
+    if (current_scope) {
+        auto pref = [&](uint32_t threads) -> uint64_t {
+            Plan p;
+            return query(p, threads).ok() ? p.frame_bytes : 0;
+        };
+        return run(pref, call);
+    }
+    if (frameless()) return run(call);
     Plan p;
-    const status st = query(p);
+    const status st = query(p, 1u);
     if (!st.ok()) resource_failed(st);
     on_heap_frame(p.frame_bytes, [&](const sbn4::exec &e) { execute(p, e); });
 }

@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 322，precondition 342，trap 10，102 个文件。
+合计：invariant 309，precondition 348，trap 10，124 个文件。
 
 ## src/api/fp.hpp
 
@@ -24,8 +24,11 @@
 
 ## src/common/frame.hpp
 
+- invariant: frame take count without overflow
+- invariant: frame take within the claimed bytes
 - precondition: frame rewind to an earlier mark
-- precondition: frame take within the claimed bytes
+- precondition: frame take_unchecked count without overflow
+- precondition: frame take_unchecked within the claimed bytes
 
 ## src/core/basecase.cpp
 
@@ -185,6 +188,7 @@
 
 ## src/core/ntt48/avx512/instance.hpp
 
+- invariant: dual flat span base
 - invariant: ntt48 forward_mac: the dot's sides among the forwarded
 - invariant: ntt48 lean: a product's prime groups
 - invariant: ntt48 mac: a Flat plan of two terms
@@ -335,10 +339,6 @@
 - precondition: Integer to_string: base 2..64
 - trap: abort: precondition, every build (contract 08): an operator's divisor is not zero
 
-## src/cxx/scope.hpp
-
-- invariant: a child frame within its bytes when it retires (×2)
-
 ## src/nt/buckets.hpp
 
 - invariant: sieve: a bucket block within the quoted pool
@@ -363,23 +363,31 @@
 
 ## src/partitions/pn.cpp
 
-- invariant: a child frame within its bytes when it retires
-- precondition: pn: a mid term as planned
-- precondition: pn: a phase C call inline
-- precondition: pn: a phase C value within the bound
 - precondition: pn: a positive sum
 - precondition: pn: a shared value truncated to nothing
 - precondition: pn: a term within its accumulator
 - precondition: pn: an accumulator without overflow
-- precondition: pn: an angle's denominator below 2^40
 - precondition: pn: an fp call within the planned frame
+- precondition: pn: the run as planned
+
+## src/partitions/pn_big.inc
+
+- precondition: pn: an angle's denominator below 2^40
 - precondition: pn: k / C < 1
 - precondition: pn: q R's window within sqrt 3's limbs
-- precondition: pn: the prefactors' window within sqrt 3's limbs
-- precondition: pn: the run as planned
 - precondition: pn: theta's window within pi's kept limbs
 - precondition: pn: w's window within 1 / C's limbs
 - precondition: pn: x's window within C's limbs
+
+## src/partitions/pn_shared.inc
+
+- precondition: pn: the prefactors' window within sqrt 3's limbs
+
+## src/partitions/pn_small.inc
+
+- precondition: pn: a mid term as planned
+- precondition: pn: a phase C call inline
+- precondition: pn: a phase C value within the bound
 
 ## src/plan/bdiv.cpp
 
@@ -389,13 +397,17 @@
 
 ## src/plan/div.cpp
 
+- invariant: div blocks pair: the fp inverse within the plan's quote
 - invariant: div blocks: the fp inverse within the plan's quote
 - invariant: div halves: the fp division within the plan's quote
 - invariant: div single: the fp division within the plan's quote
 - precondition: div execute: normalized operands
 - precondition: div execute: q and r overlap neither each other nor a, b
 - precondition: div execute: r for the remainder
+- precondition: div pair query: na0, na1 >= nb >= 1
 - precondition: div query: na >= nb >= 1
+- precondition: divexact pair: lengths match plan
+- precondition: divexact pair: normalized operands
 - precondition: fdiv_residue: na >= nb >= 1, b's top limb nonzero
 - precondition: fdiv_residue: q and r overlap neither each other nor a, b
 - precondition: fdiv_residue: r for the remainder
@@ -434,16 +446,23 @@
 - invariant: fp exp: the rest's square root within its part's frame
 - invariant: fp exp: two groups of chunks at least
 
-## src/plan/fexp_parts.hpp
+## src/plan/fexp_parts_bsplit.hpp
 
-- invariant: fp burst: Q within its room (×4)
+- invariant: fp burst: Q within its room (×2)
+- invariant: fp burst: the arena within its bound
+- invariant: fp burst: the arena within its bound (right first)
+
+## src/plan/fexp_parts_chunks.hpp
+
+- invariant: fp burst: the parts within the plan
+
+## src/plan/fexp_parts_tree.hpp
+
+- invariant: fp burst: Q within its room (×2)
 - invariant: fp burst: a forked node's power in the chunk's table
 - invariant: fp burst: a forked part's slot within its plan's
 - invariant: fp burst: a tree's state of its length
-- invariant: fp burst: the arena within its bound
 - invariant: fp burst: the arena within its bound (a seq node)
-- invariant: fp burst: the arena within its bound (right first)
-- invariant: fp burst: the parts within the plan
 - invariant: fp burst: the power table within its bound
 
 ## src/plan/fhyp.cpp
@@ -478,39 +497,8 @@
 
 ## src/plan/fold.cpp
 
-- invariant: a child frame within its bytes when it retires
 - precondition: fold geometry
 - precondition: mullo_rows on 2, 4 or 8 ranks within its range
-
-## src/plan/fp.cpp
-
-- invariant: fp cbrt: a plan's frame runs it
-- invariant: fp cbrt: the fresh path fails only where the query does
-- invariant: fp div: Karp-Markstein within the plan's quote
-- invariant: fp div: the fresh path fails only where the query does
-- invariant: fp div: the quotient stays positive
-- invariant: fp inv: a Newton level stays positive
-- invariant: fp inv: the fresh path fails only where the query does
-- invariant: fp inv: the ladder within the plan's quote
-- invariant: fp mul: the middle product within the plan's quote
-- invariant: fp mul: the product within the plan's quote
-- invariant: fp rsqrt: 4 \|F\| within its limbs
-- invariant: fp rsqrt: C within its limbs
-- invariant: fp rsqrt: the Halley correction within w + 2 limbs
-- invariant: fp rsqrt: the fresh path fails only where the query does
-- invariant: fp rsqrt: the ladder within the plan's quote
-- invariant: fp sqrt short: x y within k limbs at grid L2
-- invariant: fp sqrt: Karp-Markstein within the plan's quote
-- invariant: fp sqrt: the extension's correction within w + 2 limbs
-- invariant: fp sqrt: the fresh path fails only where the query does
-- invariant: fp sqrt: the root seed's limbs
-- invariant: fp: the seed at its grid
-- precondition: fp div short: a short divisor
-- precondition: fp div: b of the plan's limbs
-- precondition: fp inv short: a short divisor
-- precondition: fp inv: b of the plan's limbs
-- precondition: fp rsqrt: x of the plan's limbs
-- precondition: fp sqrt: x of the plan's limbs
 
 ## src/plan/fp.hpp
 
@@ -528,6 +516,54 @@
 - precondition: fp sqr: z disjoint from the input
 - precondition: fp sqrt: x > 0 and leps
 - precondition: fp sqrt: z disjoint from the input
+
+## src/plan/fp_cbrt.cpp
+
+- invariant: fp cbrt: a plan's frame runs it
+- invariant: fp cbrt: the fresh path fails only where the query does
+
+## src/plan/fp_inv.cpp
+
+- invariant: fp inv: a Newton level stays positive
+- invariant: fp inv: the fresh path fails only where the query does
+- invariant: fp inv: the ladder within the plan's quote
+- precondition: fp inv short: a short divisor
+- precondition: fp inv: b of the plan's limbs
+
+## src/plan/fp_km.cpp
+
+- invariant: fp div: Karp-Markstein within the plan's quote
+- invariant: fp div: the fresh path fails only where the query does
+- invariant: fp div: the quotient stays positive
+- invariant: fp sqrt: Karp-Markstein within the plan's quote
+- invariant: fp sqrt: the fresh path fails only where the query does
+- precondition: fp div short: a short divisor
+- precondition: fp div: b of the plan's limbs
+- precondition: fp sqrt: x of the plan's limbs
+
+## src/plan/fp_mul.cpp
+
+- invariant: fp mul: the middle product within the plan's quote
+- invariant: fp mul: the product within the plan's quote
+
+## src/plan/fp_parts.hpp
+
+- invariant: fp: the seed at its grid
+
+## src/plan/fp_root.cpp
+
+- invariant: fp sqrt short: x y within k limbs at grid L2
+- invariant: fp sqrt: the extension's correction within w + 2 limbs
+- invariant: fp sqrt: the root seed's limbs
+
+## src/plan/fp_rsqrt.cpp
+
+- invariant: fp rsqrt: 4 \|F\| within its limbs
+- invariant: fp rsqrt: C within its limbs
+- invariant: fp rsqrt: the Halley correction within w + 2 limbs
+- invariant: fp rsqrt: the fresh path fails only where the query does
+- invariant: fp rsqrt: the ladder within the plan's quote
+- precondition: fp rsqrt: x of the plan's limbs
 
 ## src/plan/fpow.cpp
 
@@ -549,22 +585,9 @@
 
 ## src/plan/ftrig.cpp
 
-- invariant: fp trig: T within its room
-- invariant: fp trig: a leaf within its rooms
-- invariant: fp trig: a leaf's T within its room
 - invariant: fp trig: a plan's frame runs it (×2)
 - invariant: fp trig: an angle
-- invariant: fp trig: an angle below 4
-- invariant: fp trig: an angle's frame
-- invariant: fp trig: atan's copies within s and sh
-- invariant: fp trig: atan's estimate below B^-D0
-- invariant: fp trig: tan's denominator nonzero (×2)
-- invariant: fp trig: the chunks within their array
-- invariant: fp trig: the quotient's estimate not above q
-- invariant: fp trig: the residual below 1
-- invariant: fp trig: the rotated vector in the right half plane
 - invariant: fp trig: the working limbs within the plan's
-- invariant: fp trig: the working limbs within the plan's (atan2's tiny bound, section 22)
 - precondition: fp atan2: an atan2 plan
 - precondition: fp trig: an angle's integers
 - precondition: fp trig: atan2 on fp_atan2_fresh
@@ -584,9 +607,44 @@
 - precondition: fp tan: an open basis
 - precondition: fp tan: input and leps (×2)
 
+## src/plan/ftrig_atan.inc
+
+- invariant: fp trig: an angle below 4
+- invariant: fp trig: atan's estimate below B^-D0
+
+## src/plan/ftrig_basis.inc
+
+- invariant: fp trig: the residual below 1
+- invariant: fp trig: the rotated vector in the right half plane
+
+## src/plan/ftrig_burst.inc
+
+- invariant: fp trig: atan's copies within s and sh
+- invariant: fp trig: the chunks within their array
+- invariant: fp trig: the quotient's estimate not above q
+
+## src/plan/ftrig_inverse.inc
+
+- invariant: fp trig: the working limbs within the plan's (atan2's tiny bound, section 22)
+
+## src/plan/ftrig_ring.inc
+
+- invariant: fp trig: T within its room
+- invariant: fp trig: a leaf within its rooms
+- invariant: fp trig: a leaf's T within its room
+
+## src/plan/ftrig_sct.inc
+
+- invariant: fp trig: tan's denominator nonzero (×2)
+
 ## src/plan/gcd.cpp
 
-- invariant: a child frame within its bytes when it retires (×6)
+- precondition: gcd: g overlaps neither input
+- precondition: gcd_execute: g overlaps neither input
+- precondition: gcd_execute: the queried lengths' top limbs nonzero
+
+## src/plan/gcd_engine.inc
+
 - invariant: gcd: a composed matrix within its room (×2)
 - invariant: gcd: a composed matrix within its room and the dot's ring
 - invariant: gcd: a decremented quotient
@@ -611,33 +669,34 @@
 - invariant: gcd: the larger minus the smaller
 - invariant: gcd: the pieces' sums within the pair's
 - invariant: gcd: the recursion's depth
+
+## src/plan/gcd_ext.inc
+
 - invariant: gcdext: a packed matrix stays in place
 - invariant: gcdext: a row step within its room
 - invariant: gcdext: g + \|u\| a fits
 - invariant: gcdext: the Lehmer steps end on two nonzero words
 - invariant: gcdext: the outer steps' history
 - invariant: gcdext: u a >= g
-- precondition: gcd: g overlaps neither input
-- precondition: gcd_execute: g overlaps neither input
-- precondition: gcd_execute: the queried lengths' top limbs nonzero
 - precondition: gcdext: g, x, y overlap neither the inputs nor each other
 - precondition: gcdext_execute: g, x, y overlap neither the inputs nor each other
 - precondition: gcdext_execute: the queried lengths' top limbs nonzero
+
+## src/plan/gcd_jacobi.inc
+
 - precondition: jacobi: n odd
 - precondition: jacobi_execute: top limbs nonzero, n odd
 
 ## src/plan/mul.cpp
 
 - invariant: a blocked plan's route at execution
-- invariant: a blocked product within an + bn limbs (×3)
 - invariant: a checked table's PQ16 entry runs its interval
 - invariant: a checked table's fold entry lies in its fold range
-- invariant: a child frame within its bytes when it retires (×7)
-- invariant: an NTT48 product inside a composite within the tier's limits
 - precondition: a square's operands are one (×2)
 - precondition: mul_execute: r overlaps neither operand
 - precondition: mul_fresh operands
 - precondition: mul_query operands
+- precondition: mul_route_pq16 operands
 - precondition: mul_rule_route: past the inline shapes
 - precondition: the exec's team holds the plan's width
 - precondition: the frame holds the plan's quote
@@ -647,12 +706,19 @@
 - precondition: mul: r overlaps neither operand
 - precondition: sqr: r does not overlap a
 
+## src/plan/mul_blocked.inc
+
+- invariant: a blocked product within an + bn limbs (×3)
+
+## src/plan/mul_ntt48.inc
+
+- invariant: an NTT48 product inside a composite within the tier's limits
+
 ## src/plan/mulmid.cpp
 
 - invariant: a checked table's ring runs its interval to hi
-- invariant: a child frame within its bytes when it retires (×4)
 - invariant: mulmid: the ring's place as quoted
-- precondition: mulmid operands an >= bn >= 1 (×2)
+- precondition: mulmid operands an >= bn >= 1 (×3)
 - precondition: mulmid: a spare for a plan quoted with one
 - precondition: mulmid_execute: r overlaps neither operand
 - precondition: the exec's team holds the plan's width
@@ -682,11 +748,11 @@
 
 ## src/plan/radix_format.cpp
 
-- invariant: a child frame within its bytes when it retires
 - invariant: radix format: a below b^(64F) (×2)
 - invariant: radix format: a node's middle product planned with the shape
 - invariant: radix format: a part's width among the tree's
 - invariant: radix format: a seam within the error budget
+- invariant: radix format: spectrum power sizes are distinct
 - invariant: radix format: the dividend within its room
 - invariant: radix format: the integer root's division within the quote
 - invariant: radix format: the integer root's operands within the quote
@@ -733,7 +799,6 @@
 
 ## src/plan/residue.cpp
 
-- invariant: a child frame within its bytes when it retires
 - invariant: grid_in_place: the result at the grid
 - precondition: residue_ntt48_ring: a square of un = vn limbs
 - precondition: residue_of: a split ring is an NTT48 one
@@ -749,7 +814,6 @@
 
 ## src/plan/spectrum.cpp
 
-- invariant: a child frame within its bytes when it retires
 - precondition: ntt48 stored spectrum: its middle product
 - precondition: ntt48 stored spectrum: the plan's short side
 - precondition: spectrum_dot: a PQ16 plan, r within its ring
@@ -759,7 +823,6 @@
 
 ## src/plan/sqrt.cpp
 
-- invariant: a child frame within its bytes when it retires
 - invariant: sqrt single: the fp root within the plan's quote
 - precondition: fsqrt_residue: na >= 1
 - precondition: fsqrt_residue: r for the remainder
@@ -768,10 +831,6 @@
 - precondition: sqrt execute: r for the remainder
 - precondition: sqrt execute: s and r overlap neither each other nor a
 - precondition: sqrt query: na >= 1
-
-## src/plan/tune.cpp
-
-- invariant: a child frame within its bytes when it retires
 
 ## src/series/cancel/cancel.cpp
 
@@ -782,6 +841,20 @@
 - precondition: cancel_div_many: three values at most
 - precondition: cancel_open: a start within the plan's terms
 - precondition: cancel_rows: a run within the plan's
+
+## src/series/cancel/factored.cpp
+
+- invariant: factored divexact: odd g
+- invariant: factored divexact: u, d >= g
+- invariant: factored divexact: v >= g
+- invariant: factored prog: big g_local divides leaf U and D
+- invariant: factored prog: fd_cap med
+- invariant: factored prog: fd_cap small
+- invariant: factored prog: fu_cap med
+- invariant: factored prog: fu_cap small
+- invariant: factored prog: g_local divides leaf U and D
+- invariant: factored prog: superblock slot_hit_cap
+- invariant: factored: subtract g <= a
 
 ## src/series/chain.cpp
 
@@ -818,15 +891,15 @@
 - invariant: series: a product within its frame
 - invariant: series: a product's operands within their bounds and rooms
 - invariant: series: an assignment within its room
+- invariant: series: borrowed handles are never compacted
 - invariant: series: handles released in the reverse order of their making
 - invariant: series: the last handle made compacts
-- invariant: series: the resident backend's handles
+- invariant: series: the resident backend's handles (×2)
 
 ## src/series/engine/merge.cpp
 
-- invariant: a child frame within its bytes when it retires (×2)
 - invariant: series: a merge's operands within their plan-time bounds
-- invariant: series: a sum within its room
+- invariant: series: a sum within its room (×2)
 
 ## src/series/engine/product.cpp
 
@@ -834,6 +907,8 @@
 
 ## src/series/engine/serial.cpp
 
+- invariant: factored divexact: parent fd_cap
+- invariant: factored divexact: parent fu_cap
 - invariant: series: a recorded subtree's levels
 - invariant: series: a serial subtree's levels
 
@@ -850,15 +925,20 @@
 
 ## src/series/harmonic.cpp
 
-- invariant: a child frame within its bytes when it retires (×2)
-- invariant: harmonic: a dividend at least its divisor
-- invariant: harmonic: a leaf batch's excess a word
-- invariant: harmonic: a merge's odd power in the block's table
 - invariant: harmonic: a product within its rooms
 - invariant: harmonic: a square within its rooms
+- invariant: harmonic: the root within its rooms
+
+## src/series/harmonic_lcm.inc
+
+- invariant: harmonic: a dividend at least its divisor
 - invariant: harmonic: an exact division within its rooms
 - invariant: harmonic: g within its room
-- invariant: harmonic: the root within its rooms
+
+## src/series/harmonic_leaf.inc
+
+- invariant: harmonic: a leaf batch's excess a word
+- invariant: harmonic: a merge's odd power in the block's table
 - invariant: harmonic: u within its room
 
 ## src/series/leaf/exact.cpp
@@ -882,7 +962,6 @@
 
 ## src/special/bernoulli.cpp
 
-- invariant: a child frame within its bytes when it retires
 - precondition: bernoulli: N_n within its capacity
 - precondition: bernoulli: a composite's power within its bound
 - precondition: bernoulli: a factorial leaf within its bound
@@ -895,14 +974,10 @@
 - precondition: bernoulli: pi's limbs
 - precondition: bernoulli: the fraction below the integer
 
-## src/special/gamma.cpp
+## src/special/gamma_stirling.inc
 
 - precondition: gamma: a denominator within its room
 - precondition: gamma: the context's terms cover the call (×2)
-
-## src/team/exec.hpp
-
-- invariant: a child frame within its bytes when it retires (×2)
 
 ## src/team/team.cpp
 

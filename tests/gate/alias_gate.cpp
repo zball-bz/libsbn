@@ -16,6 +16,7 @@
 #include "region/region.hpp"
 #include "support/gate.hpp"
 #include "support/guard.hpp"
+#include <algorithm>
 #include <cstring>
 #include <vector>
 

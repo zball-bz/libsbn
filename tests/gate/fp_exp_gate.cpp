@@ -14,6 +14,7 @@
 // exact zeros of exp - 1's 1 (tiny x), expm1's tiny path (|x| < 2^-z, 4 z >= -64 L2 + 8) and the exp path; checked
 // builds stop k > 512.
 #include "api/mul.hpp"
+#include "core/fp/exp_parts.hpp"
 #include "core/fp/gen/elem_tables.hpp"
 #include "core/fp/kernel.hpp"
 #include "gen/entries.hpp"
@@ -296,6 +297,33 @@ int main() {
             std::printf("%s: <=12 %.2f, 13..72 %.2f, 73..200 %.2f, 201..511 %.2f s\n", m1 ? "expm1" : "exp", band[m1][0],
                         band[m1][1], band[m1][2], band[m1][3]);
     shift_kernels();
+    {   // Direct unit gate for xp::div1 (1-chain n < 48 and 5-way parallel mod_1s_2p + Hensel n >= 48)
+        const uint64_t divs[] = {1, 2, 3, 6, 7, 16, 48, (uint64_t(1) << 31), (uint64_t(3) << 32), (uint64_t(1) << 63),
+                                 (uint64_t(3) << 62), ~uint64_t(0), ~uint64_t(0) - 1, 0x9e3779b97f4a7c15ull,
+                                 0x9e3779b97f4a7c14ull};
+        const int64_t ns[] = {1, 2, 7, 47, 48, 49, 50, 52, 53, 54, 64, 96, 128};
+        for (int64_t n : ns) {
+            const size_t un = size_t(n);
+            big a(un), ref(un), out(un), inp(un);
+            for (uint64_t d : divs) {
+                for (int pat = 0; pat < 4; ++pat) {
+                    for (int64_t i = 0; i < n; ++i)
+                        a[size_t(i)] = pat == 0 ? ~limb(0) : pat == 1 ? 0 : pat == 2 ? (i == n - 1 ? d - 1 : ~limb(0)) : R();
+                    unsigned __int128 rem = 0;
+                    for (int64_t i = n - 1; i >= 0; --i) {
+                        rem = (rem << 64) | a[size_t(i)];
+                        ref[size_t(i)] = uint64_t(rem / d);
+                        rem %= d;
+                    }
+                    const limb r1 = sbn4::core::fp::xp::div1(out.data(), a.data(), n, d);
+                    CHECK(r1 == uint64_t(rem) && out == ref);
+                    inp = a;
+                    const limb r2 = sbn4::core::fp::xp::div1(inp.data(), inp.data(), n, d);
+                    CHECK(r2 == uint64_t(rem) && inp == ref);
+                }
+            }
+        }
+    }
     stack_and_allocation();
     std::printf("fp_exp_gate: exp %llu cases (%llu zero, worst |error| / 2^leps %.3f), expm1 %llu (%llu zero, %llu tiny, "
                 "worst %.3f); by |x|: tiny %llu, below one %llu, moderate %llu, huge %llu, beyond %llu; %llu shapes past the S "

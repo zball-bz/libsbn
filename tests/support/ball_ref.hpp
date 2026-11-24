@@ -11,6 +11,7 @@
 #pragma once
 #include "support/ball_num.hpp"
 #include "support/trig_ref.hpp"
+#include <algorithm>
 #include <vector>
 
 namespace ballref {

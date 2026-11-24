@@ -44,7 +44,7 @@ public:
     }
     void *take(size_t n, size_t alignment = 64) noexcept {
         const size_t at = aligned(cursor_, uintptr_t(base_), alignment);
-        SBN4_REQUIRE(at <= bytes_ && n <= bytes_ - at, "frame take within the claimed bytes");
+        SBN4_INVARIANT(at <= bytes_ && n <= bytes_ - at, "frame take within the claimed bytes");
         cursor_ = at + n;
         if (cursor_ > peak_) peak_ = cursor_;
         SBN4_UNPOISON(base_ + at, n);
@@ -52,7 +52,23 @@ public:
     }
     template <class T> T *take(size_t count) noexcept {
         constexpr size_t a = alignof(T) > 64 ? alignof(T) : 64;
+        SBN4_INVARIANT(count <= SIZE_MAX / sizeof(T), "frame take count without overflow");
         return static_cast<T *>(take(count * sizeof(T), a));
+    }
+    // Unchecked in native builds (SBN4_REQUIRE only in checked/asan): exclusively for S-tier core
+    // kernels wrapping a local stack/alloca buffer sized by their own exact formula (allocation-needs.md).
+    void *take_unchecked(size_t n, size_t alignment = 64) noexcept {
+        const size_t at = aligned(cursor_, uintptr_t(base_), alignment);
+        SBN4_REQUIRE(at <= bytes_ && n <= bytes_ - at, "frame take_unchecked within the claimed bytes");
+        cursor_ = at + n;
+        if (cursor_ > peak_) peak_ = cursor_;
+        SBN4_UNPOISON(base_ + at, n);
+        return base_ + at;
+    }
+    template <class T> T *take_unchecked(size_t count) noexcept {
+        constexpr size_t a = alignof(T) > 64 ? alignof(T) : 64;
+        SBN4_REQUIRE(count <= SIZE_MAX / sizeof(T), "frame take_unchecked count without overflow");
+        return static_cast<T *>(take_unchecked(count * sizeof(T), a));
     }
     // A child range for a team worker or a nested claim. The child is independent:
     // the parent must not rewind below it while the child is in use.
@@ -68,13 +84,6 @@ public:
     size_t used() const noexcept { return cursor_; }
     size_t peak() const noexcept { return peak_; }
 };
-
-// Where a child frame retires (an exec_fork part, a rank's slice of a team job, the range a table builder takes from,
-// a heap scratch frame of the C++ layer): it ran within its bytes. take checks that only in checked builds, and a
-// child's neighbours are its siblings or its parent's next takes, so an overrun there reaches no guard page (the
-// region's sits after the whole value stack); so this compare, once per child, stays in every build. Not in the core's
-// per-call scratch (an S-tier entry's stack frame, a kernel's work frame): kernel calls take no added instruction.
-#define SBN4_FRAME_RETIRED(f) SBN4_INVARIANT((f).peak() <= (f).bytes(), "a child frame within its bytes when it retires")
 
 // RAII rewind for library-internal LIFO use.
 class frame_scope {

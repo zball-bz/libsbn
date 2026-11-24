@@ -20,7 +20,7 @@ rem + aᵢ mod 3，M = (B − 1)/3）。
 | k ≤ 0 | 零 |
 | Ry ≤ 196（P ≤ 386，k ≤ 6） | 定长路径 `fixed<L2, NA>`（§2.5、§3.4）；种子没认证就走下一行 |
 | 其余，k ≤ 512 | 通用路径（`general`）：`step` 的级别链（§2.2–2.4）加 `root`（§3） |
-| k > 512（只在计划层，`plan/fp.cpp` 的 `cbrt_run`） | S 核的根加除法的 Newton 级（§7） |
+| k > 512（只在计划层，`plan/fp_cbrt.cpp` 的 `cbrt_run`） | S 核的根加除法的 Newton 级（§7） |
 
 ## 1. 规约（入口）
 
@@ -173,7 +173,7 @@ k ≤ 7 上核对种子被拒、走通用路径时的栈。
 - `tests/gate/fp_cbrt_forced_gate.cpp`：`cbrt.cpp` 用 `CBRT_FORCE` 编（种子乘 1 + skew，各路径计数），skew = 0、2^−44（认证
   不够目标）、2^−26（不认证的一步）、1/5、2、−1/2（八度常数）：定长路径的拒绝、回退、短认证和九个定长尺寸都要走到。
 
-## 7. k > 512：除法的 Newton 级（`plan/fp.cpp` 的 `cbrt_run`、`fp_cbrt_query`）
+## 7. k > 512：除法的 Newton 级（`plan/fp_cbrt.cpp` 的 `cbrt_run`、`fp_cbrt_query`）
 
 t = cbrt|x|，e_c = ⌈e/3⌉（t ∈ [B^(e_c−1), B^e_c)）。级别 n_L = k，n_(j−1) = ⌊(n_j + 4)/2⌋（2n_(j−1) ≥ n_j + 3），到
 n_0 ≤ 512 为止（`cbrt_ladder`）。第 0 级是 S 核在 n_0 个 limb 上的根（网格 G_0 = e_c − n_0，误差 < 4 单位，§3.4）。

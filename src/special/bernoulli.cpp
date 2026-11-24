@@ -10,7 +10,7 @@
 #include "plan/mul.hpp"
 #include "series/constant.hpp"
 #include "team/team.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -66,7 +66,7 @@ double num_bits(uint64_t n) noexcept {
 size_t num_cap(uint64_t n) noexcept { return n <= small_top ? 1 : size_t(num_bits(n) / 64) + 2; }
 double block_dmax(uint64_t top, uint64_t bottom) noexcept {
     double d = 0;
-    for (uint64_t n = bottom; n <= top; n += 2) d = std::max(d, log2_den(n));
+    for (uint64_t n = bottom; n <= top; n += 2) d = sbn4::algo::max(d, log2_den(n));
     return d;
 }
 // The block's bounds use D's largest log2 over the block (dmax) for every n: a reduction or a dropped power at an n with a
@@ -94,7 +94,7 @@ size_t pow_cap(uint64_t j, uint64_t top, uint64_t bottom, double dmax) noexcept 
         const double F = 64.0 * double(size_t((num_bits(n) - log2_den(n) + dmax + guard_bits) / 64) + 2);
         return F - double(n) * std::log2(double(j));
     };
-    const double b = std::max(at(top), at(bottom)) + 2.0 * reduce_every * std::log2(double(j)) + 128;
+    const double b = sbn4::algo::max(at(top), at(bottom)) + 2.0 * reduce_every * std::log2(double(j)) + 128;
     return b <= 0 ? 2 : size_t(b / 64) + 3;
 }
 // the blocks' tops (descending, top[0] = hi, top[blocks] = the first n below): equal cost, cost(n) ~ n^2 log2 n
@@ -111,14 +111,14 @@ void block_tops(uint64_t lo, uint64_t hi, unsigned blocks, uint64_t *top) noexce
             if (cost(m) <= target) a = m;
             else z = m;
         }
-        top[b] = std::min(a, top[b - 1] - 2);
+        top[b] = sbn4::algo::min(a, top[b - 1] - 2);
     }
     top[blocks] = lo - 2;
 }
 unsigned blocks_for(uint64_t lo, uint64_t hi, unsigned threads) noexcept {
     const uint64_t count = (hi - lo) / 2 + 1;
     const unsigned want = threads <= 1 ? 1 : 4 * threads;
-    return unsigned(std::max<uint64_t>(1, std::min<uint64_t>(want, count / 16)));
+    return unsigned(sbn4::algo::max<uint64_t>(1, sbn4::algo::min<uint64_t>(want, count / 16)));
 }
 
 // The run and its meter (the same takes and the same product and division shapes in the same order; the shapes are
@@ -155,12 +155,12 @@ template <> struct ctx<true> {
     };
     limb *take(size_t n) noexcept {
         used += uint64_t(n + take_slack) * 8 + 63;
-        peak = std::max(peak, used);
+        peak = sbn4::algo::max(peak, used);
         return nullptr;
     }
     mark_t save() const noexcept { return {used}; }
     void rewind(mark_t m) noexcept { used = m.used; }
-    void sub(uint64_t bytes) noexcept { peak = std::max(peak, used + bytes); }
+    void sub(uint64_t bytes) noexcept { peak = sbn4::algo::max(peak, used + bytes); }
     void mul(limb *, const limb *, size_t an, const limb *, size_t bn, bool square = false) noexcept {
         plan::mul_plan p;
         if (an >= bn && plan::mul_query(an, bn, square, plan::mul_limits{}, p).ok()) sub(p.frame_bytes);
@@ -288,7 +288,7 @@ template <bool M> bool run_block(ctx<M> &c, const block_out &o, uint64_t top, ui
     uint64_t J = j_for(top, dmax);
     const size_t np = size_t((J - 1) / 2);   // odd j = 3 .. J at index (j - 3) / 2
     size_t total = 0;
-    for (uint64_t j = 3; j <= J; j += 2) total += std::max(pow_cap(j, top, bottom, dmax), top_len(j, top, F) + 1);
+    for (uint64_t j = 3; j <= J; j += 2) total += sbn4::algo::max(pow_cap(j, top, bottom, dmax), top_len(j, top, F) + 1);
     limb *pw = c.take(total);
     limb *meta = c.take((np * (2 * sizeof(size_t) + sizeof(double)) + 7) / 8);
     size_t *off = nullptr, *len = nullptr;
@@ -300,7 +300,7 @@ template <bool M> bool run_block(ctx<M> &c, const block_out &o, uint64_t top, ui
         size_t at = 0;
         for (uint64_t j = 3; j <= J; j += 2) {
             off[(j - 3) / 2] = at;
-            at += std::max(pow_cap(j, top, bottom, dmax), top_len(j, top, F) + 1);
+            at += sbn4::algo::max(pow_cap(j, top, bottom, dmax), top_len(j, top, F) + 1);
         }
     }
     size_t La = L + 1;   // the prefactor's and (2 pi)^2's limbs (L + 1 as L shrinks)
@@ -475,13 +475,13 @@ template <bool M> bool run_block(ctx<M> &c, const block_out &o, uint64_t top, ui
             // the bound (docs/proofs/bernoulli.md 4): zeta's absolute error in units of 2^-F (the powers', the
             // shifts' floors, one for the sum's own) over zeta >= 1, the tail, A's relative error; times |N_n|
             double emax = -1e300;
-            for (uint64_t j = 3; j <= J; j += 2) emax = std::max(emax, lerr[size_t((j - 3) / 2)]);
+            for (uint64_t j = 3; j <= J; j += 2) emax = sbn4::algo::max(emax, lerr[size_t((j - 3) / 2)]);
             double sum = 0;
             for (uint64_t j = 3; j <= J; j += 2) sum += std::exp2(lerr[size_t((j - 3) / 2)] - emax);
             const double l_z = emax + std::log2(sum + std::exp2(-emax) * double(shifts + 2)) - double(F) + 0.01;
             const double l_tail = tail_log2(n, J) + 0.01;
             const double l_a = std::log2(aerr) - 64.0 * double(L);
-            const double lm = std::max(l_z, std::max(l_tail, l_a));   // (relative to the largest: 2^-75000 is 0 in double)
+            const double lm = sbn4::algo::max(l_z, sbn4::algo::max(l_tail, l_a));   // (relative to the largest: 2^-75000 is 0 in double)
             const double l_rel = lm + std::log2(std::exp2(l_z - lm) + std::exp2(l_tail - lm) + std::exp2(l_a - lm)) + 0.01;
             if (l_rel + num_bits(n) > -2) {
                 c.rewind(m0);
@@ -598,7 +598,6 @@ void rank_fn(void *p, unsigned rank, unsigned) {
         if (b >= J.P->blocks) break;
         if (!run_block(c, J.o, J.tops[b], J.tops[b + 1] + 2)) J.bad.fetch_add(1, std::memory_order_relaxed);
     }
-    SBN4_FRAME_RETIRED(fr);
 }
 
 }  // namespace
@@ -610,8 +609,8 @@ status bernoulli_query(uint64_t lo, uint64_t hi, const bernoulli_limits &lim, be
     if (hi > bernoulli_max_n || lo > hi) return status{code::unsupported, subject::size_limit, bernoulli_limit_n, 0};
     p.lo = lo, p.hi = hi;
     p.guard = guard_bits;
-    const unsigned threads = std::max(1u, lim.threads);
-    const uint64_t glo = std::max<uint64_t>(lo, small_top + 2);
+    const unsigned threads = sbn4::algo::max(1u, lim.threads);
+    const uint64_t glo = sbn4::algo::max<uint64_t>(lo, small_top + 2);
     p.limbs = table_layout(lo, hi, nullptr);
     p.table_bytes = ((hi - lo) / 2 + 1) * sizeof(bernoulli_entry) + p.limbs * 8;
     if (glo > hi) {   // the small table alone
@@ -619,13 +618,13 @@ status bernoulli_query(uint64_t lo, uint64_t hi, const bernoulli_limits &lim, be
         return status{};
     }
     p.blocks = blocks_for(glo, hi, threads);
-    p.threads = std::min<unsigned>(threads, p.blocks);
+    p.threads = sbn4::algo::min<unsigned>(threads, p.blocks);
     uint64_t tops[4 * 64 + 1];
     block_tops(glo, hi, p.blocks, tops);
     // pi: the largest block's precision (2 pi on L + 2 limbs)
     p.pi_limbs = 0;
     for (unsigned b = 0; b < p.blocks; ++b)
-        p.pi_limbs = std::max<uint64_t>(p.pi_limbs, limbs_b(tops[b], block_dmax(tops[b], tops[b + 1] + 2)) + 2);
+        p.pi_limbs = sbn4::algo::max<uint64_t>(p.pi_limbs, limbs_b(tops[b], block_dmax(tops[b], tops[b + 1] + 2)) + 2);
     // a rank's frame: the largest block's (its first step)
     uint64_t rf = 0;
     for (unsigned b = 0; b < p.blocks; ++b) {
@@ -633,7 +632,7 @@ status bernoulli_query(uint64_t lo, uint64_t hi, const bernoulli_limits &lim, be
         block_out o{&p, nullptr, nullptr, nullptr, size_t(p.pi_limbs), 0};
         run_block(c, o, tops[b], tops[b + 1] + 2);
         if (c.failed) return status{code::unsupported, subject::size_limit, 101, 0};
-        rf = std::max(rf, c.peak);
+        rf = sbn4::algo::max(rf, c.peak);
     }
     p.rank_frame = (rf + 63) & ~uint64_t(63);
     series::series_limits sl;
@@ -644,7 +643,7 @@ status bernoulli_query(uint64_t lo, uint64_t hi, const bernoulli_limits &lim, be
     // (execute's takes: pi, then pi's frame; the job and the ranks' frames)
     const uint64_t pi_take = uint64_t(cp.limbs + int64_t(take_slack)) * 8 + 63;
     const uint64_t ranks = (sizeof(job) + 63) + (uint64_t(p.threads) * p.rank_frame + 64 + 63);
-    p.frame_bytes = pi_take + std::max<uint64_t>(cp.frame_bytes, ranks);
+    p.frame_bytes = pi_take + sbn4::algo::max<uint64_t>(cp.frame_bytes, ranks);
     if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes)
         return status{code::insufficient, subject::memory_bytes, 0, p.frame_bytes};
     return status{};
@@ -678,7 +677,7 @@ status bernoulli_execute(const bernoulli_plan &p, const exec &e, void *storage, 
     job *J = new (e.stack.take<job>(1)) job{};
     J->P = &p;
     J->o = block_out{&p, entry, limbs, pz, pn, 64 * (rp.e - int64_t(pn))};
-    block_tops(std::max<uint64_t>(p.lo, small_top + 2), p.hi, p.blocks, J->tops);
+    block_tops(sbn4::algo::max<uint64_t>(p.lo, small_top + 2), p.hi, p.blocks, J->tops);
     J->stride = p.rank_frame;
     J->rank_mem = e.stack.take<uint8_t>(size_t(uint64_t(p.threads) * p.rank_frame + 64));
     J->rank_mem = reinterpret_cast<uint8_t *>((uintptr_t(J->rank_mem) + 63) & ~uintptr_t(63));

@@ -16,37 +16,27 @@
 namespace sbn4::cxx {
 
 // ---- blocks ----
-namespace {
-alloc_counters g_counters;
-}  // namespace
-
 constinit thread_local scope *current_scope [[gnu::tls_model("initial-exec")]] = nullptr;
 
-alloc_counters &counters() noexcept { return g_counters; }
-
+#if SBN4_CHECKED
 namespace {
-// A counter's increment: a relaxed load and store, no locked instruction (refactor R3b). A locked read-modify-write runs
-// only once every older instruction has retired and the stores before it have drained, so in block_new it put the work
-// before a new block on the caller's path: the ball layer's prepared plan computes the result's radius (double-double
-// products and sums) before the block of its need, and with the lock that chain's latency was no longer overlapped by
-// the product (Ball t; mul(t, a, b, p) with radii at k = 4: 39.3 -> 41.8 ns, bench/runs/2026-11-11_cxx_boundary §12).
-// Exact within one thread (the gates count in one); increments from several threads at once may be lost.
+alloc_counters g_counters;
 inline void count(std::atomic<uint64_t> &c, uint64_t v) noexcept {
     c.store(c.load(std::memory_order_relaxed) + v, std::memory_order_relaxed);
 }
-// alloc_counters::fail_after (a gate's: the throw paths): checked builds only, one relaxed load when it is 0; native
-// builds have no injector (refactor R3b: their allocation path is the one before R3's read)
-#if SBN4_CHECKED
 inline void injected_failure() {
     if (const uint64_t n = g_counters.fail_after.load(std::memory_order_relaxed)) [[unlikely]] {
         g_counters.fail_after.store(n - 1, std::memory_order_relaxed);
         if (n == 1) throw std::bad_alloc();
     }
 }
-#else
-inline void injected_failure() noexcept {}
-#endif
 }  // namespace
+alloc_counters &counters() noexcept { return g_counters; }
+#else
+namespace {
+inline void injected_failure() noexcept {}
+}  // namespace
+#endif
 
 block *block_new(uint64_t limbs) {
     if (limbs > cap_mask) throw std::bad_alloc();
@@ -54,7 +44,9 @@ block *block_new(uint64_t limbs) {
     if (limbs < min_block_limbs) limbs = min_block_limbs;   // (every block holds a two-limb fast path's result)
     void *p = mi_malloc(sizeof(block) + size_t(limbs) * 8);
     if (!p) throw std::bad_alloc();
+#if SBN4_CHECKED
     count(g_counters.blocks, 1);
+#endif
     block *b = static_cast<block *>(p);
     b->ns = 0;
     b->ck = limbs | (uint64_t(kind::heap) << 62);
@@ -87,8 +79,21 @@ block *fresh_block(uint64_t limbs) { return limbs ? block_new(limbs) : zero_bloc
     injected_failure();
     void *p = mi_malloc_aligned(size_t(bytes ? bytes : 1) + SBN4_SCRATCH_REDZONE, 64);
     if (!p) throw std::bad_alloc();
+#if SBN4_CHECKED
     count(g_counters.scratch, 1);
     count(g_counters.scratch_bytes, bytes);
+#endif
+    SBN4_POISON(static_cast<uint8_t *>(p) + bytes, SBN4_SCRATCH_REDZONE);
+    return p;
+}
+[[gnu::noinline]] void *scratch_try_new(uint64_t bytes) {
+    injected_failure();
+    void *p = mi_malloc_aligned(size_t(bytes ? bytes : 1) + SBN4_SCRATCH_REDZONE, 64);
+    if (!p) return nullptr;
+#if SBN4_CHECKED
+    count(g_counters.scratch, 1);
+    count(g_counters.scratch_bytes, bytes);
+#endif
     SBN4_POISON(static_cast<uint8_t *>(p) + bytes, SBN4_SCRATCH_REDZONE);
     return p;
 }
@@ -97,6 +102,45 @@ void scratch_free(void *p) noexcept {
     mi_free(p);
 }
 void resource_failed(const status &) { throw std::bad_alloc(); }
+
+[[gnu::noinline, gnu::cold]] void run_cold_fallback(
+    status st, const scope *s, void *ctx,
+    status (*call)(void *, const sbn4::exec &),
+    uint64_t (*pref_fn)(void *, uint32_t)) {
+    const team_view tv = s ? s->exec().team : team_view{};
+    const uint32_t threads = tv.t ? tv.width : 1u;
+    auto exec_on = [&](void *p, uint64_t bytes) -> status {
+        frame fr(p, size_t(bytes));
+        const status r = call(ctx, sbn4::exec{fr, tv});
+        SBN4_UNPOISON(p, size_t(bytes));   // (frame rewinds poison released bytes; heap writes free list there)
+        scratch_free(p);
+        return r;
+    };
+    uint64_t bytes = 0;
+    if (pref_fn && st.c == code::insufficient) {
+        const uint64_t pref = pref_fn(ctx, threads);
+        if (pref > st.needed) {
+            if (void *p = scratch_try_new(pref)) {
+                bytes = pref;
+                st = exec_on(p, bytes);
+                if (st.ok()) return;
+            }
+        }
+    }
+    if (st.c == code::insufficient && st.needed == 0 && bytes == 0) {
+        frame none;
+        st = call(ctx, sbn4::exec{none, tv});
+        if (st.ok()) return;
+    }
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        if (st.c != code::insufficient || st.needed <= bytes) resource_failed(st);
+        bytes = st.needed;
+        void *p = scratch_new(bytes);
+        st = exec_on(p, bytes);
+        if (st.ok()) return;
+    }
+    resource_failed(st);
+}
 
 // ---- the handle's internals ----
 struct integer_access {
@@ -326,13 +370,13 @@ void mul(Integer &r, const Integer &a, const Integer &b) {
     if (x == y)
         run_planned<plan::mul_plan>(
             [&] { return an <= gen::route_sqr_u52_max; }, [&](const exec &e) { return sbn4::sqr(e, d, xd, an); },
-            [&](plan::mul_plan &p) { return plan::mul_query(an, an, true, mul_limits{0, 1}, p); },
+            [&](plan::mul_plan &p, uint32_t th) { return plan::mul_query(an, an, true, mul_limits{0, th}, p); },
             [&](const plan::mul_plan &p, const exec &e) { plan::mul_execute(p, e, d, xd, xd); });
     else
         run_planned<plan::mul_plan>(
             [&] { return (an <= 8 && bn <= 8) || plan::mul_inline_s(an, bn, true); },
             [&](const exec &e) { return sbn4::mul(e, d, xd, an, yd, bn); },
-            [&](plan::mul_plan &p) { return plan::mul_query(an, bn, false, mul_limits{0, 1}, p); },
+            [&](plan::mul_plan &p, uint32_t th) { return plan::mul_query(an, bn, false, mul_limits{0, th}, p); },
             [&](const plan::mul_plan &p, const exec &e) { plan::mul_execute(p, e, d, xd, yd); });
     g.keep();
     commit(r, dst, nx + ny, neg(x) != neg(y));
@@ -352,7 +396,7 @@ void div_call(plan::residue_want want, limb *q, limb *r, const limb *a, uint64_t
             return m == plan::div_method::school || m == plan::div_method::hensel;
         },
         [&](const exec &e) { return plan::fdiv_residue(e, q, r, a, an, b, bn, want); },
-        [&](plan::div_plan &p) { return plan::div_query(an, bn, want, mul_limits{0, 1}, p); },
+        [&](plan::div_plan &p, uint32_t th) { return plan::div_query(an, bn, want, mul_limits{0, th}, p); },
         [&](const plan::div_plan &p, const exec &e) { plan::div_execute(p, e, q, r, a, b); });
 }
 }  // namespace
@@ -424,7 +468,7 @@ status sqrt(Integer &s, const Integer &a) {
     const size_t an = size_t(nx);
     run_planned<plan::sqrt_plan>(   // (to sqrt_small_max limbs the one call takes no frame)
         [&] { return an <= plan::sqrt_small_max; }, [&](const exec &e) { return sbn4::sqrt(e, d, xd, an); },
-        [&](plan::sqrt_plan &p) { return plan::sqrt_query(an, plan::root_want::root, mul_limits{0, 1}, p); },
+        [&](plan::sqrt_plan &p, uint32_t th) { return plan::sqrt_query(an, plan::root_want::root, mul_limits{0, th}, p); },
         [&](const plan::sqrt_plan &p, const exec &e) { plan::sqrt_execute(p, e, d, nullptr, xd); });
     g.keep();
     commit(s, sd, sn, false);
@@ -445,7 +489,7 @@ void gcd(Integer &g, const Integer &a, const Integer &b) {
     run_planned<plan::gcd_plan>(   // (the small GCD without a frame: both below gcd_hgcd_min, or one of at most two limbs)
         [&] { return (an > bn ? an : bn) < plan::gcd_hgcd_min || gn0 <= 2; },
         [&](const exec &e) { return sbn4::gcd(e, d, gn, xd, an, yd, bn); },
-        [&](plan::gcd_plan &p) { return plan::gcd_query(an, bn, mul_limits{0, 1}, p); },
+        [&](plan::gcd_plan &p, uint32_t th) { return plan::gcd_query(an, bn, mul_limits{0, th}, p); },
         [&](const plan::gcd_plan &p, const exec &e) { gn = plan::gcd_execute(p, e, d, xd, yd); });
     guard.keep();
     commit(g, gd, gn, false);
@@ -475,7 +519,7 @@ std::string to_string(const Integer &x, unsigned base) {
     run_planned<plan::format_plan>(   // (frameless: text_frameless_limbs)
         [&] { return !(base & (base - 1)) || n <= (base == 10 ? text_frameless_limbs_decimal : text_frameless_limbs); },
         [&](const exec &e) { return sbn4::format(e, o, res, b->d(), sh, alpha); },
-        [&](plan::format_plan &p) { return plan::format_query(sh, alpha, mul_limits{0, 1}, p); },
+        [&](plan::format_plan &p, uint32_t th) { return plan::format_query(sh, alpha, mul_limits{0, th}, p); },
         [&](const plan::format_plan &p, const exec &e) { res = plan::format_execute(p, e, o, b->d()); });
     std::string s = neg(b) ? "-" : "";
     s.append(out, size_t(res.integer_first), size_t(lay.integer_digits - res.integer_first));
@@ -488,7 +532,21 @@ status from_string(Integer &r, std::string_view s, unsigned base) {
     bool negative = false;
     if (i < s.size() && (s[i] == '-' || s[i] == '+')) negative = s[i++] == '-';
     if (i == s.size()) return bad(i);
-    std::string v(s.size() - i, '\0');   // the digit values
+    const size_t nd = s.size() - i;
+    uint8_t small_digits[256];
+    struct mi_buf {
+        uint8_t *p = nullptr;
+        ~mi_buf() {
+            if (p) mi_free(p);
+        }
+    } heap_digits;
+    uint8_t *digits = small_digits;
+    if (nd > sizeof(small_digits)) {
+        injected_failure();
+        heap_digits.p = static_cast<uint8_t *>(mi_malloc(nd));
+        if (!heap_digits.p) throw std::bad_alloc();
+        digits = heap_digits.p;
+    }
     for (size_t j = i; j < s.size(); ++j) {
         const unsigned char c = (unsigned char)s[j];
         unsigned d = 64;
@@ -500,20 +558,19 @@ status from_string(Integer &r, std::string_view s, unsigned base) {
         else if (base > 36 && c == '+') d = 62;
         else if (base > 36 && c == '/') d = 63;
         if (d >= base) return bad(j);
-        v[j - i] = char(d);
+        digits[j - i] = uint8_t(d);
     }
     parse_shape sh;
-    sh.base = base, sh.integer_digits = v.size();
+    sh.base = base, sh.integer_digits = nd;
     const uint64_t n = parse_limbs_of(sh);
     block *dst = target(r, n, true, nullptr, nullptr);
     fresh_guard g(r, dst);
     uint64_t first_invalid = 0;
     limb *d = dst->d();
-    const uint8_t *digits = reinterpret_cast<const uint8_t *>(v.data());
     run_planned<plan::parse_plan>(   // (frameless: text_frameless_digits)
-        [&] { return !(base & (base - 1)) || v.size() <= text_frameless_digits; },
+        [&] { return !(base & (base - 1)) || nd <= text_frameless_digits; },
         [&](const exec &e) { return sbn4::parse(e, d, first_invalid, digits, sh); },
-        [&](plan::parse_plan &p) { return plan::parse_query(sh, nullptr, mul_limits{0, 1}, p); },
+        [&](plan::parse_plan &p, uint32_t th) { return plan::parse_query(sh, nullptr, mul_limits{0, th}, p); },
         [&](const plan::parse_plan &p, const exec &e) { first_invalid = plan::parse_execute(p, e, d, digits); });
     g.keep();
     commit(r, dst, n, negative);

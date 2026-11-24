@@ -9,6 +9,7 @@
 // program (common, hyper, binary: its scaled product as the leaf's operand times 2^stride) run here unchanged; a new
 // constant or a larger program (Euler's gamma, bsplit.md 4.4) needs no new leaf code. The same exact integers as
 // batch()'s (the gate's differential: series_tree::words 2 against 0).
+#include "common/algo.hpp"
 #include "series/engine/internal.hpp"
 #include "series/leaf/values.hpp"
 #include "series/leaf/exact.hpp"
@@ -132,9 +133,9 @@ void exact_batch(ctx &c, const uint64_t *work, uint64_t a, uint64_t b, unsigned 
     const merge_program &pg = c.prog;
     const bool common = c.F.kind == recipe::common;
     const unsigned full = common ? need_t | need_d | need_u : need_t | need_d;
-    const uint64_t lr = leaf_room(c.F), wmax = std::max({work[0], work[1], work[2]});
+    const uint64_t lr = leaf_room(c.F), wmax = sbn4::algo::max({work[0], work[1], work[2]});
     const auto mk = c.save();
-    limb *acc[2][3], *lf[4], *cst[3], *scr = c.take(std::max(wmax, lr) + 4);
+    limb *acc[2][3], *lf[4], *cst[3], *scr = c.take(sbn4::algo::max(wmax, lr) + 4);
     for (auto &v : acc)
         for (unsigned x = 0; x < 3; ++x) v[x] = c.take(work[x] + 2);
     for (limb *&p : lf) p = c.take(lr + (t.stride ? uint64_t(t.stride) / 64 + 2 : 0));

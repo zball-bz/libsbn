@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The finite-difference generator's start: the part's polynomial's coefficients mod 2^(64 W), the tables at k0, the
 // tables a serial subtree opens.
+#include "common/algo.hpp"
 #include "series/engine/internal.hpp"
 #include "series/leaf/exact.hpp"
 #include "series/leaf/diff.hpp"
@@ -119,7 +120,7 @@ void diff_open(ctx &c, uint64_t a, uint64_t b, diff_gen &g) noexcept {
         p.tab = c.take((d + 1) * W * g.lanes);
         p.cur = g.lanes == 8 ? p.tab : c.take(8 * W);
         g.parts |= 1u << x;
-        dmax = std::max(dmax, d), wmax = std::max(wmax, W);
+        dmax = sbn4::algo::max(dmax, d), wmax = sbn4::algo::max(wmax, W);
     }
     if (g.parts) g.scratch = c.take(leaf_room(c.F) + 2 * (dmax + 1) * wmax + wmax);
 }

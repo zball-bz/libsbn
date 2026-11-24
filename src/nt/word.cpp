@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Word arithmetic for the sieves (sieve/word.hpp).
 #include "nt/word.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <utility>
 
 namespace sbn4::nt {
@@ -196,8 +196,8 @@ unsigned poly_roots_mod(const int64_t *c, unsigned degree, uint64_t p, uint32_t 
         if (x0 == x1) {
             roots[n++] = uint32_t(x0);
         } else {
-            roots[n++] = uint32_t(std::min(x0, x1));
-            roots[n++] = uint32_t(std::max(x0, x1));
+            roots[n++] = uint32_t(sbn4::algo::min(x0, x1));
+            roots[n++] = uint32_t(sbn4::algo::max(x0, x1));
         }
         return n;
     }

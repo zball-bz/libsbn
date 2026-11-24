@@ -5,7 +5,7 @@
 #include "core/u52/u52.hpp"
 #include "plan/mul.hpp"
 #include "team/team.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cstring>
 
 namespace sbn4::plan {
@@ -137,7 +137,6 @@ void mul_folded(const exec &ex, limb *r, const limb *a, size_t an, const limb *b
     const size_t tb = core::pq16_table_bytes(shape);
     frame tables(stack.take(tb, 128), tb);
     const auto *pt = core::pq16_prepare(tables, shape);
-    SBN4_FRAME_RETIRED(tables);
     limb *R = t >= c ? r : stack.take<limb>(c);
     const size_t sb = ring_scratch(shape, square, w, rule.lean);
     void *ws = stack.take(sb, 64);
@@ -202,7 +201,7 @@ void rows_ranks(void *ctx, unsigned rank, unsigned width) {
         for (unsigned b = 0; b < width; ++b) {
             const size_t sb = j.s[b];
             if (j.s[b + 1] == sb || sb >= c1) continue;
-            const size_t lo = std::max(c0, sb);
+            const size_t lo = sbn4::algo::max(c0, sb);
             carry += core::add_n(j.r + lo, j.r + lo, j.p[b] + (lo - sb), c1 - lo);
         }
     }
@@ -274,7 +273,7 @@ void mullo_by(const exec &ex, limb *r, const limb *a, const limb *b, size_t k, m
     case mullo_method::mulders: {
         if (k < 2) break;
         // low(a b) = low(a0 b0) + low(a1 b0 + a0 b1, q) B^p, a0 b0 a p x p product (2p >= k limbs).
-        const size_t p = std::min(k - 1, (k * e.beta + 99) / 100), q = k - p;
+        const size_t p = sbn4::algo::min(k - 1, (k * e.beta + 99) / 100), q = k - p;
         frame_scope scope(stack);
         limb *t = stack.take<limb>(2 * p);
         mul_by_rule(ex, t, a, p, b, p, square, rule);
@@ -309,7 +308,7 @@ mul_need mullo_by_need(size_t k, mullo_entry e, bool square, const mul_rule &rul
         return {};
     case mullo_method::mulders: {
         if (k < 2) break;
-        const size_t p = std::min(k - 1, (k * e.beta + 99) / 100), q = k - p;
+        const size_t p = sbn4::algo::min(k - 1, (k * e.beta + 99) / 100), q = k - p;
         const uint64_t t = take_bytes(2 * p * sizeof(limb));
         const mul_need full = mul_need_of(p, p, square, rule), cross = mullo_by_need(q, query(low_table(rule, false), q), false, rule);
         return max_need({t + full.frame, full.width, full.stack}, {t + take_bytes(q * sizeof(limb)) + cross.frame, cross.width, cross.stack});
@@ -324,20 +323,20 @@ void mullo(const exec &ex, limb *r, const limb *a, size_t an, const limb *b, siz
            const mul_rule &rule) noexcept {
     if (an >= k && bn >= k) return mullo_by(ex, r, a, b, k, query(low_table(rule, square), k), square, rule);
     // The parts' product (only their low k limbs matter; high zero limbs are kept: the plan sees lengths only).
-    an = std::min(an, k);
-    bn = std::min(bn, k);
+    an = sbn4::algo::min(an, k);
+    bn = sbn4::algo::min(bn, k);
     frame_scope scope(ex.stack);
     limb *t = ex.stack.take<limb>(an + bn);
     mul_by_rule(ex, t, a, an, b, bn, square && an == bn, rule);
-    const size_t n = std::min(k, an + bn);
+    const size_t n = sbn4::algo::min(k, an + bn);
     std::memcpy(r, t, n * sizeof(limb));
     if (n < k) std::memset(r + n, 0, (k - n) * sizeof(limb));
 }
 
 mul_need mullo_need(size_t an, size_t bn, size_t k, bool square, const mul_rule &rule) noexcept {
     if (an >= k && bn >= k) return mullo_by_need(k, query(low_table(rule, square), k), square, rule);
-    an = std::min(an, k);
-    bn = std::min(bn, k);
+    an = sbn4::algo::min(an, k);
+    bn = sbn4::algo::min(bn, k);
     const mul_need n = mul_need_of(an, bn, square && an == bn, rule);
     return {take_bytes((an + bn) * sizeof(limb)) + n.frame, n.width, n.stack};
 }

@@ -15,6 +15,7 @@
 #include "support/gate.hpp"
 #include "support/oracle.hpp"
 #include "team/team.hpp"
+#include <algorithm>
 #include <sched.h>
 #include <cmath>
 #include <cstring>

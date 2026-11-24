@@ -9,7 +9,7 @@
 #include "plan/mulmid.hpp"
 #include "plan/ntt48.hpp"
 #include "plan/spectrum.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cmath>
 #include <cstring>
 #include <ctime>
@@ -77,9 +77,8 @@ status call(frame &stack, const buffers &io, const item &it, const tuning &tu, t
         const size_t tb = core::pq16_table_bytes(it.shape);
         frame tables(stack.take(tb, 128), tb);
         const auto *t = core::pq16_prepare(tables, it.shape);
-        SBN4_FRAME_RETIRED(tables);
         size_t sb = core::pq16_scratch_bytes(it.shape, it.an, it.bn, it.square);
-        if (it.width > 1) sb = std::max(sb, core::pq16_team_scratch_bytes(it.shape, it.an, it.bn, it.width, it.square));
+        if (it.width > 1) sb = sbn4::algo::max(sb, core::pq16_team_scratch_bytes(it.shape, it.an, it.bn, it.width, it.square));
         void *w = stack.take(sb, 64);
         if (it.width <= 1 || !core::mul_pq16_team(io.r, a, it.an, b, it.bn, *t, w, sb, v))
             core::mul_pq16(io.r, a, it.an, b, it.bn, *t, w, sb);
@@ -118,7 +117,7 @@ status call(frame &stack, const buffers &io, const item &it, const tuning &tu, t
 // The fold range of a shape clipped to the route (0, 0 when none).
 void fold_range(core::pq16_shape s, uint64_t &lo, uint64_t &hi) {
     if (!core::pq16_fold_range(s, lo, hi)) lo = hi = 0;
-    lo = std::max(lo, first_total);
+    lo = sbn4::algo::max(lo, first_total);
 }
 
 // The largest total every split of which the shape runs (mul), or the largest 2n it runs as
@@ -230,7 +229,7 @@ status build_mullo(frame &stack, const tune_options &o, bool square, const item 
             if (items[i].kind == tune_kind::mullo && items[i].square == square && items[i].width == width &&
                 items[i].lo.method == cs[c].e.method && items[i].lo.beta == cs[c].e.beta)
                 pts[np++] = &items[i];
-        std::sort(pts, pts + np, [](const item *x, const item *y) { return x->an < y->an; });
+        sbn4::algo::sort(pts, pts + np, [](const item *x, const item *y) { return x->an < y->an; });
         double *v = cs[c].cost = stack.take<double>(kmax + 1);
         double m = 0;
         for (uint64_t k = 0, j = 0; k <= kmax; ++k) {
@@ -243,23 +242,23 @@ status build_mullo(frame &stack, const tune_options &o, bool square, const item 
                 else if (mullo_method(cs[c].e.method) == mullo_method::full) y *= double(k) / double(pts[j]->an);
                 else continue;
             }
-            v[k] = m = std::max(m, y);
+            v[k] = m = sbn4::algo::max(m, y);
         }
     }
     // full covers every k from 1: the fastest is always finite.
     double *best = stack.take<double>(kmax + 1);
     for (uint64_t k = 0; k <= kmax; ++k) {
         best[k] = INFINITY;
-        for (size_t c = 0; c < nc; ++c) best[k] = std::min(best[k], cs[c].cost[k]);
+        for (size_t c = 0; c < nc; ++c) best[k] = sbn4::algo::min(best[k], cs[c].cost[k]);
         if (!std::isfinite(best[k])) best[k] = k ? best[k - 1] : 0;
-        ck[k] = k ? std::max(best[k], ck[k - 1]) : 0;
+        ck[k] = k ? sbn4::algo::max(best[k], ck[k - 1]) : 0;
     }
     ck[0] = 0;
     const double tol = 1 + o.tolerance;
     uint64_t *ends = stack.take<uint64_t>(kmax + 2);
     mullo_entry *ent = stack.take<mullo_entry>(kmax + 2);
     size_t nv = 0;
-    for (uint64_t k0 = std::min<uint64_t>(8, kmax); k0 <= kmax && kmax;) {
+    for (uint64_t k0 = sbn4::algo::min<uint64_t>(8, kmax); k0 <= kmax && kmax;) {
         uint64_t reach = 0;
         double at0 = INFINITY;
         mullo_entry pick{};
@@ -335,13 +334,13 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
     {
         size_t m = 0;
         for (size_t i = 0; i < nfc; ++i)
-            if (!fc[i].hi || fc[i].hi - std::min(fc[i].hi, fc[i].ring) <= kmax) fc[m++] = fc[i];
+            if (!fc[i].hi || fc[i].hi - sbn4::algo::min(fc[i].hi, fc[i].ring) <= kmax) fc[m++] = fc[i];
         nfc = ck && cost ? m : 0;
     }
     // The ring time: the folded product measured just past the ring, less C there.
     for (size_t i = 0; i < nfc; ++i) {
-        const uint64_t t = square ? 2 * ((std::clamp(fc[i].ring + 2, fc[i].lo, fc[i].hi)) / 2) : std::clamp(fc[i].ring + 2, fc[i].lo, fc[i].hi);
-        fc[i].ns -= fc[i].meas[std::min(fold_k(fc[i], t), kmax)];
+        const uint64_t t = square ? 2 * ((sbn4::algo::clamp(fc[i].ring + 2, fc[i].lo, fc[i].hi)) / 2) : sbn4::algo::clamp(fc[i].ring + 2, fc[i].lo, fc[i].hi);
+        fc[i].ns -= fc[i].meas[sbn4::algo::min(fold_k(fc[i], t), kmax)];
     }
     // The in-place excess: a folded product past the ring costs more than ring time + C(k) measured
     // apart (mullo's work right before the ring's transform, 2026-10-20: 180 ns of 2.4 us at ring
@@ -352,8 +351,8 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
         const tune_entry e = entry_of(it.shape, tune_tier::pq16_fold);
         for (size_t j = 0; j < nfc; ++j)
             if (!std::memcmp(&fc[j].e, &e, sizeof e) && fc[j].from == it.width) {
-                const uint64_t k = std::min(fold_k(fc[j], it.an + it.bn), kmax);
-                fc[j].pen = std::max(0.0, it.ns - fc[j].ns - fc[j].meas[k]);
+                const uint64_t k = sbn4::algo::min(fold_k(fc[j], it.an + it.bn), kmax);
+                fc[j].pen = sbn4::algo::max(0.0, it.ns - fc[j].ns - fc[j].meas[k]);
             }
     }
     auto fold_cost = [&](const fold_c &f, uint64_t t) { return f.ns + f.cost[fold_k(f, t)] + (t > f.ring ? f.pen : 0.0); };
@@ -378,12 +377,12 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
             double sum = 0;
             while (j < ns && src[j]->an + src[j]->bn == src[i]->an + src[i]->bn) sum += src[j++]->ns;
             pts[c->n] = src[i];
-            c->ns[c->n++] = m = std::max(m, sum / double(j - i));
+            c->ns[c->n++] = m = sbn4::algo::max(m, sum / double(j - i));
             i = j;
         }
         c->pts = pts;
         c->lo = c->pts[0]->an + c->pts[0]->bn;
-        c->hi = u ? std::min<uint64_t>(c->pts[c->n - 1]->an + c->pts[c->n - 1]->bn, core::u52_max_limbs + 1)
+        c->hi = u ? sbn4::algo::min<uint64_t>(c->pts[c->n - 1]->an + c->pts[c->n - 1]->bn, core::u52_max_limbs + 1)
                   : c->pts[c->n - 1]->an + c->pts[c->n - 1]->bn;
         c->open_top = !u;
     }
@@ -391,31 +390,31 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
         for (size_t j = 0; j < nsh; ++j)
             if (sh[j].e.nfull == fc[i].e.nfull && sh[j].e.radix == fc[i].e.radix && sh[j].e.recipe == fc[i].e.recipe &&
                 sh[j].e.bits == fc[i].e.bits)
-                fc[i].lo = std::max(fc[i].lo, sh[j].cap + 1);
+                fc[i].lo = sbn4::algo::max(fc[i].lo, sh[j].cap + 1);
     {
         size_t m = 0;
         for (size_t i = 0; i < nfc; ++i)
             if (fc[i].lo <= fc[i].hi) fc[m++] = fc[i];
         nfc = m;
     }
-    std::sort(sh, sh + nsh, [](const shape_c &x, const shape_c &y) { return x.cap < y.cap; });
+    sbn4::algo::sort(sh, sh + nsh, [](const shape_c &x, const shape_c &y) { return x.cap < y.cap; });
     uint64_t t_hi = sh[nsh - 1].cap;
-    for (size_t i = 0; i < nfc; ++i) t_hi = std::max(t_hi, fc[i].hi);
+    for (size_t i = 0; i < nfc; ++i) t_hi = sbn4::algo::max(t_hi, fc[i].hi);
     double *sufmin = stack.take<double>(nsh + 1);
     sufmin[nsh] = INFINITY;
-    for (size_t i = nsh; i-- > 0;) sufmin[i] = std::min(sufmin[i + 1], sh[i].ns);
+    for (size_t i = nsh; i-- > 0;) sufmin[i] = sbn4::algo::min(sufmin[i + 1], sh[i].ns);
     const size_t nt = size_t(t_hi - first + 1);
     double *best = stack.take<double>(nt);
     size_t first_ok = 0;
     for (uint64_t t = first; t <= t_hi; ++t) {
         while (first_ok < nsh && sh[first_ok].cap < t) ++first_ok;
         double b = sufmin[first_ok];
-        if (cu.valid(t)) b = std::min(b, cu.at(t));
-        if (cn.valid(t)) b = std::min(b, cn.at(t));
+        if (cu.valid(t)) b = sbn4::algo::min(b, cu.at(t));
+        if (cn.valid(t)) b = sbn4::algo::min(b, cn.at(t));
         best[t - first] = b;
     }
     for (size_t i = 0; i < nfc; ++i)
-        for (uint64_t t = std::max(fc[i].lo, first); t <= fc[i].hi; ++t) best[t - first] = std::min(best[t - first], fold_cost(fc[i], t));
+        for (uint64_t t = sbn4::algo::max(fc[i].lo, first); t <= fc[i].hi; ++t) best[t - first] = sbn4::algo::min(best[t - first], fold_cost(fc[i], t));
     // best is the fastest at each total, not made non-decreasing: a fold candidate starts at its
     // range's lower end and can undercut what was fastest just below; a running maximum there
     // would loosen the tolerance for everything after.
@@ -460,7 +459,7 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
             s.c = code::unsupported;
             return s;
         }
-        pick.last = reach == inf ? inf : std::min(reach, t_hi);
+        pick.last = reach == inf ? inf : sbn4::algo::min(reach, t_hi);
         if (niv && iv[niv - 1].e.tier == pick.e.tier && iv[niv - 1].e.nfull == pick.e.nfull &&
             iv[niv - 1].e.radix == pick.e.radix && iv[niv - 1].e.recipe == pick.e.recipe && iv[niv - 1].e.bits == pick.e.bits)
             iv[niv - 1].last = pick.last;
@@ -534,7 +533,7 @@ size_t tune_stack_bytes() noexcept {
 status tune(frame &stack, const tune_options &o, const char *machine, void *out, size_t cap, size_t &bytes,
             tune_report report, void *ctx) noexcept {
     frame_scope scope(stack);
-    const unsigned rounds = std::min<unsigned>(std::max(o.rounds, 1u), max_rounds);
+    const unsigned rounds = sbn4::algo::min<unsigned>(sbn4::algo::max(o.rounds, 1u), max_rounds);
     buffers io{stack.take<limb>(operand_limbs), stack.take<limb>(operand_limbs), stack.take<limb>(2 * operand_limbs)};
     uint64_t x = 0x9e3779b97f4a7c15ull;
     for (uint64_t i = 0; i < operand_limbs; ++i) {
@@ -559,7 +558,7 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
         const core::pq16_shape s{w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits, w.balanced};
         uint64_t lo, hi;
         fold_range(s, lo, hi);
-        if (lo <= hi && hi > core::pq16_ring_limbs(s)) kmax = std::max(kmax, hi - core::pq16_ring_limbs(s));
+        if (lo <= hi && hi > core::pq16_ring_limbs(s)) kmax = sbn4::algo::max(kmax, hi - core::pq16_ring_limbs(s));
     }
     // Groups of like work, by size within each. What ran before changes the core's state for
     // longer than a call: a PQ16 product after u52 (IFMA) work runs 11 % slower for over 0.6 ms,
@@ -582,7 +581,7 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
     // Calibrate (one warm call, one timed call), then the rounds over every group in turn; the
     // median per call counts.
     auto measure = [&](size_t first, size_t last, const tuning &tu) -> status {
-        std::stable_sort(items + first, items + last, [&](const item &x, const item &y) {
+        sbn4::algo::stable_sort(items + first, items + last, [&](const item &x, const item &y) {
             const int gx = group(x), gy = group(y);
             return gx != gy ? gx < gy : x.an + x.bn < y.an + y.bn;
         });
@@ -591,7 +590,7 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
             if (!s.ok()) return s;
             const double t0 = now_ns();
             call(stack, io, items[i], tu, o.team);
-            items[i].k = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
+            items[i].k = sbn4::algo::max<size_t>(sbn4::algo::max(o.min_calls, 1u), size_t(o.sample_ns / sbn4::algo::max(now_ns() - t0, 1.0)));
         }
         for (unsigned r = 0; r < rounds; ++r)
             for (size_t g0 = first; g0 < last;) {
@@ -609,8 +608,8 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
             }
         for (size_t i = first; i < last; ++i) {
             double s[max_rounds];
-            std::copy(items[i].reps, items[i].reps + rounds, s);
-            std::sort(s, s + rounds);
+            sbn4::algo::copy(items[i].reps, items[i].reps + rounds, s);
+            sbn4::algo::sort(s, s + rounds);
             items[i].ns = s[rounds / 2];
             if (report) report(ctx, {items[i].square, items[i].kind, items[i].an, items[i].bn, items[i].shape, items[i].ns,
                                      items[i].reps, rounds, items[i].lo, items[i].role, items[i].width});
@@ -622,7 +621,7 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
     for (int sq = 0; sq < 2 && kmax; ++sq) {
         grid(1, kmax, [&](uint64_t k) { add_lo(sq, k, mullo_method::full, 0); });
         if (items[n - 1].an < kmax) add_lo(sq, kmax, mullo_method::full, 0);
-        if (o.mullo_kernels) grid(1, std::min(kmax, mullo_u52_hi), [&](uint64_t k) { add_lo(sq, k, mullo_method::u52, 0); });
+        if (o.mullo_kernels) grid(1, sbn4::algo::min(kmax, mullo_u52_hi), [&](uint64_t k) { add_lo(sq, k, mullo_method::u52, 0); });
     }
     const size_t stage1 = n;
     status s = measure(0, stage1, def);
@@ -636,7 +635,7 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
     if (kmax) provisional.mullo = base[0], provisional.sqrlo = base[1];
     for (int sq = 0; sq < 2 && kmax && o.mullo_kernels; ++sq)
         for (uint8_t beta : mulders_beta)
-            grid(mulders_lo, std::min(kmax, mulders_hi), [&](uint64_t k) { add_lo(sq, k, mullo_method::mulders, beta); });
+            grid(mulders_lo, sbn4::algo::min(kmax, mulders_hi), [&](uint64_t k) { add_lo(sq, k, mullo_method::mulders, beta); });
     const size_t stage2 = n;
     if (!(s = measure(stage1, stage2, provisional)).ok()) return s;
     // Stage 3: the products.
@@ -656,9 +655,9 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
             // Just past the ring (k = 2): at k <= 0 each operand is at most half the ring, and
             // the odd-radix forward skips the zero stripes of such inputs (2 % faster, measured
             // 2026-10-20), a cost no folded product has.
-            const uint64_t ring = core::pq16_ring_limbs(sh), t = std::clamp(ring + 2, lo, hi);
+            const uint64_t ring = core::pq16_ring_limbs(sh), t = sbn4::algo::clamp(ring + 2, lo, hi);
             add(sq, tune_kind::fold, t - t / 2, t / 2, sh);
-            const uint64_t p = std::min(hi, ring + std::max<uint64_t>(ring / 8, 4));   // the in-place probe
+            const uint64_t p = sbn4::algo::min(hi, ring + sbn4::algo::max<uint64_t>(ring / 8, 4));   // the in-place probe
             if (p > t + 2) {
                 add(sq, tune_kind::fold, p - p / 2, p / 2, sh);
                 items[n - 1].role = 1;
@@ -697,10 +696,10 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
                 uint64_t lo, hi;
                 fold_range(sh, lo, hi);
                 if (!o.fold || lo > hi || hi < team_min_total) continue;
-                const uint64_t ring = core::pq16_ring_limbs(sh), t = std::clamp(ring + 2, lo, hi);
+                const uint64_t ring = core::pq16_ring_limbs(sh), t = sbn4::algo::clamp(ring + 2, lo, hi);
                 add(sq, tune_kind::fold, t - t / 2, t / 2, sh);
                 items[n - 1].width = uint8_t(w);
-                const uint64_t p = std::min(hi, ring + std::max<uint64_t>(ring / 8, 4));
+                const uint64_t p = sbn4::algo::min(hi, ring + sbn4::algo::max<uint64_t>(ring / 8, 4));
                 if (p > t + 2) {
                     add(sq, tune_kind::fold, p - p / 2, p / 2, sh);
                     items[n - 1].role = 1;
@@ -715,8 +714,8 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
             grid(1, kmax, [&](uint64_t k) { add_w(k, mullo_method::full, 0); });
             if (items[n - 1].an < kmax) add_w(kmax, mullo_method::full, 0);
             if (o.mullo_kernels) {
-                grid(1, std::min(kmax, mullo_u52_hi), [&](uint64_t k) { add_w(k, mullo_method::u52, 0); });
-                grid(1, std::min<uint64_t>(kmax, mullo_rows_max), [&](uint64_t k) { add_w(k, mullo_method::rows, 0); });
+                grid(1, sbn4::algo::min(kmax, mullo_u52_hi), [&](uint64_t k) { add_w(k, mullo_method::u52, 0); });
+                grid(1, sbn4::algo::min<uint64_t>(kmax, mullo_rows_max), [&](uint64_t k) { add_w(k, mullo_method::rows, 0); });
             }
         }
     }
@@ -740,7 +739,7 @@ status tune(frame &stack, const tune_options &o, const char *machine, void *out,
     for (unsigned wi = 0; wi < nw && kmax && o.mullo_kernels; ++wi)
         for (int sq = 0; sq < 2; ++sq)
             for (uint8_t beta : mulders_beta)
-                grid(mulders_lo, std::min(kmax, mulders_hi), [&](uint64_t k) {
+                grid(mulders_lo, sbn4::algo::min(kmax, mulders_hi), [&](uint64_t k) {
                     add_lo(sq, k, mullo_method::mulders, beta);
                     items[n - 1].width = uint8_t(widths[wi]);
                 });
@@ -871,7 +870,7 @@ status mid_measure(frame &stack, const tune_options &o, const buffers &io, mid_i
         default: return 4;
         }
     };
-    std::stable_sort(items + first, items + last, [&](const mid_item &x, const mid_item &y) {
+    sbn4::algo::stable_sort(items + first, items + last, [&](const mid_item &x, const mid_item &y) {
         const int gx = group(x), gy = group(y);
         return gx != gy ? gx < gy : x.an + x.bn < y.an + y.bn;
     });
@@ -879,7 +878,7 @@ status mid_measure(frame &stack, const tune_options &o, const buffers &io, mid_i
         mid_call(stack, io, items[i], tu, o.team);
         const double t0 = now_ns();
         mid_call(stack, io, items[i], tu, o.team);
-        items[i].k = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
+        items[i].k = sbn4::algo::max<size_t>(sbn4::algo::max(o.min_calls, 1u), size_t(o.sample_ns / sbn4::algo::max(now_ns() - t0, 1.0)));
     }
     for (unsigned r = 0; r < rounds; ++r)
         for (size_t g0 = first; g0 < last;) {
@@ -897,8 +896,8 @@ status mid_measure(frame &stack, const tune_options &o, const buffers &io, mid_i
         }
     for (size_t i = first; i < last; ++i) {
         double v[max_rounds];
-        std::copy(items[i].reps, items[i].reps + rounds, v);
-        std::sort(v, v + rounds);
+        sbn4::algo::copy(items[i].reps, items[i].reps + rounds, v);
+        sbn4::algo::sort(v, v + rounds);
         items[i].ns = v[rounds / 2];
         if (report) {
             tune_sample x{false, items[i].kind, items[i].an, items[i].bn, items[i].shape, items[i].ns, items[i].reps, rounds,
@@ -925,7 +924,7 @@ struct mid_cand {
     double at(uint64_t k) const {
         if (k < lo || (!open && k > hi)) return INFINITY;
         if (kind == 1) return ns;
-        const size_t j = size_t(std::lower_bound(keys, keys + n, k) - keys);
+        const size_t j = size_t(sbn4::algo::lower_bound(keys, keys + n, k) - keys);
         if (kind == 2) return j < n ? vals[j] : INFINITY;
         if (j == n) return vals[n - 1] * double(k) / double(keys[n - 1]);
         if (j == 0 || keys[j] == k) return vals[j];
@@ -940,14 +939,14 @@ template <class Sel> bool points(frame &stack, const mid_item *items, size_t n, 
     for (size_t i = 0; i < n; ++i)
         if (sel(items[i])) pts[m++] = &items[i];
     if (!m) return false;
-    std::sort(pts, pts + m, [](const mid_item *x, const mid_item *y) { return x->an < y->an; });
+    sbn4::algo::sort(pts, pts + m, [](const mid_item *x, const mid_item *y) { return x->an < y->an; });
     uint64_t *keys = stack.take<uint64_t>(m);
     double *vals = stack.take<double>(m);
     double run = 0;
     size_t q = 0;
     for (size_t i = 0; i < m; ++i) {
         const uint64_t key = c.kind == 2 ? pts[i]->key_hi : pts[i]->an + 1;
-        run = std::max(run, pts[i]->ns);
+        run = sbn4::algo::max(run, pts[i]->ns);
         if (q && keys[q - 1] == key) vals[q - 1] = run;
         else keys[q] = key, vals[q++] = run;
     }
@@ -1042,7 +1041,7 @@ status mid_build(frame &stack, const tune_options &o, const mid_item *items, siz
             size_t m = 0;
             double run = 0;
             for (size_t i = 0; i < nr; ++i)
-                if (rr[i].np == np && rr[i].width == cw) keys[m] = rr[i].key, vals[m++] = run = std::max(run, ns_of[rr[i].id]);
+                if (rr[i].np == np && rr[i].width == cw) keys[m] = rr[i].key, vals[m++] = run = sbn4::algo::max(run, ns_of[rr[i].id]);
             if (m)
                 cs[nc++] = {{0, uint8_t(mulmid_tune_tier::ntt48_ring), 0, 0, 0, 0, uint16_t(np), ew}, 2, 0, first, keys[m - 1], false,
                             keys, vals, m};
@@ -1079,7 +1078,7 @@ status mid_build(frame &stack, const tune_options &o, const mid_item *items, siz
             uint64_t *keys = stack.take<uint64_t>(2);
             double *vals = stack.take<double>(2);
             keys[0] = low->an + 1, keys[1] = it.key_hi;
-            vals[0] = std::min(low->ns, it.ns), vals[1] = it.ns;
+            vals[0] = sbn4::algo::min(low->ns, it.ns), vals[1] = it.ns;
             cs[nc++] = {e, 0, 0, first, it.key_hi, false, keys, vals, 2};
         } else cs[nc++] = {e, 1, it.ns, first, it.key_hi, false, nullptr, nullptr, 0};
     }
@@ -1103,7 +1102,7 @@ status mid_build(frame &stack, const tune_options &o, const mid_item *items, siz
                        o.shape.nfull == s.nfull && o.shape.radix == s.radix && o.shape.recipe == s.recipe &&
                        o.shape.bits == s.bits && o.shape.balanced == s.balanced && o.shape.branch == s.branch;
             }, c)) {
-            c.lo = std::max<uint64_t>(first, c.keys[0]);
+            c.lo = sbn4::algo::max<uint64_t>(first, c.keys[0]);
             if (c.hi >= c.lo) cs[nc++] = c;
         }
     }
@@ -1113,10 +1112,10 @@ status mid_build(frame &stack, const tune_options &o, const mid_item *items, siz
         return s;
     }
     uint64_t top = first;
-    for (size_t i = 0; i < nc; ++i) top = std::max(top, cs[i].hi);
+    for (size_t i = 0; i < nc; ++i) top = sbn4::algo::max(top, cs[i].hi);
     // The keys decided: every key to mid_key_hi, above it the rings' grid keys (each standing for the keys from the one
     // before; the costs there are steps at the grid keys).
-    const uint64_t dense = std::min(top, mid_key_hi);
+    const uint64_t dense = sbn4::algo::min(top, mid_key_hi);
     size_t sparse = 1;
     for (size_t i = 0; i < nc; ++i) sparse += cs[i].n;
     uint64_t *dom = stack.take<uint64_t>(size_t(dense - first + 1) + sparse);
@@ -1127,14 +1126,14 @@ status mid_build(frame &stack, const tune_options &o, const mid_item *items, siz
         for (size_t i = 0; i < nc; ++i)
             for (size_t j = 0; j < cs[i].n; ++j)
                 if (cs[i].keys[j] > dense) dom[nd++] = cs[i].keys[j];
-        std::sort(dom + d0, dom + nd);
-        nd = size_t(std::unique(dom + d0, dom + nd) - dom);
+        sbn4::algo::sort(dom + d0, dom + nd);
+        nd = size_t(sbn4::algo::unique(dom + d0, dom + nd) - dom);
         if (dom[nd - 1] < top) dom[nd++] = top;
     }
     double *best = stack.take<double>(nd);
     for (size_t d = 0; d < nd; ++d) {
         double b = INFINITY;
-        for (size_t i = 0; i < nc; ++i) b = std::min(b, cs[i].at(dom[d]));
+        for (size_t i = 0; i < nc; ++i) b = sbn4::algo::min(b, cs[i].at(dom[d]));
         best[d] = b;
     }
     const double tol = 1 + o.tolerance;
@@ -1188,7 +1187,7 @@ size_t tune_mulmid_stack_bytes() noexcept {
 status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, const char *machine, void *out, size_t cap,
                    size_t &bytes, tune_report report, void *ctx) noexcept {
     frame_scope scope(stack);
-    const unsigned rounds = std::min<unsigned>(std::max(o.rounds, 1u), max_rounds);
+    const unsigned rounds = sbn4::algo::min<unsigned>(sbn4::algo::max(o.rounds, 1u), max_rounds);
     buffers io{stack.take<limb>(mid_operand), stack.take<limb>(mid_operand), stack.take<limb>(mid_operand)};
     uint64_t x = 0x9e3779b97f4a7c15ull;
     for (uint64_t i = 0; i < mid_operand; ++i) {
@@ -1309,19 +1308,19 @@ status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, cons
         uint64_t hi = 0;
         if (!tune_mulmid_ring(sh, hi)) continue;
         // The largest Newton key the ring holds: k <= ring and (k - 1) + floor(k / 2) <= hi.
-        uint64_t k = std::min<uint64_t>(core::pq16_ring_limbs(sh), (2 * hi + 2) / 3 + 1);
+        uint64_t k = sbn4::algo::min<uint64_t>(core::pq16_ring_limbs(sh), (2 * hi + 2) / 3 + 1);
         while (k >= mid_first_key && newton_an(k) + newton_bn(k) > hi) --k;
         if (k < mid_first_key) continue;
         const mulmid_method m{mulmid_tier::pq16_ring, sh, 0};
         if (add(tune_kind::mid_pq16, newton_an(k), newton_bn(k), 0, 1, &m)) items[n - 1].key_hi = k, items[n - 1].hi = hi;
-        const uint64_t kl = std::max<uint64_t>(mid_first_key, 3 * k / 4);
+        const uint64_t kl = sbn4::algo::max<uint64_t>(mid_first_key, 3 * k / 4);
         if (kl < k && add(tune_kind::mid_pq16, newton_an(kl), newton_bn(kl), mid_ring_low, 1, &m))
             items[n - 1].key_hi = k, items[n - 1].hi = hi;
         // Folded (2026-10-25): the Newton keys past the ring that its fold runs, timed at the first, the middle and the
         // last of them (the route interpolates).
         const uint64_t c = core::pq16_ring_limbs(sh);
         uint64_t kmax = 0;
-        for (uint64_t kk = std::min<uint64_t>(2 * c, mid_key_hi); kk > c + 1; --kk)
+        for (uint64_t kk = sbn4::algo::min<uint64_t>(2 * c, mid_key_hi); kk > c + 1; --kk)
             if (mulmid_pq16_fold_runs(sh, newton_an(kk), newton_bn(kk))) { kmax = kk; break; }
         if (kmax > c + 1 && mulmid_pq16_fold_runs(sh, newton_an(c + 1), newton_bn(c + 1))) {
             const mulmid_method f{mulmid_tier::pq16_fold, sh, 0};
@@ -1374,7 +1373,7 @@ status tune_mulmid(frame &stack, const tune_options &o, const tuning &base, cons
             for (const bool bailey : {false, true}) {
                 const mulmid_method m{bailey ? mulmid_tier::ntt48_middle_bailey : mulmid_tier::ntt48_middle, {}, np};
                 const tune_kind kind = bailey ? tune_kind::mid_ntt48mb : tune_kind::mid_ntt48m;
-                const uint64_t lo_key = std::max<uint64_t>(o.middle_lo, !bailey ? mid_ntt_key_lo : w > 1 ? mid_bailey_key_lo : mid_bailey_key_lo_serial);
+                const uint64_t lo_key = sbn4::algo::max<uint64_t>(o.middle_lo, !bailey ? mid_ntt_key_lo : w > 1 ? mid_bailey_key_lo : mid_bailey_key_lo_serial);
                 auto row_log = [&](uint64_t k) {
                     ntt48_plan q;
                     return ntt48_query_middle(newton_an(k), newton_bn(k), np, q, w, bailey).ok() && q.width == w
@@ -1485,7 +1484,8 @@ static_assert(fp_ladder_key_hi == uint64_t(core::fp::div_max_limbs) && fp_ladder
 bool fp_ladder(fp_route_op op) { return op == fp_route_op::inv || op == fp_route_op::rsqrt; }
 // The operations whose S kernel competes up to 512 (the grid's end there).
 bool fp_s_end(fp_route_op op) { return op != fp_route_op::mul && op != fp_route_op::sqr; }
-// The first lower level of a ladder's top level at k (plan/fp.cpp: inv n' <= 2n - 2, rsqrt Newton 2n - 3, Halley 3n - 4).
+// The first lower level of a ladder's top level at k (plan/fp_inv.cpp, fp_rsqrt.cpp: inv n' <= 2n - 2, rsqrt Newton
+// 2n - 3, Halley 3n - 4).
 int64_t fp_ladder_below(fp_route_op op, fp_method m, uint64_t k) {
     return m == fp_method::halley ? int64_t(k + 6) / 3 : int64_t(k + (op == fp_route_op::inv ? 3 : 4)) / 2;
 }
@@ -1518,7 +1518,7 @@ uint64_t fp_others_end(fp_route_op op) {
 status tune_fp(frame &stack, const tune_options &o, const tuning &base, const char *machine, void *out, size_t cap,
                size_t &bytes, tune_report report, void *ctx) noexcept {
     frame_scope scope(stack);
-    const unsigned rounds = std::min<unsigned>(std::max(o.rounds, 1u), max_rounds);
+    const unsigned rounds = sbn4::algo::min<unsigned>(sbn4::algo::max(o.rounds, 1u), max_rounds);
     constexpr size_t max_fp_items = 2048;
     constexpr fp_route_op ops[] = {fp_route_op::mul, fp_route_op::sqr, fp_route_op::inv, fp_route_op::rsqrt,
                                    fp_route_op::div, fp_route_op::sqrt};
@@ -1562,7 +1562,7 @@ status tune_fp(frame &stack, const tune_options &o, const tuning &base, const ch
                 it = fp_item{};
                 it.op = uint8_t(op), it.method = uint8_t(m), it.k = k;
                 if (!query(it, base)) continue;
-                frame_max = std::max(frame_max, it.plan.frame_bytes);
+                frame_max = sbn4::algo::max(frame_max, it.plan.frame_bytes);
                 ++n;
             }
         };
@@ -1617,7 +1617,7 @@ status tune_fp(frame &stack, const tune_options &o, const tuning &base, const ch
     // tune's protocol on items[0 .. n) where pick (all when null): calibrate, then the rounds over groups of like work
     // (by operation and method, then by k), each after a settling run, the items of a group in rotated order, each
     // sample after one untimed call; the median counts
-    std::stable_sort(items, items + n, [](const fp_item &p, const fp_item &q) {
+    sbn4::algo::stable_sort(items, items + n, [](const fp_item &p, const fp_item &q) {
         return p.method != q.method ? p.method < q.method : p.op != q.op ? p.op < q.op : p.k < q.k;
     });
     auto measure = [&](const bool *pick) {
@@ -1626,7 +1626,7 @@ status tune_fp(frame &stack, const tune_options &o, const tuning &base, const ch
             call(items[i]);
             const double t0 = now_ns();
             call(items[i]);
-            items[i].calls = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
+            items[i].calls = sbn4::algo::max<size_t>(sbn4::algo::max(o.min_calls, 1u), size_t(o.sample_ns / sbn4::algo::max(now_ns() - t0, 1.0)));
         }
         for (unsigned r = 0; r < rounds; ++r)
             for (size_t g0 = 0; g0 < n;) {
@@ -1650,8 +1650,8 @@ status tune_fp(frame &stack, const tune_options &o, const tuning &base, const ch
         for (size_t i = 0; i < n; ++i) {
             if (pick && !pick[i]) continue;
             double v[max_rounds];
-            std::copy(items[i].reps, items[i].reps + rounds, v);
-            std::sort(v, v + rounds);
+            sbn4::algo::copy(items[i].reps, items[i].reps + rounds, v);
+            sbn4::algo::sort(v, v + rounds);
             items[i].ns = v[rounds / 2];
         }
     };
@@ -1675,7 +1675,7 @@ status tune_fp(frame &stack, const tune_options &o, const tuning &base, const ch
         }
         auto within = [&](size_t j, unsigned m) {
             double best = INFINITY;
-            for (unsigned c = 0; c < fp_nm; ++c) best = std::min(best, cost[j][c]);
+            for (unsigned c = 0; c < fp_nm; ++c) best = sbn4::algo::min(best, cost[j][c]);
             return cost[j][m] <= best * (1 + o.tolerance);
         };
         uint64_t *ends = stack.take<uint64_t>(512);
@@ -1781,7 +1781,7 @@ double unbal_time(frame &stack, const tune_options &o, const buffers &io, const 
     call();
     double t0 = now_ns();
     call();
-    const size_t k = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
+    const size_t k = sbn4::algo::max<size_t>(sbn4::algo::max(o.min_calls, 1u), size_t(o.sample_ns / sbn4::algo::max(now_ns() - t0, 1.0)));
     double v[max_rounds];
     for (unsigned r = 0; r < rounds; ++r) {
         call();
@@ -1789,7 +1789,7 @@ double unbal_time(frame &stack, const tune_options &o, const buffers &io, const 
         for (size_t i = 0; i < k; ++i) call();
         reps[r] = v[r] = (now_ns() - t0) / double(k);
     }
-    std::sort(v, v + rounds);
+    sbn4::algo::sort(v, v + rounds);
     return v[rounds / 2];
 }
 
@@ -1801,8 +1801,8 @@ void unbal_bands(frame &stack, const tune_options &o, const buffers &io, const t
                  unbal_entry &one, unsigned W, const unbal_entry &pick, uint32_t win16, uint64_t bn, uint64_t last,
                  const uint64_t *ratios, unsigned nr, unsigned rounds, double *reps, Sample &sample, Emit &emit) {
     const double tc = pick.ratio16 / 16.0;
-    const int jlo = std::max(16, int(std::lround(16 * std::log2(win16 / 32.0)))), jw = int(std::lround(16 * std::log2(2 * tc)));
-    const int jhi = std::max(jw, unbal_band_j);
+    const int jlo = sbn4::algo::max(16, int(std::lround(16 * std::log2(win16 / 32.0)))), jw = int(std::lround(16 * std::log2(2 * tc)));
+    const int jhi = sbn4::algo::max(jw, unbal_band_j);
     constexpr unsigned max_points = 256;
     struct point {
         uint64_t a;
@@ -1853,8 +1853,8 @@ void unbal_bands(frame &stack, const tune_options &o, const buffers &io, const t
         // The threshold: the lowest point from which the fastest chunks stay within the tolerance of the route by the
         // total at every larger point and win there (a point that stops the scan re-timed with twice the rounds first:
         // one slow sample of a call of milliseconds moved a threshold 6.4 -> 12.9 on a rerun, 2026-10-27).
-        const unsigned r2 = unsigned(std::min<size_t>(2 * rounds, max_rounds));
-        auto blocked_best = [](const point &q) { return std::min(std::min(q.t[1], q.t[2]), q.t[3]); };
+        const unsigned r2 = unsigned(sbn4::algo::min<size_t>(2 * rounds, max_rounds));
+        auto blocked_best = [](const point &q) { return sbn4::algo::min(sbn4::algo::min(q.t[1], q.t[2]), q.t[3]); };
         unsigned t0 = np;
         for (unsigned k = np; k-- > 0;) {
             if (!(blocked_best(pt[k]) <= pt[k].t[0] * (1 + o.tolerance))) {
@@ -1875,7 +1875,7 @@ void unbal_bands(frame &stack, const tune_options &o, const buffers &io, const t
         constexpr unsigned K = unbal_max_bands - 1, ns = 3 * K;   // state 3 (k - 1) + r - 1: k bands, chunks of route r
         static uint8_t back[max_points][ns];
         auto cost = [&](const point &q, unsigned r) {   // a kernel that cannot: the route by the total
-            return std::log((q.t[r] < INFINITY ? q.t[r] : q.t[0]) / std::min(blocked_best(q), q.t[0]));
+            return std::log((q.t[r] < INFINITY ? q.t[r] : q.t[0]) / sbn4::algo::min(blocked_best(q), q.t[0]));
         };
         auto select = [&] {
             constexpr double band = 1e-4;
@@ -1923,7 +1923,7 @@ void unbal_bands(frame &stack, const tune_options &o, const buffers &io, const t
         for (unsigned k = t0; k < np; ++k) {
             if (k > t0 && route[k] == route[k - 1]) continue;
             uint32_t from = uint32_t(16 * pt[k].a / b);
-            if (k) from = std::min(from, uint32_t(std::ceil(16 * std::sqrt(double(pt[k - 1].a) * double(pt[k].a)) / double(b))));
+            if (k) from = sbn4::algo::min(from, uint32_t(std::ceil(16 * std::sqrt(double(pt[k - 1].a) * double(pt[k].a)) / double(b))));
             bd[n++] = {from, uint8_t(unbal_kernel::pq16), uint8_t(1u << route[k]), pick.team, 0};
         }
         // past the last point the row's m; after the route by the total, from the first coarse ratio past it at the
@@ -1934,7 +1934,7 @@ void unbal_bands(frame &stack, const tune_options &o, const buffers &io, const t
             if (!rl)
                 for (unsigned i = 0; i < nr; ++i)
                     if (ratios[i] * b > pt[np - 1].a) {
-                        from = std::max(from, uint32_t(16 * ratios[i]));
+                        from = sbn4::algo::max(from, uint32_t(16 * ratios[i]));
                         break;
                     }
             bd[n++] = {from, uint8_t(unbal_kernel::pq16), pick.m, pick.team, 0};
@@ -1952,7 +1952,7 @@ size_t tune_short_stack_bytes() noexcept {
 status tune_short(frame &stack, const tune_options &o, const tuning &base, const char *machine, void *out, size_t cap,
                   size_t &bytes, tune_report report, void *ctx) noexcept {
     frame_scope scope(stack);
-    const unsigned rounds = std::min<unsigned>(std::max(o.rounds, 1u), max_rounds);
+    const unsigned rounds = sbn4::algo::min<unsigned>(sbn4::algo::max(o.rounds, 1u), max_rounds);
     buffers io{stack.take<limb>(short_a_hi), stack.take<limb>(256), stack.take<limb>(short_a_hi + 256)};
     uint64_t x = 0x9e3779b97f4a7c15ull;
     for (uint64_t i = 0; i < short_a_hi; ++i) x ^= x << 13, x ^= x >> 7, x ^= x << 17, io.a[i] = x;
@@ -2032,7 +2032,7 @@ size_t tune_unbal_stack_bytes() noexcept {
 status tune_unbal(frame &stack, const tune_options &o, const tuning &base, const char *machine, void *out, size_t cap,
                   size_t &bytes, tune_report report, void *ctx) noexcept {
     frame_scope scope(stack);
-    const unsigned rounds = std::min<unsigned>(std::max(o.rounds, 1u), max_rounds);
+    const unsigned rounds = sbn4::algo::min<unsigned>(sbn4::algo::max(o.rounds, 1u), max_rounds);
     buffers io{stack.take<limb>(unbal_an_cap), stack.take<limb>(unbal_bn_hi), stack.take<limb>(unbal_an_cap + unbal_bn_hi)};
     uint64_t x = 0x9e3779b97f4a7c15ull;
     for (uint64_t i = 0; i < unbal_an_cap; ++i) x ^= x << 13, x ^= x >> 7, x ^= x << 17, io.a[i] = x;
@@ -2113,7 +2113,7 @@ status tune_unbal(frame &stack, const tune_options &o, const tuning &base, const
                         for (unsigned k = 0; k < e->more; ++k) bd[nb++] = bt.more[bt.more_at[i] + k];
                     }
                     const uint64_t top = bt.row.key[i] == UINT32_MAX ? inf : bt.row.key[i];
-                    emit(std::min(top, last), bd, nb);
+                    emit(sbn4::algo::min(top, last), bd, nb);
                     if (top >= last) break;
                 }
                 continue;
@@ -2136,7 +2136,7 @@ status tune_unbal(frame &stack, const tune_options &o, const tuning &base, const
                 if (last <= core::u52_max_limbs) {
                     uint64_t prev_c = 0;
                     for (unsigned m : {2u, 4u, 8u, 16u, 32u, 64u, 128u, 255u}) {   // to the cap (2026-10-27: 32 was the pick at every short row)
-                        const uint64_t c = std::min<uint64_t>(m * bn, core::u52_max_limbs);
+                        const uint64_t c = sbn4::algo::min<uint64_t>(m * bn, core::u52_max_limbs);
                         if (c != prev_c) consider(unbal_kernel::u52, m, unbal_team::chunks);
                         prev_c = c;
                     }
@@ -2150,10 +2150,10 @@ status tune_unbal(frame &stack, const tune_options &o, const tuning &base, const
                 }
                 // The kernel against the route by the total on the ratio grid: from the first ratio where it wins and
                 // stays within the tolerance at every larger one.
-                // u52 chunks: only the ratios past its range (within it the route takes one u52 product, plan/mul.cpp: the
+                // u52 chunks: only the ratios past its range (within it the route takes one u52 product, mul_route.inc: the
                 // two are the same call, and their noise set the threshold); winning at every one of them, from ratio 2
                 // (2026-10-27: thresholds of 96-192 left an 2049-2303 x 11-12 to the basecase rows, 4x slower).
-                // On a team the route takes a u52 row at every ratio (plan/mul.cpp route_mul): ratio 2, not timed.
+                // On a team the route takes a u52 row at every ratio (mul_route.inc route_mul): ratio 2, not timed.
                 if (pick.kernel == uint8_t(unbal_kernel::u52) && W > 1) pick.ratio16 = 32;
                 else if (pick.kernel != uint8_t(unbal_kernel::none)) {
                     one_entry[0] = pick;
@@ -2181,7 +2181,7 @@ status tune_unbal(frame &stack, const tune_options &o, const tuning &base, const
                     for (unsigned i = i0; i < nr && first_win == UINT32_MAX; ++i)
                         if (bt_[i] < wt[i]) first_win = uint32_t(16 * ratios[i]);
                     if (pick.ratio16 == UINT32_MAX) pick = never;
-                    else pick.ratio16 = every && i0 ? 32 : std::max<uint32_t>(pick.ratio16, 32);
+                    else pick.ratio16 = every && i0 ? 32 : sbn4::algo::max<uint32_t>(pick.ratio16, 32);
                     // PQ16: ratio bands (owner 2026-10-27: the chunks' m and the threshold by ratio band) on the
                     // 1/16-octave grid of ratios from half the lowest coarse ratio where the kernel wins to twice the
                     // coarse threshold and on to 64 (an within unbal_band_an; 2026-10-27: at bn 181 the chunks won by
@@ -2191,7 +2191,7 @@ status tune_unbal(frame &stack, const tune_options &o, const tuning &base, const
                     // quarter octave left 1.1-1.2x at 77936 x 9742, 311744 x 9742, 8192 x 215 against the fastest).
                     // Past the last point the row's m from the largest ratio.
                     if (o.unbal_dense && pick.kernel == uint8_t(unbal_kernel::pq16) && pick.ratio16 != UINT32_MAX) {
-                        unbal_bands(stack, o, io, whole, forced, one_entry[0], W, pick, std::min(first_win, pick.ratio16), bn, last, ratios,
+                        unbal_bands(stack, o, io, whole, forced, one_entry[0], W, pick, sbn4::algo::min(first_win, pick.ratio16), bn, last, ratios,
                                     nr, rounds, reps, sample, emit);
                         continue;
                     }
@@ -2232,8 +2232,8 @@ uint64_t total_capacity(core::pq16_shape s) {
     if (s.bits == 16 && !s.balanced) t = s.nfull / 2;
     else if (s.balanced) t = (2 * uint64_t(s.nfull) * s.bits - 1) / 64;
     else t = 2 * uint64_t(s.nfull) * s.bits / 64;
-    if (s.balanced || s.bits > 16) t = std::min<uint64_t>(t, s.bits == 16 ? 262144 : 16384);
-    return core::pq16_linear_capacity(s, std::max<uint64_t>(t / 2, 1)) ? t : 0;
+    if (s.balanced || s.bits > 16) t = sbn4::algo::min<uint64_t>(t, s.bits == 16 ? 262144 : 16384);
+    return core::pq16_linear_capacity(s, sbn4::algo::max<uint64_t>(t / 2, 1)) ? t : 0;
 }
 
 // The frame layouts every cost is timed at, the median over them: the stack's take before the call (2026-10-28: one
@@ -2247,7 +2247,7 @@ template <class Time> double cost_median(frame &stack, Time &&time) {
         stack.take(cost_pads[k], 64);
         v[k] = time();
     }
-    std::sort(v, v + 3);
+    sbn4::algo::sort(v, v + 3);
     return v[1];
 }
 
@@ -2259,7 +2259,7 @@ key_table<uint32_t, uint32_t> holder_table(frame &stack, const double *metric, u
     unsigned no = 0;
     for (unsigned i = 0; i < ns; ++i)
         if (metric[i] < INFINITY && (tcap[i] = total_capacity(cost_shape(i)))) order[no++] = i;
-    std::sort(order, order + no, [&](unsigned a, unsigned b) { return tcap[a] < tcap[b]; });
+    sbn4::algo::sort(order, order + no, [&](unsigned a, unsigned b) { return tcap[a] < tcap[b]; });
     uint64_t he[512];
     uint32_t hd[512];
     size_t nh = 0;
@@ -2281,7 +2281,7 @@ template <class Call> double cost_time(const tune_options &o, unsigned rounds, d
     call();
     double t0 = now_ns();
     call();
-    const size_t k = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
+    const size_t k = sbn4::algo::max<size_t>(sbn4::algo::max(o.min_calls, 1u), size_t(o.sample_ns / sbn4::algo::max(now_ns() - t0, 1.0)));
     double v[max_rounds];
     for (unsigned r = 0; r < rounds; ++r) {
         call();
@@ -2289,7 +2289,7 @@ template <class Call> double cost_time(const tune_options &o, unsigned rounds, d
         for (size_t i = 0; i < k; ++i) call();
         reps[r] = v[r] = (now_ns() - t0) / double(k);
     }
-    std::sort(v, v + rounds);
+    sbn4::algo::sort(v, v + rounds);
     return v[rounds / 2];
 }
 
@@ -2302,10 +2302,10 @@ template <class Two, class Six> void cost_loop(const tune_options &o, unsigned r
     two(), six();
     double t0 = now_ns();
     two();
-    const size_t k2 = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
+    const size_t k2 = sbn4::algo::max<size_t>(sbn4::algo::max(o.min_calls, 1u), size_t(o.sample_ns / sbn4::algo::max(now_ns() - t0, 1.0)));
     t0 = now_ns();
     six();
-    const size_t k6 = std::max<size_t>(std::max(o.min_calls, 1u), size_t(o.sample_ns / std::max(now_ns() - t0, 1.0)));
+    const size_t k6 = sbn4::algo::max<size_t>(sbn4::algo::max(o.min_calls, 1u), size_t(o.sample_ns / sbn4::algo::max(now_ns() - t0, 1.0)));
     double a[max_rounds], f[max_rounds];
     for (unsigned r = 0; r < rounds; ++r) {
         for (unsigned j = 0; j < 2; ++j) {
@@ -2323,8 +2323,8 @@ template <class Two, class Six> void cost_loop(const tune_options &o, unsigned r
         }
         a[r] = (t6[r] - t2[r]) / double(qy - qx), f[r] = t2[r] - double(qx) * a[r];
     }
-    std::sort(a, a + rounds);
-    std::sort(f, f + rounds);
+    sbn4::algo::sort(a, a + rounds);
+    sbn4::algo::sort(f, f + rounds);
     A = a[rounds / 2], F = f[rounds / 2];
 }
 
@@ -2337,7 +2337,7 @@ size_t tune_costs_stack_bytes() noexcept {
 status tune_costs(frame &stack, const tune_options &o, const tuning &base, const char *machine, void *out, size_t cap,
                   size_t &bytes, tune_report report, void *ctx) noexcept {
     frame_scope scope(stack);
-    const unsigned rounds = std::min<unsigned>(std::max(o.rounds, 1u), max_rounds);
+    const unsigned rounds = sbn4::algo::min<unsigned>(sbn4::algo::max(o.rounds, 1u), max_rounds);
     buffers io{stack.take<limb>(cost_an), stack.take<limb>(cost_bn), stack.take<limb>(cost_an + cost_bn)};
     uint64_t x = 0x9e3779b97f4a7c15ull;
     for (uint64_t i = 0; i < cost_an; ++i) x ^= x << 13, x ^= x >> 7, x ^= x << 17, io.a[i] = x;
@@ -2346,7 +2346,7 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
     double reps[max_rounds];
     auto sample = [&](uint64_t an, uint64_t bn, core::pq16_shape s, uint8_t role, unsigned q, double ns, unsigned width = 1) {
         if (!report) return;
-        tune_sample t{false, tune_kind::cost, an, bn, s, ns, reps, rounds, {}, role, uint8_t(width), uint8_t(std::min(q, 255u))};
+        tune_sample t{false, tune_kind::cost, an, bn, s, ns, reps, rounds, {}, role, uint8_t(width), uint8_t(sbn4::algo::min(q, 255u))};
         report(ctx, t);
     };
     // base without the unbalanced routes, the cost planner and the short-side bound: every product by its total
@@ -2370,10 +2370,10 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
                       [&] { ran = mul_blocked_on(e, io.r, io.a, size_t(2 * c), io.b, size_t(bn), s, 2, whole) && ran; },
                       [&] { ran = mul_blocked_on(e, io.r, io.a, size_t(6 * c), io.b, size_t(bn), s, 6, whole) && ran; }, a[k], f[k],
                       t2, t6);
-            std::sort(t2, t2 + rounds), std::sort(t6, t6 + rounds);
+            sbn4::algo::sort(t2, t2 + rounds), sbn4::algo::sort(t6, t6 + rounds);
             s2[k] = t2[rounds / 2], s6[k] = t6[rounds / 2];
         }
-        std::sort(a, a + 3), std::sort(f, f + 3), std::sort(s2, s2 + 3), std::sort(s6, s6 + 3);
+        sbn4::algo::sort(a, a + 3), sbn4::algo::sort(f, f + 3), sbn4::algo::sort(s2, s2 + 3), sbn4::algo::sort(s6, s6 + 3);
         A = a[1], F = f[1];
         std::memcpy(reps, t2, rounds * sizeof(double));
         sample(2 * c, bn, s, role, 2, s2[1]);
@@ -2406,8 +2406,8 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
                 mr[i] = INFINITY;
                 if (!base.bcost.shape[i].apply_ns) continue;
                 const core::pq16_shape s = cost_shape(i);
-                const uint64_t L = core::pq16_ring_limbs(s), bn = std::max<uint64_t>(L / 6, 1);
-                const uint64_t cap = core::pq16_linear_capacity(s, bn), c = std::min<uint64_t>(cap - cap / 32, cost_an / (2 * w));
+                const uint64_t L = core::pq16_ring_limbs(s), bn = sbn4::algo::max<uint64_t>(L / 6, 1);
+                const uint64_t cap = core::pq16_linear_capacity(s, bn), c = sbn4::algo::min<uint64_t>(cap - cap / 32, cost_an / (2 * w));
                 if (c < bn || bn > cost_bn) continue;
                 bool ran = true;
                 double A = 0, F = 0;
@@ -2420,25 +2420,25 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
                               A, F, ta, tb);
                 }
                 std::memcpy(reps, ta, rounds * sizeof(double));
-                std::sort(ta, ta + rounds);
+                sbn4::algo::sort(ta, ta + rounds);
                 sample(w * c, bn, s, 5, w, ta[rounds / 2], w);
                 std::memcpy(reps, tb, rounds * sizeof(double));
-                std::sort(tb, tb + rounds);
+                sbn4::algo::sort(tb, tb + rounds);
                 sample(2 * w * c, bn, s, 5, 2 * w, tb[rounds / 2], w);
                 if (!ran || !(A > 0)) continue;
-                const double round = A * w, rest = std::max(F, 0.02 * round);   // a round of w chunks, the rest
+                const double round = A * w, rest = sbn4::algo::max(F, 0.02 * round);   // a round of w chunks, the rest
                 tcs[i] = {uint32_t(std::lround(round)), uint32_t(std::lround(rest))};
                 mr[i] = round + rest / 3;
             }
             const key_table<uint32_t, uint32_t> rh = holder_table(stack, mr, ns);
             // the route by the total on these ranks
-            const uint64_t t_lo = std::max<uint64_t>(base.mul.first_total, 3 * tune_bcost_bn_lo), t_hi = cost_an;
+            const uint64_t t_lo = sbn4::algo::max<uint64_t>(base.mul.first_total, 3 * tune_bcost_bn_lo), t_hi = cost_an;
             const size_t max_pieces = 1024;
             uint64_t *pe = stack.take<uint64_t>(max_pieces);
             cost_line *pd = stack.take<cost_line>(max_pieces);
             size_t np = 0;
             auto w_at = [&](uint64_t tt) {
-                const uint64_t bn = std::max<uint64_t>(tt / 4, 1), an = tt - bn;
+                const uint64_t bn = sbn4::algo::max<uint64_t>(tt / 4, 1), an = tt - bn;
                 frame_scope scope(stack);
                 stack.take(cost_pads[0], 64);
                 const double v = cost_time(o, rounds, reps, [&] { (void)mul_fresh(ew, io.r, io.a, size_t(an), io.b, size_t(bn), false, whole); });
@@ -2448,14 +2448,14 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
             for (uint64_t lo = t_lo; lo <= t_hi && np + 1 < max_pieces;) {
                 const tune_entry &en = tune_lookup(base.mul, lo);
                 uint64_t hi = base.mul.total.key[&en - base.mul.total.data];
-                hi = hi == UINT32_MAX ? t_hi : std::min<uint64_t>(hi, t_hi);
+                hi = hi == UINT32_MAX ? t_hi : sbn4::algo::min<uint64_t>(hi, t_hi);
                 int j = int(std::floor(std::log2(double(lo)) * 8));
                 while (uint64_t(std::llround(std::exp2(j / 8.0))) <= lo) ++j;
                 const uint64_t oct = uint64_t(std::llround(std::exp2(j / 8.0)));
                 if (oct - 1 < hi) hi = oct - 1;
                 const uint64_t d = (hi - lo) / 16, tl = lo + d, th = hi - d;
                 const double wl = w_at(tl), wh = th > tl ? w_at(th) : wl;
-                const double per = th > tl ? std::max(0.0, (wh - wl) / double(th - tl)) : 0.0;
+                const double per = th > tl ? sbn4::algo::max(0.0, (wh - wl) / double(th - tl)) : 0.0;
                 pd[np] = {float(wl - per * double(tl)), float(per)};
                 pe[np++] = hi;
                 lo = hi + 1;
@@ -2479,13 +2479,13 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
     for (unsigned i = 0; i < ns; ++i) {
         sc[i] = {0, 0};
         const core::pq16_shape s = cost_shape(i);
-        const uint64_t L = core::pq16_ring_limbs(s), bn = std::max<uint64_t>(L / 6, 1);
+        const uint64_t L = core::pq16_ring_limbs(s), bn = sbn4::algo::max<uint64_t>(L / 6, 1);
         const uint64_t cap = core::pq16_linear_capacity(s, bn), c = cap - cap / 32;   // (off the full ring's edge)
         if (c < bn || 6 * c > cost_an || bn > cost_bn) continue;
         bool ran = true;
         double A = 0, F = 0;
         loop_costs(s, bn, c, 0, ran, A, F);
-        F = std::max(F, 0.02 * A);
+        F = sbn4::algo::max(F, 0.02 * A);
         if (!ran || !(A > 0)) continue;
         sc[i] = {uint32_t(std::lround(A)), uint32_t(std::lround(F))};
     }
@@ -2507,7 +2507,7 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
                 return cost_time(o, rounds, reps, [&] { mullo(e, io.r, io.a, size_t(k), io.b, size_t(k), size_t(k), whole); });
             });
             sample(k, k, {}, 3, 0, m);
-            const double per = pk ? std::max(0.0, (m - pm) / double(k - pk)) : 0.0;
+            const double per = pk ? sbn4::algo::max(0.0, (m - pm) / double(k - pk)) : 0.0;
             md[nm] = {float(m - per * double(k)), float(per)};
             me[nm++] = k;
             pk = k, pm = m;
@@ -2517,7 +2517,7 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
     auto mullo_at = [&](uint64_t k) {
         size_t j = 0;
         while (me[j] < k) ++j;
-        return std::max(0.0, double(md[j].base) + double(md[j].per_limb) * double(k));
+        return sbn4::algo::max(0.0, double(md[j].base) + double(md[j].per_limb) * double(k));
     };
     // The folded chunks (version 15): per priced shape with a fold range, its blocked loop at bn = ring / 6 with chunks of
     // total ring + ring / 16 (their low ring / 16 limbs by the short product), at 2 and 6 chunks; a chunk's cost less its
@@ -2528,8 +2528,8 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
         uint64_t lo = 0, hi = 0;
         const core::pq16_shape s = cost_shape(i);
         if (!sc[i].apply_ns || !core::pq16_fold_range(s, lo, hi)) continue;
-        const uint64_t L = core::pq16_ring_limbs(s), top = std::min<uint64_t>(hi, L + L / fold_deficit_div);
-        const uint64_t bn = std::max<uint64_t>(L / 6, 1), k = std::min<uint64_t>(L / 16, top > L ? (top - L) / 2 : 0);
+        const uint64_t L = core::pq16_ring_limbs(s), top = sbn4::algo::min<uint64_t>(hi, L + L / fold_deficit_div);
+        const uint64_t bn = sbn4::algo::max<uint64_t>(L / 6, 1), k = sbn4::algo::min<uint64_t>(L / 16, top > L ? (top - L) / 2 : 0);
         const uint64_t c = L + k - bn;
         if (k < 2 || 6 * c > cost_an || bn > cost_bn) continue;
         bool ran = true;
@@ -2537,7 +2537,7 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
         loop_costs(s, bn, c, 2, ran, A, F);
         if (!ran || !(A > 0)) continue;
         // a folded chunk is the ring's product and more: its base at least the shape's direct chunk
-        fc[i] = {uint32_t(std::lround(std::max(A - mullo_at(k), double(sc[i].apply_ns)))), uint32_t(L), uint32_t(top), 0};
+        fc[i] = {uint32_t(std::lround(sbn4::algo::max(A - mullo_at(k), double(sc[i].apply_ns)))), uint32_t(L), uint32_t(top), 0};
     }
     // The fold holder: by a chunk's total, the folded shape of least base + short product + F / 3 whose window holds it;
     // the windows' ends and the 1/32-octave grid cut the totals, each interval priced at its middle.
@@ -2546,14 +2546,14 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
     size_t nev = 0;
     uint64_t ev_top = 0;
     for (unsigned i = 0; i < ns; ++i)
-        if (fc[i].base_ns) ev[nev++] = fc[i].ring + 1, ev[nev++] = fc[i].fold_hi, ev_top = std::max<uint64_t>(ev_top, fc[i].fold_hi);
+        if (fc[i].base_ns) ev[nev++] = fc[i].ring + 1, ev[nev++] = fc[i].fold_hi, ev_top = sbn4::algo::max<uint64_t>(ev_top, fc[i].fold_hi);
     for (int j = 256; nev < max_ev; ++j) {   // from 2^8
         const uint64_t g = uint64_t(std::llround(std::exp2(j / 32.0)));
         if (g >= ev_top) break;
         ev[nev++] = g;
     }
-    std::sort(ev, ev + nev);
-    nev = size_t(std::unique(ev, ev + nev) - ev);
+    sbn4::algo::sort(ev, ev + nev);
+    nev = size_t(sbn4::algo::unique(ev, ev + nev) - ev);
     uint64_t *ge = stack.take<uint64_t>(nev + 1);
     uint32_t *gd = stack.take<uint32_t>(nev + 1);
     size_t ngh = 0;
@@ -2624,13 +2624,13 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
     for (unsigned i = 0; i < ns; ++i) metric[i] = sc[i].apply_ns ? sc[i].apply_ns + sc[i].forward_ns / 3.0 : INFINITY;
     const key_table<uint32_t, uint32_t> holder = holder_table(stack, metric, ns);
     // The route by the total: a line per piece (its intervals cut at every 1/8 octave), from both ends.
-    const uint64_t t_lo = std::max<uint64_t>(base.mul.first_total, 3 * tune_bcost_bn_lo), t_hi = cost_an;
+    const uint64_t t_lo = sbn4::algo::max<uint64_t>(base.mul.first_total, 3 * tune_bcost_bn_lo), t_hi = cost_an;
     const size_t max_pieces = 1024;
     uint64_t *pe = stack.take<uint64_t>(max_pieces);
     cost_line *pd = stack.take<cost_line>(max_pieces);
     size_t np = 0;
     auto w_at = [&](uint64_t t) {
-        const uint64_t bn = std::max<uint64_t>(t / 4, 1), an = t - bn;
+        const uint64_t bn = sbn4::algo::max<uint64_t>(t / 4, 1), an = t - bn;
         const double v = cost_median(stack, [&] {
             return cost_time(o, rounds, reps, [&] { (void)mul_fresh(e, io.r, io.a, size_t(an), io.b, size_t(bn), false, whole); });
         });
@@ -2640,7 +2640,7 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
     for (uint64_t lo = t_lo; lo <= t_hi && np + 1 < max_pieces;) {
         const tune_entry &en = tune_lookup(base.mul, lo);
         uint64_t hi = base.mul.total.key[&en - base.mul.total.data];
-        hi = hi == UINT32_MAX ? t_hi : std::min<uint64_t>(hi, t_hi);
+        hi = hi == UINT32_MAX ? t_hi : sbn4::algo::min<uint64_t>(hi, t_hi);
         int j = int(std::floor(std::log2(double(lo)) * 8));   // the next 1/8-octave point above lo starts a piece
         while (uint64_t(std::llround(std::exp2(j / 8.0))) <= lo) ++j;
         const uint64_t oct = uint64_t(std::llround(std::exp2(j / 8.0)));
@@ -2649,7 +2649,7 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
         // 42.7 us at 8705 and 38 us at 8689; the line through it put the whole piece 30 % high and chunks won there)
         const uint64_t d = (hi - lo) / 16, tl = lo + d, th = hi - d;
         const double wl = w_at(tl), wh = th > tl ? w_at(th) : wl;
-        const double per = th > tl ? std::max(0.0, (wh - wl) / double(th - tl)) : 0.0;
+        const double per = th > tl ? sbn4::algo::max(0.0, (wh - wl) / double(th - tl)) : 0.0;
         pd[np] = {float(wl - per * double(tl)), float(per)};
         pe[np++] = hi;
         lo = hi + 1;
@@ -2681,14 +2681,14 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
                           F, t2, t6);
             }
             std::memcpy(reps, t2, rounds * sizeof(double));
-            std::sort(t2, t2 + rounds);
+            sbn4::algo::sort(t2, t2 + rounds);
             sample(2 * c, bn, {}, 4, 2, t2[rounds / 2]);
             std::memcpy(reps, t6, rounds * sizeof(double));
-            std::sort(t6, t6 + rounds);
+            sbn4::algo::sort(t6, t6 + rounds);
             sample(3 * c, bn, {}, 4, 3, t6[rounds / 2]);
             if (!ran || !(A > 0)) break;
             row.apply[j] = float(A / double(c));
-            row.forward[j] = float(std::max(F, 0.02 * A) / double(c + bn));
+            row.forward[j] = float(sbn4::algo::max(F, 0.02 * A) / double(c + bn));
         }
         re[i + 1] = i + 1 < nr ? uint64_t(std::llround(tune_bcost_ntt_lo * std::exp2((i + 1) / 2.0))) - 1 : inf;
         rd[i + 1] = i;
@@ -2717,14 +2717,14 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
                         for (unsigned c = 0; c < 2000; ++c) (void)mul_query(size_t(an), size_t(b), false, {}, p, tu);
                         v[r] = (now_ns() - t0) / 2000;
                     }
-                    std::sort(v, v + 5);
+                    sbn4::algo::sort(v, v + 5);
                     tq[k] = v[2];
                 }
-                ex[nex++] = std::max(0.0, tq[0] - tq[1]);
+                ex[nex++] = sbn4::algo::max(0.0, tq[0] - tq[1]);
                 break;
             }
         }
-        std::sort(ex, ex + nex);
+        sbn4::algo::sort(ex, ex + nex);
         const double plan_ns = nex ? ex[nex / 2] : 0;
         for (unsigned i = 0; i < ns; ++i)
             if (sc[i].apply_ns) sc[i].forward_ns += uint32_t(std::lround(plan_ns));
@@ -2741,11 +2741,11 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
                 const uint64_t an = uint64_t(std::llround(double(b) * std::exp2(i / 16.0)));
                 if (an > cost_an) break;
                 if (route_mul(size_t(an), size_t(b), false, t) == mul_tier::blocked) {
-                    r16 = std::min(r16, uint32_t(16 * std::exp2((i - 1) / 16.0)));
+                    r16 = sbn4::algo::min(r16, uint32_t(16 * std::exp2((i - 1) / 16.0)));
                     break;
                 }
             }
-        gf[j].ratio16 = std::max<uint32_t>(r16, 32);
+        gf[j].ratio16 = sbn4::algo::max<uint32_t>(r16, 32);
     }
     nf = merge();
     t.bcost.frontier = make_table<uint32_t>(stack, key_class(8), fe, fd, nf);
@@ -2759,11 +2759,11 @@ status tune_costs(frame &stack, const tune_options &o, const tuning &base, const
                 const uint64_t an = uint64_t(std::llround(double(b) * std::exp2(k / 16.0)));
                 if (an > cost_an) break;
                 if (route_mul(size_t(an), size_t(b), false, t) == mul_tier::blocked) {
-                    r16 = std::min(r16, uint32_t(16 * std::exp2((k - 1) / 16.0)));
+                    r16 = sbn4::algo::min(r16, uint32_t(16 * std::exp2((k - 1) / 16.0)));
                     break;
                 }
             }
-        rows[i].ratio16 = std::max<uint32_t>(r16, 32);
+        rows[i].ratio16 = sbn4::algo::max<uint32_t>(r16, 32);
     }
     bytes = tuning_serialize(t, machine, out, cap);
     if (bytes > cap) {

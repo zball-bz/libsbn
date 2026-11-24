@@ -15,7 +15,7 @@
 #include "plan/mul.hpp"
 #include "plan/slot.hpp"
 #include "team/exec.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cstring>
 
 namespace sbn4::partitions::detail {
@@ -95,7 +95,7 @@ template <> struct ctx<true> {
     };
     limb *take(size_t n) noexcept {
         used += uint64_t(n + take_slack) * 8 + 63;
-        peak = std::max(peak, used);
+        peak = sbn4::algo::max(peak, used);
         return nullptr;
     }
     mark_t save() const noexcept { return {used}; }
@@ -111,7 +111,7 @@ template <> struct ctx<true> {
         if (plan::mul_query(an, bn, square, ml, p).ok()) sub(p.frame_bytes);
         else failed = true;
     }
-    void sub(uint64_t frame_bytes) noexcept { peak = std::max(peak, used + frame_bytes); }
+    void sub(uint64_t frame_bytes) noexcept { peak = sbn4::algo::max(peak, used + frame_bytes); }
     bool failed = false;   // a sub-plan refused (beyond its limits): the query reports it
 };
 

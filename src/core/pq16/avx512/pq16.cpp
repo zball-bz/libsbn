@@ -5,7 +5,7 @@
 // the M tier is single-threaded in the pilot, and every parallel path in the engine is
 // guarded by a team pointer that this entry never passes.
 #include "core/pq16/pq16.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cmath>
 #include <cstring>
 #include <immintrin.h>
@@ -48,7 +48,17 @@ Shape query(size_t an,size_t bn,unsigned minimum_pow2=128) noexcept {
     if(an>(1u<<20)||bn>(1u<<20)||(minimum_pow2!=128&&minimum_pow2!=256&&minimum_pow2!=512))return {};const auto s=pq16_lin_choose(an,bn,minimum_pow2);return {s.nfull,s.branch,s.M,false};
 }
 size_t table_bytes(Shape s) noexcept {
-    if(!s.nfull)return 0;const auto shape=pq16_shape_of(s.branch);size_t bytes=((sizeof(Tables)+127)&~size_t(127))+127;
+    if(!s.nfull)return 0;
+    constexpr size_t base=((sizeof(Tables)+127)&~size_t(127))+127;
+    constexpr size_t ct_base=sizeof(CtTables)+256;
+    static_assert(PQ16_TWC_MIN_LG==root_bank::compact_min_log2&&root_bank::branch==(1u<<17)&&
+                  root_bank::pq_branch>=root_bank::branch);
+    // Every stage for branch in [128, root_bank::branch] and every CT twiddle (direct or factored)
+    // lives in root_bank, so only the fixed Tables (+ CtTables) headers come from the caller frame.
+    if(s.branch>=128&&s.branch<=root_bank::branch&&!(s.branch&(s.branch-1))&&
+       (s.radix==1||s.radix==3||s.radix==5||s.radix==7))
+        return base+(s.recipe==Recipe::CooleyTukeyPQ?ct_base:0);
+    const auto shape=pq16_shape_of(s.branch);size_t bytes=base;
     // tw22[lg n] + the classic r8 stages + whatever the odd-radix branch plan adds (each (kind, length) once)
     auto stage_bytes=[](uint32_t n,bool radix8){return root_bank::has_stage(unsigned(__builtin_ctz(n)),pq16_twc(n),radix8)?size_t(0):size_t(n)*(pq16_twc(n)?4:8)+PQ16_TABLE_SLACK;};
     uint64_t seen22=1ull<<__builtin_ctz(s.branch),seen8=0;
@@ -181,15 +191,15 @@ bool cyclic_supported(Shape s,size_t an,size_t bn) noexcept {
     if(s.bits>16||s.balanced){const size_t r=cyclic_period(s);
         return s.bits>=16&&s.bits<=20&&!s.centered&&s.recipe==Recipe::CooleyTukeyPQ&&s.branch>=128&&!(s.branch&(s.branch-1))&&
             (s.radix==1||s.radix==3||s.radix==5||s.radix==7)&&s.nfull==s.radix*s.branch&&
-            s.nfull<=wide_cyclic_cap(s)&&an&&bn&&std::max(an,bn)<=r;
+            s.nfull<=wide_cyclic_cap(s)&&an&&bn&&sbn4::algo::max(an,bn)<=r;
     }
     if(s.bits!=16||s.centered||s.balanced||s.branch<128||(s.branch&(s.branch-1))||
        (s.radix!=1&&s.radix!=3&&s.radix!=5&&s.radix!=7)||s.nfull!=s.radix*s.branch||!an||!bn)return false;
     if(s.recipe==Recipe::CooleyTukeyPQ)
-        return s.radix!=1&&s.nfull<=ct16_cyclic_points&&std::max(an,bn)<=s.nfull/2;
+        return s.radix!=1&&s.nfull<=ct16_cyclic_points&&sbn4::algo::max(an,bn)<=s.nfull/2;
     if(s.recipe!=Recipe::PfaPQ)return false;
     const size_t cap=s.radix==7?PQ16_PFA7_MAX_N/2:PQ16_MAX_N/2,ring=s.nfull/2;
-    return s.nfull<=cap && std::max(an,bn)<=ring;
+    return s.nfull<=cap && sbn4::algo::max(an,bn)<=ring;
 }
 size_t cyclic_scratch_bytes(Shape s,bool one) noexcept {
     // Two spectra (one for a square or a stored spectrum) and alignment; the wide emit takes no tail in cyclic mode.
@@ -218,7 +228,7 @@ void cyclic_multiply(uint64_t *out,const uint64_t *a,size_t an,const uint64_t *b
             else pq16_pfa_fwd_w(d,x,int64_t(xn),n,M,&t.plan,nullptr,1);};
         if(!square)forward(other,b,bn);
         forward(work,a,an);
-        const int cyc=4*std::min(an,bn)<=(size_t(1)<<16)?3:1;   // the narrow pack where every coefficient has at most 2^16 terms
+        const int cyc=4*sbn4::algo::min(an,bn)<=(size_t(1)<<16)?3:1;   // the narrow pack where every coefficient has at most 2^16 terms
         ok=pq16_conv_emit_w(out,int64_t(r),work,other,n,M,s.nfull,cyc,const_cast<pq16_plan *>(&t.plan),nullptr,1);
     }
     SBN4_INVARIANT(ok, "pq16 cyclic numerical emit invariant");
@@ -270,7 +280,7 @@ void apply_spectrum(uint64_t *r,const uint64_t *a,size_t an,const double *cached
         else pq16_pfa_fwd_w(A,a,int64_t(an),n,M,&t.plan,nullptr,1);
         // as multiply (pq16_mul_core: linear, cyc 0) and cyclic_multiply (the narrow pack where every coefficient has at
         // most 2^16 terms)
-        const int cyc=!cyclic?0:4*std::min(an,bn)<=(size_t(1)<<16)?3:1;
+        const int cyc=!cyclic?0:4*sbn4::algo::min(an,bn)<=(size_t(1)<<16)?3:1;
         ok=pq16_conv_emit_w(r,cyclic?int64_t(cyclic_period(s)):int64_t(an+bn),A,const_cast<double *>(cached),n,M,s.nfull,cyc,
                             const_cast<pq16_plan *>(&t.plan),nullptr,1);
     }
@@ -435,7 +445,56 @@ void dot_rows(uint64_t *const r[2][2], size_t rn, double *const A[2][2], const d
 // ---- v4: the measured envelope (contract 03: worst-case empirical) ----
 // A shape runs only if the sweep admitted it (src/gen/znver5/pq16_envelope.hpp, sorted by
 // (N, radix, recipe, bits, balanced)); v3's caps alone are not evidence.
+// Direct-indexed O(1) lookup tables over (lg(branch) in [6..19], radix in {1,3,5,7}, recipe in {0,1},
+// bits in [16..20], balanced in {0,1}): 1120 bytes each in .rodata, verified at compile time against
+// every entry of the generated envelope, fold, and rest tables.
+constexpr unsigned pq16_lut_lg_min = 6, pq16_lut_lg_max = 19;
+constexpr unsigned pq16_lut_size = (pq16_lut_lg_max - pq16_lut_lg_min + 1) * 4 * 2 * 5 * 2;
+constexpr int pq16_lut_slot(uint32_t branch, uint32_t radix, uint8_t recipe, uint8_t bits, bool balanced) noexcept {
+    if (!branch || (branch & (branch - 1))) return -1;
+    const unsigned lg = unsigned(__builtin_ctz(branch));
+    if (lg < pq16_lut_lg_min || lg > pq16_lut_lg_max) return -1;
+    if (!(radix & 1u) || radix > 7u) return -1;
+    if (recipe > 1u || bits < 16u || bits > 20u) return -1;
+    return int(((((lg - pq16_lut_lg_min) * 4u + (radix >> 1)) * 2u + recipe) * 5u + (bits - 16u)) * 2u +
+               unsigned(balanced));
+}
+struct AdmittedLut {
+    uint8_t idx[pq16_lut_size];
+    bool ok;
+};
+template <class Entry, unsigned N, bool RequireRing = false>
+constexpr AdmittedLut make_admitted_lut(const Entry (&arr)[N]) noexcept {
+    static_assert(N < 255, "pq16 admitted LUT uses uint8_t indices");
+    AdmittedLut lut{};
+    for (unsigned i = 0; i < pq16_lut_size; ++i) lut.idx[i] = 255;
+    lut.ok = true;
+    for (unsigned i = 0; i < N; ++i) {
+        const auto &a = arr[i];
+        if constexpr (RequireRing) {
+            if (!a.ring) continue;
+        }
+        const int slot = pq16_lut_slot(a.branch, a.radix, a.recipe, a.bits, a.balanced);
+        if (slot < 0 || a.nfull != a.branch * a.radix || lut.idx[slot] != 255) {
+            lut.ok = false;
+            return lut;
+        }
+        lut.idx[slot] = uint8_t(i);
+    }
+    return lut;
+}
+inline constexpr AdmittedLut k_envelope_lut = make_admitted_lut(gen::pq16_envelope_worst);
+inline constexpr AdmittedLut k_fold_lut = make_admitted_lut(gen::pq16_fold_worst);
+inline constexpr AdmittedLut k_rest_lut = make_admitted_lut<gen::pq16_rest_admitted, gen::pq16_rest_count, true>(gen::pq16_rest_worst);
+static_assert(k_envelope_lut.ok && k_fold_lut.ok && k_rest_lut.ok, "pq16 admitted LUT covers all generated entries");
+
 static const gen::pq16_admitted *envelope_entry(Shape s) noexcept {
+    if (s.centered) return nullptr;
+    const int slot = pq16_lut_slot(s.branch, s.radix, uint8_t(s.recipe), s.bits, s.balanced);
+    if (slot >= 0 && s.nfull == s.branch * s.radix) {
+        const uint8_t i = k_envelope_lut.idx[slot];
+        return i < gen::pq16_envelope_count ? &gen::pq16_envelope_worst[i] : nullptr;
+    }
     auto less = [](const gen::pq16_admitted &a, const Shape &b) {
         if (a.nfull != b.nfull) return a.nfull < b.nfull;
         if (a.radix != b.radix) return a.radix < b.radix;
@@ -443,7 +502,6 @@ static const gen::pq16_admitted *envelope_entry(Shape s) noexcept {
         if (a.bits != b.bits) return a.bits < b.bits;
         return a.balanced < b.balanced;
     };
-    if (s.centered) return nullptr;
     unsigned lo = 0, hi = gen::pq16_envelope_count;
     while (lo < hi) {
         const unsigned mid = (lo + hi) / 2;
@@ -461,46 +519,20 @@ static bool admitted(Shape s) noexcept { return envelope_entry(s) != nullptr; }
 
 // The fold range of a shape's minus ring (src/gen/znver5/pq16_fold.hpp, same order), or null.
 static const gen::pq16_fold_admitted *fold_admitted(Shape s) noexcept {
-    auto less = [](const gen::pq16_fold_admitted &a, const Shape &b) {
-        if (a.nfull != b.nfull) return a.nfull < b.nfull;
-        if (a.radix != b.radix) return a.radix < b.radix;
-        if (a.recipe != uint8_t(b.recipe)) return a.recipe < uint8_t(b.recipe);
-        if (a.bits != b.bits) return a.bits < b.bits;
-        return a.balanced < b.balanced;
-    };
     if (s.centered) return nullptr;
-    unsigned lo = 0, hi = gen::pq16_fold_count;
-    while (lo < hi) {
-        const unsigned mid = (lo + hi) / 2;
-        if (less(gen::pq16_fold_worst[mid], s)) lo = mid + 1;
-        else hi = mid;
-    }
-    if (lo == gen::pq16_fold_count) return nullptr;
-    const auto &a = gen::pq16_fold_worst[lo];
-    return a.nfull == s.nfull && a.radix == s.radix && a.recipe == uint8_t(s.recipe) && a.bits == s.bits &&
-           a.balanced == s.balanced && a.branch == s.branch ? &a : nullptr;
+    const int slot = pq16_lut_slot(s.branch, s.radix, uint8_t(s.recipe), s.bits, s.balanced);
+    if (slot < 0 || s.nfull != s.branch * s.radix) return nullptr;
+    const uint8_t i = k_fold_lut.idx[slot];
+    return i < gen::pq16_fold_count ? &gen::pq16_fold_worst[i] : nullptr;
 }
 
 // The (ring, rest) bound of a shape's minus ring (src/gen/znver5/pq16_rest.hpp, same order), or null.
 static const gen::pq16_rest_admitted *rest_admitted(Shape s) noexcept {
-    auto less = [](const gen::pq16_rest_admitted &a, const Shape &b) {
-        if (a.nfull != b.nfull) return a.nfull < b.nfull;
-        if (a.radix != b.radix) return a.radix < b.radix;
-        if (a.recipe != uint8_t(b.recipe)) return a.recipe < uint8_t(b.recipe);
-        if (a.bits != b.bits) return a.bits < b.bits;
-        return a.balanced < b.balanced;
-    };
     if (s.centered) return nullptr;
-    unsigned lo = 0, hi = gen::pq16_rest_count;
-    while (lo < hi) {
-        const unsigned mid = (lo + hi) / 2;
-        if (less(gen::pq16_rest_worst[mid], s)) lo = mid + 1;
-        else hi = mid;
-    }
-    if (lo == gen::pq16_rest_count) return nullptr;
-    const auto &a = gen::pq16_rest_worst[lo];
-    return a.nfull == s.nfull && a.radix == s.radix && a.recipe == uint8_t(s.recipe) && a.bits == s.bits &&
-           a.balanced == s.balanced && a.branch == s.branch && a.ring ? &a : nullptr;
+    const int slot = pq16_lut_slot(s.branch, s.radix, uint8_t(s.recipe), s.bits, s.balanced);
+    if (slot < 0 || s.nfull != s.branch * s.radix) return nullptr;
+    const uint8_t i = k_rest_lut.idx[slot];
+    return i < gen::pq16_rest_count ? &gen::pq16_rest_worst[i] : nullptr;
 }
 
 // ---- v4: shape families (contract 05: a rule picks a family, the family picks N) ----
@@ -643,7 +675,7 @@ size_t pq16_linear_capacity(pq16_shape s, size_t bn) noexcept {
             if (cb > d2 + 1) return 0;
             an = (d2 + 1 - cb) * s.bits / 64;
         }
-        an = std::min(an, limit - bn);
+        an = sbn4::algo::min(an, limit - bn);
         if (an + bn < 256) return 0;
     } else {   // 16-bit unsigned PFA / CT: 2 (an + bn) <= nfull
         if (s.centered || s.bits != 16 || s.branch < 128) return 0;
@@ -654,7 +686,7 @@ size_t pq16_linear_capacity(pq16_shape s, size_t bn) noexcept {
         if (2 * bn >= s.nfull) return 0;
         an = s.nfull / 2 - bn;
     }
-    return std::min(an, top);
+    return sbn4::algo::min(an, top);
 }
 
 size_t pq16_table_bytes(pq16_shape s) noexcept { return pq16::table_bytes(s); }
@@ -760,10 +792,10 @@ bool pq16_dot_admits(pq16_shape s, size_t terms) noexcept {
 bool pq16_dot_ring_admits(pq16_shape s, size_t an, size_t bn) noexcept {
     const uint64_t c = pq16_ring_limbs(s), t = uint64_t(an) + bn;
     if (!an || !bn || an > c || bn > c || !pq16::cyclic_supported(s, an, bn)) return false;
-    if (t <= c) return pq16_code_supported(s, an, bn) && pq16_dot_admits(s, std::min(an, bn));   // no wrap
+    if (t <= c) return pq16_code_supported(s, an, bn) && pq16_dot_admits(s, sbn4::algo::min(an, bn));   // no wrap
     // The fold sweep's worst over its range (both splits; the error falls with the shorter support), as mulmid's ring.
     const auto *f = pq16::fold_admitted(s);
-    return f && f->max_error <= 0.125 && t >= f->lo && t <= f->hi && dot_range(s, std::min(an, bn));
+    return f && f->max_error <= 0.125 && t >= f->lo && t <= f->hi && dot_range(s, sbn4::algo::min(an, bn));
 }
 
 size_t pq16_dot_scratch_bytes(pq16_shape s, bool consume) noexcept {
@@ -953,7 +985,7 @@ size_t pq16_team_scratch_bytes(pq16_shape s, size_t an, size_t bn, unsigned widt
 
 size_t pq16_mt_check_bytes(pq16_shape s, size_t an, size_t bn) noexcept {
     return pq16_scratch_bytes(s, an, bn) + pq16_team_scratch_bytes(s, an, bn, 8) + pq16::mt_rows_bytes(s.nfull, s.branch, 2) +
-           8 * std::max(an + bn, pq16_ring_limbs(s)) + 16 * size_t(s.nfull) + 1024;
+           8 * sbn4::algo::max(an + bn, pq16_ring_limbs(s)) + 16 * size_t(s.nfull) + 1024;
 }
 
 unsigned pq16_mt_check(limb *r, const limb *a, size_t an, const limb *b, size_t bn, const pq16::Tables &t,

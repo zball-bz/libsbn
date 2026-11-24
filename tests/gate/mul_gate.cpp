@@ -16,6 +16,7 @@
 #include "region/region.hpp"
 #include "support/gate.hpp"
 #include "support/oracle.hpp"
+#include <algorithm>
 #include <cstring>
 #include <sys/mman.h>
 #include <vector>

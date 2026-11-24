@@ -212,7 +212,7 @@ inline const unbal_entry *unbal_band(const unbal_table &t, uint64_t an, uint64_t
 // by bn the frontier: per band of capacity (below 2 bn, 2-4, 4-8, 8 bn and more) the shape of the least cost per limb
 // A / capacity, best first (the first: the tangent to the lower hull of (ring, A)); by a chunk's total the cheapest shape holding it at every split; and the serial route by
 // the total's cost by total (a line per interval). A serial unbalanced product with bn in [bn_lo, bn_hi] runs the
-// cheapest of these chunks against the route by the total (plan/mul.cpp blocked_plan); other shapes by tuning::unbal.
+// cheapest of these chunks against the route by the total (mul_route.inc blocked_plan); other shapes by tuning::unbal.
 struct blocked_shape_cost {
     uint32_t apply_ns, forward_ns;   // 0 0: not measured (never planned)
 };
@@ -265,7 +265,7 @@ struct blocked_costs {
 // the blocked loop on that many ranks with whole chunks per rank (a round: one chunk on every rank at once, measured at
 // one and two rounds; rest: the tables, b's spectrum, the tops' sums); by a chunk's total the cheapest shape holding it;
 // the route by the total at that width by total. A team product with bn in the serial planner's [bn_lo, bn_hi] runs
-// the cheapest rounds against it (plan/mul.cpp blocked_team_plan); NTT48 and u52 chunks on a team, and each chunk's
+// the cheapest rounds against it (mul_route.inc blocked_team_plan); NTT48 and u52 chunks on a team, and each chunk's
 // product on the team, by tuning::unbal_w (bench/runs/2026-10-28_more: priced from the tuner's loop, the products on the
 // team lost 13 of 16 kladder points they changed at W8 by up to 1.25x; the width-16 class lost 2-23 % per band).
 struct blocked_team_cost {

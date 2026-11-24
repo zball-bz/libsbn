@@ -8,7 +8,7 @@
 #include "nt/buckets.hpp"
 #include "nt/word.hpp"
 #include "nt/backend.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cstring>
 
 namespace sbn4::nt {
@@ -102,18 +102,18 @@ geometry layout(uint64_t sqrt_b, uint64_t span) noexcept {
     // (lower bound 48 .. 256 KiB at [0, 2 10^6 .. 10^10)): 80 - 120 KiB, the small primes' chunks equal (a short last
     // chunk costs a kernel call per small prime)
     constexpr uint64_t l1 = 48 << 10, l2 = 1 << 20;
-    const uint64_t want = std::max<uint64_t>(align64(span / 30 + 2), 64);
-    g.bytes = std::min<uint64_t>(want, std::min(l2, std::max<uint64_t>(80 << 10, align64(2 * sqrt_b))));
+    const uint64_t want = sbn4::algo::max<uint64_t>(align64(span / 30 + 2), 64);
+    g.bytes = sbn4::algo::min<uint64_t>(want, sbn4::algo::min(l2, sbn4::algo::max<uint64_t>(80 << 10, align64(2 * sqrt_b))));
     // the small primes: up to L1 / 12 per chunk of at most 40 KiB (measured 2026-11-02 over 24..64 KiB x L1 / 3 ..
     // L1 / 24 at [0, 10^8 .. 10^10): the kernel's exits mispredict once per prime and chunk, so few small primes,
     // long chunks)
     g.chunk = align64(ceil_div(g.bytes, ceil_div(g.bytes, 40 << 10)));   // equal chunks of at most 40 KiB
-    g.max_small = std::min<uint64_t>(sqrt_b, l1 / 12);
-    g.max_medium = std::min<uint64_t>(sqrt_b, 3 * g.bytes);           // FACTOR_ERATMEDIUM 3 of the segment
+    g.max_small = sbn4::algo::min<uint64_t>(sqrt_b, l1 / 12);
+    g.max_medium = sbn4::algo::min<uint64_t>(sqrt_b, 3 * g.bytes);           // FACTOR_ERATMEDIUM 3 of the segment
     if (sqrt_b > g.max_medium) {
-        g.bytes = std::max<uint64_t>(64, pow2_at_least(g.bytes) >> (pow2_at_least(g.bytes) > g.bytes ? 1 : 0));
+        g.bytes = sbn4::algo::max<uint64_t>(64, pow2_at_least(g.bytes) >> (pow2_at_least(g.bytes) > g.bytes ? 1 : 0));
         g.chunk = align64(ceil_div(g.bytes, ceil_div(g.bytes, 40 << 10)));
-        g.max_medium = std::min<uint64_t>(sqrt_b, 3 * g.bytes);
+        g.max_medium = sbn4::algo::min<uint64_t>(sqrt_b, 3 * g.bytes);
     }
     g.nsmall = prime_count_upper(g.max_small);
     if (sqrt_b > g.max_small)   // every medium entry, plus a partial block per case in the lists filled and emptied
@@ -182,7 +182,7 @@ struct erat {
     // p > 1.7e9): its product wraps below start, and such a multiple, past the range, goes to the sink like the others
     // past stop (docs/proofs/exact-integer.md#sieve; primes_gate's extended windows at the range's end).
     [[gnu::always_inline]] void add(uint64_t p) noexcept {
-        const uint64_t start = std::max(p * p, low + 7);
+        const uint64_t start = sbn4::algo::max(p * p, low + 7);
         const uint64_t m = (start - 1) / p + 1;   // the first multiplier: one division (start >= 7)
         if (p > max_medium) {
             // big: in a window high up about half fall past the range, so the range test is a select (the sink)
@@ -204,7 +204,7 @@ struct erat {
     }
     void cross_segment(uint64_t n) noexcept {   // the current segment's first n bytes
         for (uint64_t c0 = 0; c0 < n; c0 += chunk) {
-            const uint64_t cn = std::min(chunk, n - c0);
+            const uint64_t cn = sbn4::algo::min(chunk, n - c0);
             presieve(sieve + c0, cn, low + 30 * c0);
             for (uint64_t k = 0; k < nsmall; ++k) {
                 auto &e = small[k];
@@ -218,7 +218,7 @@ struct erat {
             // the lists by case, emptied into new ones by the case each prime leaves the segment at
             big_entry *heads[64];
             std::memcpy(heads, medium, sizeof heads);
-            std::fill(medium, medium + 64, nullptr);
+            sbn4::algo::fill(medium, medium + 64, nullptr);
             for (unsigned k = 0; k < 64; ++k)
                 detail::drain_list<medium_block_bytes>(heads[k], medium_free, [&](const big_entry &e) {
                     size_t i = e.iw >> 6;
@@ -255,9 +255,9 @@ struct source {
     uint64_t ntiny = 0, next_tiny = 0;
     void segment() noexcept {
         if (e.low >= e.stop) { done = true; return; }
-        const uint64_t high = std::min<uint64_t>(e.stop, e.low + 30 * e.bytes + 2);
+        const uint64_t high = sbn4::algo::min<uint64_t>(e.stop, e.low + 30 * e.bytes + 2);
         while (next_tiny < ntiny && uint64_t(tiny[next_tiny]) * tiny[next_tiny] < high) e.add(tiny[next_tiny++]);
-        const uint64_t n = std::min<uint64_t>(e.bytes, (high - e.low) / 30 + 1);
+        const uint64_t n = sbn4::algo::min<uint64_t>(e.bytes, (high - e.low) / 30 + 1);
         e.cross_segment(n);
         mask(n);
         nwords = ceil_div(n, 8);
@@ -321,7 +321,7 @@ uint64_t sieve_range(const prime_sieve_plan &p, uint8_t *mem, uint64_t from, uin
     erat E;
     E.bytes = g.bytes, E.chunk = g.chunk, E.max_small = g.max_small, E.max_medium = g.max_medium;
     E.log2_bytes = log2_of(pow2_at_least(g.bytes));
-    const uint64_t first = std::max<uint64_t>(from, 7);
+    const uint64_t first = sbn4::algo::max<uint64_t>(from, 7);
     E.low = first >= 7 ? (first - 7) / 30 * 30 : 0;
     E.stop = to;
     E.sieve = static_cast<uint8_t *>(f.take(align64(g.bytes) + 64, 64));
@@ -354,7 +354,7 @@ uint64_t sieve_range(const prime_sieve_plan &p, uint8_t *mem, uint64_t from, uin
                 if (q >= first_sieving_prime) S.tiny[S.ntiny++] = uint32_t(q);
                 for (uint64_t x = q * q; x <= tmax; x += 2 * q) odd[(x / 2) / 8] |= uint8_t(1u << ((x / 2) % 8));
             }
-        S.e.bytes = g.src_bytes, S.e.chunk = std::min<uint64_t>(32 << 10, g.src_bytes);
+        S.e.bytes = g.src_bytes, S.e.chunk = sbn4::algo::min<uint64_t>(32 << 10, g.src_bytes);
         S.e.max_small = UINT64_MAX, S.e.max_medium = UINT64_MAX;
         S.e.low = (first_sieving_prime - 7) / 30 * 30;
         S.e.stop = sqrt_to + 1;
@@ -366,7 +366,7 @@ uint64_t sieve_range(const prime_sieve_plan &p, uint8_t *mem, uint64_t from, uin
     uint64_t pn = 0, pk = 0;   // pbuf[pk .. pn): the decoded sieving primes not added yet
     uint64_t total = 0;
     while (E.low < to) {
-        const uint64_t high = std::min<uint64_t>(to, E.low + 30 * E.bytes + 2);
+        const uint64_t high = sbn4::algo::min<uint64_t>(to, E.low + 30 * E.bytes + 2);
         if (high - 1 < E.low + 7) break;   // only low .. low + 6 left: none coprime to 30 (low + 1 sits in the last byte)
         for (;;) {   // the sieving primes p with p^2 < high (p < 2^32: p^2 fits)
             while (pk < pn && uint64_t(pbuf[pk]) * pbuf[pk] < high) E.add(pbuf[pk++]);
@@ -374,7 +374,7 @@ uint64_t sieve_range(const prime_sieve_plan &p, uint8_t *mem, uint64_t from, uin
             pn = S.fill(pbuf, g.src_buffer), pk = 0;
             if (!pn) break;
         }
-        const uint64_t n = std::min<uint64_t>(E.bytes, (high - 1 - E.low - 7) / 30 + 1);
+        const uint64_t n = sbn4::algo::min<uint64_t>(E.bytes, (high - 1 - E.low - 7) / 30 + 1);
         E.cross_segment(n);
         if (out) {
             // generation: clear the edges and the bytes past n to the next word, then decode a word at a time (bit b
@@ -436,15 +436,15 @@ status prime_sieve_query(uint64_t a, uint64_t b, const prime_limits &lim, prime_
         s.value = spec::limit_prime_sieve_end.id;
         return s;
     }
-    p.a = a, p.b = std::max(a, b);
+    p.a = a, p.b = sbn4::algo::max(a, b);
     p.sqrt_b = p.b > 1 ? isqrt(p.b - 1) : 0;
     const geometry g = layout(p.sqrt_b, p.b - p.a);
     p.segment_bytes = g.bytes, p.chunk_bytes = g.chunk, p.max_small = g.max_small, p.max_medium = g.max_medium;
     p.ring_slots = g.ring_slots, p.pool_blocks = g.pool_blocks;
     p.rank_bytes = align64(g.frame);
     const uint64_t span = p.b - p.a, per_rank_min = uint64_t(1) << 22;   // a rank: a few segments at least
-    unsigned w = std::max(1u, std::min(lim.threads, 64u));
-    if (span / per_rank_min < w) w = unsigned(std::max<uint64_t>(1, span / per_rank_min));
+    unsigned w = sbn4::algo::max(1u, sbn4::algo::min(lim.threads, 64u));
+    if (span / per_rank_min < w) w = unsigned(sbn4::algo::max<uint64_t>(1, span / per_rank_min));
     // the budget ladder (contract 05): this width, then fewer ranks, the widest whose frame fits
     if (lim.memory_bytes && p.rank_bytes * w + 64 > lim.memory_bytes) {
         if (p.rank_bytes + 64 > lim.memory_bytes) {
@@ -455,7 +455,7 @@ status prime_sieve_query(uint64_t a, uint64_t b, const prime_limits &lim, prime_
             s.limit = lim.memory_bytes;
             return s;
         }
-        w = unsigned(std::min<uint64_t>(w - 1, (lim.memory_bytes - 64) / p.rank_bytes));
+        w = unsigned(sbn4::algo::min<uint64_t>(w - 1, (lim.memory_bytes - 64) / p.rank_bytes));
     }
     p.width = w;
     p.frame_bytes = p.rank_bytes * w + 64;
@@ -468,8 +468,8 @@ uint64_t prime_sieve_count(const prime_sieve_plan &p, const exec &e) noexcept {
     if (p.b <= first_sieving_prime - 4) return total;
     frame_scope scope(e.stack);
     uint8_t *base = static_cast<uint8_t *>(e.stack.take(p.rank_bytes * p.width, 64));
-    const unsigned width = std::min<unsigned>(p.width, e.team.t ? e.team.width : 1);
-    const uint64_t lo = std::max<uint64_t>(p.a, 7);
+    const unsigned width = sbn4::algo::min<unsigned>(p.width, e.team.t ? e.team.width : 1);
+    const uint64_t lo = sbn4::algo::max<uint64_t>(p.a, 7);
     if (lo >= p.b) return total;
     if (width <= 1) {
         uint64_t written = 0;
@@ -486,12 +486,12 @@ uint64_t prime_sieve_count(const prime_sieve_plan &p, const exec &e) noexcept {
 uint64_t prime_sieve_generate(const prime_sieve_plan &p, const exec &e, uint64_t *out, uint64_t cap) noexcept {
     uint64_t written = 0;
     // the small primes come first: those below 7 and the pre-sieved ones lie below every sieved number >= 167
-    const uint64_t below = std::min<uint64_t>(p.b, first_sieving_prime);
+    const uint64_t below = sbn4::algo::min<uint64_t>(p.b, first_sieving_prime);
     small_in(p.a, below, out, cap, written);
     if (p.b <= first_sieving_prime) return written;
     frame_scope scope(e.stack);
     uint8_t *base = static_cast<uint8_t *>(e.stack.take(p.rank_bytes, 64));
-    const uint64_t lo = std::max<uint64_t>(p.a, first_sieving_prime);
+    const uint64_t lo = sbn4::algo::max<uint64_t>(p.a, first_sieving_prime);
     sieve_range(p, base, lo, p.b, out, cap, written);
     return written;
 }

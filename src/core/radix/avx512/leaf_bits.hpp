@@ -4,7 +4,7 @@
 #include "core/radix/geometry.hpp"
 #include "common/check.hpp"
 #include <immintrin.h>
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cstring>
 namespace sbn4::core::radix::bit_detail {
 struct alignas(64) Maps {uint8_t compress[64],expand[64],shifts[64];};
@@ -48,7 +48,7 @@ template<unsigned S>void emit(uint8_t *out,size_t count,const uint64_t *a,size_t
         }
         const auto chunks=_mm512_permutexvar_epi8(expand,packed);
         const auto digits=_mm512_and_si512(_mm512_multishift_epi64_epi8(shifts,chunks),mask);
-        _mm512_mask_storeu_epi8(out+done,byte_mask(unsigned(std::min<size_t>(64,count-done))),
+        _mm512_mask_storeu_epi8(out+done,byte_mask(unsigned(sbn4::algo::min<size_t>(64,count-done))),
                               _mm512_permutexvar_epi8(digits,encode));
     }
 }
@@ -68,7 +68,7 @@ template<unsigned S>void parse(uint64_t *out,size_t words,size_t begin,size_t en
         else if(start>=int64_t(count)||start+64<=0)d=_mm512_setzero_si512();
         else{
             alignas(64) uint8_t raw[64]{};
-            const unsigned first=unsigned(std::max<int64_t>(0,-start)),last=unsigned(std::min<int64_t>(64,int64_t(count)-start));
+            const unsigned first=unsigned(sbn4::algo::max<int64_t>(0,-start)),last=unsigned(sbn4::algo::min<int64_t>(64,int64_t(count)-start));
             std::memcpy(raw+first,text+size_t(start+first),last-first);
             d=_mm512_maskz_mov_epi8(byte_mask(last)^byte_mask(first),decode(_mm512_load_si512(raw)));
         }
@@ -80,7 +80,7 @@ template<unsigned S>void parse(uint64_t *out,size_t words,size_t begin,size_t en
             packed=_mm512_or_si512(_mm512_srlv_epi64(packed,_mm512_set1_epi64(shift)),
                 _mm512_sllv_epi64(_mm512_permutexvar_epi64(next,packed),_mm512_set1_epi64(64-shift)));
         }
-        const size_t at=block*S,n=std::min<size_t>(S,words-at);
+        const size_t at=block*S,n=sbn4::algo::min<size_t>(S,words-at);
         _mm512_mask_storeu_epi64(out+at,__mmask8((1u<<n)-1),packed);
     }
 }
@@ -88,7 +88,7 @@ template<unsigned S>void parse(uint64_t *out,size_t words,size_t begin,size_t en
 namespace sbn4::core::radix {
 size_t validate_digits(const uint8_t *p,size_t n,unsigned base,const uint8_t *table) noexcept {
     const bit_detail::Decode decode(table);const auto top=_mm512_set1_epi8(char(base-1));
-    for(size_t j=0;j<n;j+=64){const auto live=bit_detail::byte_mask(unsigned(std::min<size_t>(64,n-j)));
+    for(size_t j=0;j<n;j+=64){const auto live=bit_detail::byte_mask(unsigned(sbn4::algo::min<size_t>(64,n-j)));
         const auto v=decode(_mm512_maskz_loadu_epi8(live,p+j));
         const uint64_t bad=live&_mm512_cmpgt_epu8_mask(v,top);
         if(bad)return j+unsigned(__builtin_ctzll(bad));

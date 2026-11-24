@@ -7,7 +7,7 @@
 #include "plan/fold.hpp"
 #include "plan/ntt48.hpp"
 #include "team/team.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cstring>
 
 namespace sbn4::plan {
@@ -50,17 +50,57 @@ void set_error(mulmid_plan &p, mulmid_tier t, size_t bn) noexcept {
 
 // The width class of a middle product of key k with `threads` ranks: none below team_min_total, else the widest of
 // mulmid_widths within threads (its PQ16 rings on at most 8: the product's split widths).
+constexpr unsigned mid_threads(unsigned threads) noexcept {
+    return threads < 1 ? 1 : threads >= 16 ? 16 : threads;
+}
 constexpr unsigned mid_width(uint64_t k, unsigned threads) noexcept {
     return k < team_min_total || threads < 2 ? 1 : threads >= 16 ? 16 : threads >= 8 ? 8 : threads >= 4 ? 4 : 2;
 }
 constexpr unsigned pq16_width(unsigned w) noexcept { return w > 8 ? 8 : w; }
+
+// Non-power-of-two routing for NTT48 middle and ring tiers:
+// - Bailey uses all rule_threads (already capped at <= 16 by mid_threads to avoid SMT regressions on 16C/32T),
+//   except W9..15 stay on W8 until an >= 1M so fill-first 8+k ladders (including fp_inv/div/sqrt) never regress
+//   below 1M from cross-CCD traffic between 1-CCD steps.
+// - Dual-CCD widths (W9..16) keep the table's Flat W8 / Bailey split; direct callers requesting width >= 2 * np
+//   still use DualFlatTeamRun.
+// - Single-CCD non-po2 widths (W3, W5..7) match prime count to width up to an <= 400000 and promote to Bailey above.
+// - Stored-spectrum plans (for_spectrum) keep the table's Flat/Bailey split without non-po2 Bailey promotion.
+mid_route ntt48_mid_route(size_t an, mulmid_tier tier, unsigned np, unsigned e_width, unsigned w,
+                          unsigned rule_threads, bool for_spectrum) noexcept {
+    if (w <= 1 || rule_threads <= 1) return {tier, {}, np, e_width ? e_width : 1u};
+    if (tier == mulmid_tier::ntt48_middle_bailey) {
+        const unsigned bw = (rule_threads >= 9 && rule_threads < 16 && an < 1048576) ? w : rule_threads;
+        return {tier, {}, np, e_width ? e_width : bw};
+    }
+    if (for_spectrum) {
+        if (rule_threads >= 5 && rule_threads <= 7 && an <= 400000) return {tier, {}, rule_threads, rule_threads};
+        if (rule_threads == 3 && an <= 400000) return {tier, {}, 6u, 3u};
+        return {tier, {}, np, e_width ? e_width : w};
+    }
+    if (tier == mulmid_tier::ntt48_middle) {
+        if (rule_threads >= 5 && rule_threads <= 7) {
+            if (an <= 400000) return {tier, {}, rule_threads, rule_threads};
+            return {mulmid_tier::ntt48_middle_bailey, {}, np, rule_threads};
+        }
+        if (rule_threads == 3) {
+            if (an <= 400000) return {tier, {}, 6u, 3u};
+            return {mulmid_tier::ntt48_middle_bailey, {}, np, 3u};
+        }
+        return {tier, {}, np, e_width ? e_width : w};
+    }
+    // ntt48_ring
+    if (rule_threads >= 5 && rule_threads <= 7 && an <= 400000) return {tier, {}, rule_threads, rule_threads};
+    if (rule_threads == 3 && an <= 400000) return {tier, {}, 6u, 3u};
+    return {tier, {}, np, e_width ? e_width : w};
+}
 
 // The route under a rule (an >= bn): the window's transform is about an limbs, so the width rule and the table take
 // k = an + 1 (= len + bn).
 // How many intervals past the key route_rule looks for an entry that runs a shape the key's does not.
 constexpr size_t mid_probe_max = 8;
 
-mid_route route_rule(size_t an, size_t bn, const mul_rule &rule) noexcept {
+mid_route route_rule(size_t an, size_t bn, const mul_rule &rule, bool for_spectrum = false) noexcept {
     const tuning &tu = *rule.tu;
     const size_t len = an - bn + 1;
     const uint64_t k = uint64_t(an) + 1;
@@ -92,10 +132,12 @@ mid_route route_rule(size_t an, size_t bn, const mul_rule &rule) noexcept {
             case mulmid_tune_tier::pq16_fold:
                 if (mulmid_pq16_fold_runs(mulmid_shape(f), an, bn)) return ring(mulmid_tier::pq16_fold, mulmid_shape(f));
                 break;
-            case mulmid_tune_tier::ntt48_ring: return {mulmid_tier::ntt48_ring, {}, f.np, f.width ? f.width : w};
-            case mulmid_tune_tier::ntt48_middle: return {mulmid_tier::ntt48_middle, {}, f.np, f.width ? f.width : w};
+            case mulmid_tune_tier::ntt48_ring:
+                return ntt48_mid_route(an, mulmid_tier::ntt48_ring, f.np, f.width, w, rule.threads, for_spectrum);
+            case mulmid_tune_tier::ntt48_middle:
+                return ntt48_mid_route(an, mulmid_tier::ntt48_middle, f.np, f.width, w, rule.threads, for_spectrum);
             case mulmid_tune_tier::ntt48_middle_bailey:
-                return {mulmid_tier::ntt48_middle_bailey, {}, f.np, f.width ? f.width : w};
+                return ntt48_mid_route(an, mulmid_tier::ntt48_middle_bailey, f.np, f.width, w, rule.threads, for_spectrum);
             default: return full;
             }
         }
@@ -118,11 +160,11 @@ mid_route route_rule(size_t an, size_t bn, const mul_rule &rule) noexcept {
         return ring(mulmid_tier::pq16_fold, s);
     }
     case mulmid_tune_tier::ntt48_ring:   // on the rule's width or the entry's narrower one (whole primes per rank)
-        return {mulmid_tier::ntt48_ring, {}, e.np, e.width ? e.width : w};
+        return ntt48_mid_route(an, mulmid_tier::ntt48_ring, e.np, e.width, w, rule.threads, for_spectrum);
     case mulmid_tune_tier::ntt48_middle:   // likewise
-        return {mulmid_tier::ntt48_middle, {}, e.np, e.width ? e.width : w};
+        return ntt48_mid_route(an, mulmid_tier::ntt48_middle, e.np, e.width, w, rule.threads, for_spectrum);
     case mulmid_tune_tier::ntt48_middle_bailey:   // on Bailey's layout (on a team: rows, tile and transposed rows by items)
-        return {mulmid_tier::ntt48_middle_bailey, {}, e.np, e.width ? e.width : w};
+        return ntt48_mid_route(an, mulmid_tier::ntt48_middle_bailey, e.np, e.width, w, rule.threads, for_spectrum);
     case mulmid_tune_tier::full:
         // Past the table's last measured key (the tuner's range, 2^23): its open end said the full product, 1.47-1.55
         // M(n) at the fp ladders' (2n + 3) x n from n 6.5M to 26M (one rank and 16), Bailey's middle 1.02-1.06 M(n)
@@ -132,7 +174,7 @@ mid_route route_rule(size_t an, size_t bn, const mul_rule &rule) noexcept {
         if (r->key.count >= 2 && &e == r->key.data + (r->key.count - 1) && k > r->key.key[r->key.count - 2]) {
             const mulmid_tune_tier last = mulmid_tune_tier(r->key.data[r->key.count - 2].tier);
             if (last == mulmid_tune_tier::ntt48_middle || last == mulmid_tune_tier::ntt48_middle_bailey)
-                return {mulmid_tier::ntt48_middle_bailey, {}, w > 1 ? 10u : 9u, w};
+                return {mulmid_tier::ntt48_middle_bailey, {}, w > 1 ? 10u : 9u, w > 1 ? rule.threads : 1u};
         }
         break;
     }
@@ -185,7 +227,6 @@ void pq16_run(const exec &e, limb *r, const limb *a, size_t an, const limb *b, s
     frame_scope scope(e.stack);
     frame tables(e.stack.take(tb, 128), tb);
     const auto *t = core::pq16_prepare(tables, s);
-    SBN4_FRAME_RETIRED(tables);
     void *w = e.stack.take(sb, 64);
     limb *R = core::pq16_cyclic_out_in_scratch(s, w);   // the ring's result in its dead second spectrum
     SBN4_INVARIANT(!R == !ring_in_scratch(s), "mulmid: the ring's place as quoted");
@@ -220,7 +261,6 @@ void pq16_ring_product(void *ctx, const exec &e, limb *V, const limb *x) noexcep
     const size_t c = core::pq16_ring_limbs(q.s);
     frame tables(e.stack.take(q.tb, 128), q.tb);
     const auto *t = core::pq16_prepare(tables, q.s);
-    SBN4_FRAME_RETIRED(tables);
     void *w = e.stack.take(q.sb, 64);
     if (q.width <= 1 || !core::mul_pq16_cyclic_team(V, x, c, q.b, q.bn, *t, w, q.sb, team_part(e.team, 0, q.width)))
         core::mul_pq16_cyclic(V, x, c, q.b, q.bn, *t, w, q.sb);
@@ -250,7 +290,6 @@ void ntt48_run(const exec &e, const ntt48_plan &p, limb *r, const limb *a, const
     frame_scope scope(e.stack);
     frame tables(e.stack.take(p.table_bytes, 64), p.table_bytes);
     const void *h = ntt48_prepare(p, tables, e.team);
-    SBN4_FRAME_RETIRED(tables);
     void *work = e.stack.take(p.work_bytes, p.work_alignment < 64 ? 64 : p.work_alignment);
     limb *R = spare ? spare : e.stack.take<limb>(ntt48_ring_limbs(p));   // 64-byte aligned, as the L tier writes
     ntt48_execute(p, h, R, a, b, work, e.team);
@@ -265,7 +304,6 @@ void ntt48_middle_run(const exec &e, const ntt48_plan &p, limb *r, const limb *a
     frame_scope scope(e.stack);
     frame tables(e.stack.take(p.table_bytes, 64), p.table_bytes);
     const void *h = ntt48_prepare(p, tables, e.team);
-    SBN4_FRAME_RETIRED(tables);
     void *work = e.stack.take(p.work_bytes, p.work_alignment < 64 ? 64 : p.work_alignment);
     ntt48_execute(p, h, r, a, b, work, e.team);
 }
@@ -381,7 +419,7 @@ template <class Route> status query_by(size_t an, size_t bn, const mul_limits &l
     p = mulmid_plan{};
     p.product.an = an;
     p.product.bn = bn;
-    const unsigned cap = limits.threads >= 16 ? 16 : limits.threads < 1 ? 1 : limits.threads;
+    const unsigned cap = mid_threads(limits.threads);
     const struct {
         unsigned threads;
         bool lean;
@@ -401,6 +439,11 @@ template <class Route> status query_by(size_t an, size_t bn, const mul_limits &l
         }
         if (place(an, bn, rt, rule, limits.memory_bytes, p, need, spare_room)) return ok_status();
         smallest = need < smallest ? need : smallest;
+    }
+    if (!forced && limits.memory_bytes) {
+        const status fs = full_query(an, bn, limits, p, tu);
+        if (fs.ok()) return ok_status();
+        if (fs.c == code::insufficient && fs.needed < smallest) smallest = fs.needed;
     }
     status s;
     s.c = code::insufficient;
@@ -486,6 +529,27 @@ status mulmid_query(size_t an, size_t bn, const mul_limits &limits, mulmid_plan 
     return query_by(an, bn, limits, p, tu, [&](const mul_rule &rule) { return route_rule(an, bn, rule); }, false, spare_room);
 }
 
+mulmid_spec_route mulmid_route_spec(size_t an, size_t bn, unsigned threads, const tuning &tu) noexcept {
+    SBN4_REQUIRE(an >= bn && bn >= 1, "mulmid operands an >= bn >= 1");
+    const unsigned cap = mid_threads(threads);
+    const mul_rule rule{&tu, cap, false};
+    const mid_route rt = route_rule(an, bn, rule, true);
+    if (rt.tier == mulmid_tier::pq16_ring) return {rt.tier, rt.shape, 0, rt.width};
+    if (rt.tier == mulmid_tier::pq16_fold) {
+        const unsigned max_pq = cap > 8 ? 8u : cap;
+        if (cap <= 1 || rt.width >= max_pq) return {rt.tier, rt.shape, 0, rt.width};
+        const uint64_t sb = ring_scratch(rt.shape, rt.width, false);
+        return {rt.tier, rt.shape, 0, fold_need(an, bn, rt.shape, rt.width, sb, rule, false).width};
+    }
+    if (rt.tier == mulmid_tier::ntt48_middle || rt.tier == mulmid_tier::ntt48_middle_bailey) {
+        ntt48_plan q;
+        if (ntt48_query_middle(an, bn, rt.np, q, rt.width, rt.tier == mulmid_tier::ntt48_middle_bailey).ok())
+            return {rt.tier, {}, q.np, q.width > 1 ? unsigned(q.width) : 1u};
+        return {mulmid_tier::full, {}, 0, 1};
+    }
+    return {rt.tier, {}, 0, 1};
+}
+
 status mulmid_query_method(size_t an, size_t bn, const mulmid_method &m, const mul_limits &limits, mulmid_plan &p,
                            const tuning &tu) noexcept {
     SBN4_COUNT_QUERY_KEY(mulmid, 2, an, bn, unsigned(m.tier), m.shape.nfull, m.shape.branch, m.shape.radix, unsigned(m.shape.recipe), m.shape.bits, m.shape.balanced, m.np, limits.memory_bytes, limits.threads, &tu);
@@ -514,7 +578,7 @@ status mulmid_query_method(size_t an, size_t bn, const mulmid_method &m, const m
             return mid_route{m.tier, m.shape, 0, pw > 1 && core::pq16_team_splits(m.shape, pw) ? pw : 1u};
         const bool ntt = m.tier == mulmid_tier::ntt48_ring || m.tier == mulmid_tier::ntt48_middle ||
                          m.tier == mulmid_tier::ntt48_middle_bailey;
-        return mid_route{m.tier, m.shape, m.np, ntt ? w : 1u};
+        return mid_route{m.tier, m.shape, m.np, ntt && k >= team_min_total ? rule.threads : 1u};
     }, true);
 }
 
@@ -565,7 +629,7 @@ status mulmid_fresh(const exec &e, limb *r, const limb *a, size_t an, const limb
     // Below every route's first key the route is the S tier (route_rule, small_tier; no team below team_min_total):
     // its kernels, no rule.
     const mulmid_route &sr = tu.mulmid;
-    if (an < mulmid_first_key_min - 1 || (sr.key.count && uint64_t(an) + 1 < std::min<uint64_t>(sr.first_key, team_min_total))) {
+    if (an < mulmid_first_key_min - 1 || (sr.key.count && uint64_t(an) + 1 < sbn4::algo::min<uint64_t>(sr.first_key, team_min_total))) {
         if (small_tier(an, bn, basecase_bound(tu)) == mulmid_tier::u52) core::mulmid_u52(r, a, an, b, bn);
         else core::mulmid_basecase(r, a, an, b, bn);
         return ok_status();
@@ -573,7 +637,7 @@ status mulmid_fresh(const exec &e, limb *r, const limb *a, size_t an, const limb
     const uint64_t room = e.stack.room(1);
     const unsigned threads = e.team.t ? e.team.width : 1;
     // mulmid_query's first step, run where it fits: the same route and quote, no plan value.
-    const mul_rule rule{&tu, threads >= 16 ? 16 : threads, false};
+    const mul_rule rule{&tu, mid_threads(threads), false};
     const mid_route rt = route_rule(an, bn, rule);
     switch (rt.tier) {
     case mulmid_tier::basecase:

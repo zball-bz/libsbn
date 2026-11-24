@@ -18,6 +18,7 @@
 #include "plan/slot.hpp"
 #include "series/exp_basis.hpp"
 #include "support/log_checks.hpp"
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 

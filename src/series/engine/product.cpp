@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Products at slots: the operands' rooms, the envelope's grid, a product's site and its slot, the product itself.
+#include "common/algo.hpp"
 #include "series/engine/internal.hpp"
 
 namespace sbn4::series::engine {
@@ -28,6 +29,7 @@ unsigned grid_first(uint64_t x) noexcept {   // the least k with grid_point(k) >
     return k;
 }
 plan::mul_need sample_need(const ctx &c, unsigned ka, unsigned kb) noexcept {
+    if (ka < kb) std::swap(ka, kb);   // mul_need_of is symmetric in (an, bn)
     const uint32_t key = (uint32_t(c.rule.loaded) << 26 | uint32_t(c.rule.threads) << 18 | uint32_t(ka) << 9 | uint32_t(kb)) + 1;
     const unsigned i = (key * 2654435761u) >> 22;
     if (c.cache && c.cache->key[i] == key) {
@@ -45,9 +47,11 @@ plan::slot site(const ctx &c, uint64_t an, uint64_t bn) noexcept {
     s.an = an, s.bn = bn;
     if (!an || !bn) return s;
     s.need = plan::mul_need_of(an, bn, false, c.rule);
+    if (c.rule.threads > 1) s.need.stack = sbn4::algo::max<uint64_t>(s.need.stack, plan::mul_worker_stack_max());
     if (c.e || an + bn < plan::slot_envelope_min || an < 2 || bn < 2) return s;
+    const bool sym = an == bn;
     for (unsigned ka = grid_first(an); grid_point(ka) <= an; ++ka)
-        for (unsigned kb = grid_first(bn); grid_point(kb) <= bn; ++kb)
+        for (unsigned kb = grid_first(bn); grid_point(kb) <= bn && (!sym || kb <= ka); ++kb)
             s.need = plan::max_need(s.need, sample_need(c, ka, kb));
     return s;
 }
@@ -67,7 +71,7 @@ void product(ctx &c, value &dst, uint64_t dst_room, const value &x, const value 
     const uint64_t padded = uint64_t(s.an) + s.bn;
     if (!c.e) {
         c.need_scratch(plan::slot_room_bytes(s) + (dst_room < padded ? align64(padded * 8) : 0));
-        c.stack = std::max(c.stack, s.need.stack);
+        c.stack = sbn4::algo::max(c.stack, s.need.stack);
         dst.n = x.n + y.n;
         return;
     }
@@ -83,7 +87,8 @@ void product(ctx &c, value &dst, uint64_t dst_room, const value &x, const value 
         const auto mk = c.save();
         limb *t = c.take(padded);
         plan::slot_product_in_rooms(*c.e, t, x.p, x.n, y.p, y.n, s, c.rule);
-        std::memcpy(dst.p, t, (x.n + y.n) * 8);
+        if (x.n + y.n >= exec_copy_min) exec_copy(*c.e, dst.p, t, x.n + y.n);
+        else std::memcpy(dst.p, t, (x.n + y.n) * 8);
         c.restore(mk);
     }
     dst.n = x.n + y.n, dst.e2 = x.e2 + y.e2, dst.neg = x.neg ^ y.neg;

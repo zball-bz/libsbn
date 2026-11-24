@@ -3,7 +3,7 @@
 #include "plan/radix_powers.hpp"
 #include "core/radix/word_base.hpp"
 #include "core/word.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <array>
 #include <cstring>
 
@@ -47,7 +47,7 @@ size_t cap(const cr::base_info &b, uint64_t m) noexcept { return cr::power_limbs
 // r = seed m (1 or 2) at its capacity.
 void seed_into(limb *r, const cr::base_info &b, uint64_t m) noexcept {
     const size_t c = cap(b, m);
-    std::memcpy(r, seeds[b.odd].p[m - 1], std::min<size_t>(c, 12) * sizeof(limb));
+    std::memcpy(r, seeds[b.odd].p[m - 1], sbn4::algo::min<size_t>(c, 12) * sizeof(limb));
     if (c > 12) std::memset(r + 12, 0, (c - 12) * sizeof(limb));
 }
 
@@ -58,7 +58,7 @@ size_t small_power(limb *w, unsigned o, unsigned r) noexcept {
     w[0] = 1;
     size_t n = 1;
     while (r) {
-        const unsigned k = std::min(r, wb.digits);
+        const unsigned k = sbn4::algo::min(r, wb.digits);
         limb p = wb.power;
         if (k < wb.digits) {
             p = 1;
@@ -93,10 +93,10 @@ uint64_t radix_power_bytes(const cr::base_info &b, uint64_t m, const mul_rule &r
     uint64_t x = m >> (63 - __builtin_clzll(m) - 1);   // the top two bits: 2 or 3
     uint64_t need = x == 3 ? mul_need_of(cap(b, 2), cap(b, 1), false, rule).frame : 0;
     for (int bit = 62 - __builtin_clzll(m); bit-- > 0;) {
-        need = std::max(need, mul_need_of(cap(b, x), cap(b, x), true, rule).frame);
+        need = sbn4::algo::max(need, mul_need_of(cap(b, x), cap(b, x), true, rule).frame);
         x *= 2;
         if ((m >> bit) & 1) {
-            need = std::max(need, mul_need_of(cap(b, x), cap(b, 1), false, rule).frame);
+            need = sbn4::algo::max(need, mul_need_of(cap(b, x), cap(b, 1), false, rule).frame);
             ++x;
         }
     }
@@ -143,7 +143,7 @@ uint64_t radix_odd_power_bytes(const cr::base_info &b, uint64_t count, const mul
     if (!r) return radix_power_bytes(b, m, rule);
     limb w[6];
     const size_t wl = small_power(w, b.odd, r);
-    return limbs_bytes(cap(b, m)) + std::max(radix_power_bytes(b, m, rule), mul_need_of(cap(b, m), wl, false, rule).frame);
+    return limbs_bytes(cap(b, m)) + sbn4::algo::max(radix_power_bytes(b, m, rule), mul_need_of(cap(b, m), wl, false, rule).frame);
 }
 
 void radix_odd_power(const exec &e, limb *r, const cr::base_info &b, uint64_t count, const mul_rule &rule) noexcept {

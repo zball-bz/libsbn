@@ -8,7 +8,7 @@
 #include "core/div_short.hpp"
 #include "plan/bdiv.hpp"
 #include "plan/fold.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cstring>
 
 namespace sbn4::plan {
@@ -46,7 +46,7 @@ void settle_residue(const exec &e, limb *qc, size_t qcn, limb *Rout, const limb 
                     bool certain, const limb *b, size_t nb) noexcept {
     const size_t L = eng.L;
     if (certain || !(X[L - 1] >> 63)) {
-        const size_t m = std::min(L, nb);
+        const size_t m = sbn4::algo::min(L, nb);
         exec_copy(e, Rout, X, m);
         if (m < nb) exec_zero(e, Rout + m, nb - m);
         return;
@@ -108,7 +108,7 @@ status fp_inv_need(int64_t k, size_t nb, unsigned threads, uint64_t &bytes, cons
 // Blocks above the S kernel's range: the estimate's products on Y's stored spectrum where the (s + 3) x (s + 2)
 // product's route is PQ16 (directly or folded) and its shape runs both blocks' products (the top block's W has s0 + 2
 // limbs).
-void estimate_plan(div_plan &p, size_t s0, const tuning &tu) noexcept {
+void estimate_plan(div_plan &p, size_t s0, const tuning &tu, size_t s0_extra = 0) noexcept {
     const size_t s = size_t(p.s);
     p.yspec = 0;
     p.ysp = spectrum_plan{};
@@ -126,10 +126,12 @@ void estimate_plan(div_plan &p, size_t s0, const tuning &tu) noexcept {
         const mul_tier tier = route_mul(s + 3, s + 2, false, tu, &shape);
         if (tier != mul_tier::pq16 && tier != mul_tier::pq16_fold) return;
     }
-    const spectrum_use uses[2] = {{uint64_t(s + 2), uint64_t(s + 3), spectrum_mode::linear},
-                                  {uint64_t(s0 + 2), uint64_t(s + 3), spectrum_mode::linear}};
+    const spectrum_use uses[3] = {{uint64_t(s + 2), uint64_t(s + 3), spectrum_mode::linear},
+                                  {uint64_t(s0 + 2), uint64_t(s + 3), spectrum_mode::linear},
+                                  {uint64_t(s0_extra + 2), uint64_t(s + 3), spectrum_mode::linear}};
+    const unsigned nuses = (s0_extra && s0_extra != s0 && s0_extra != s) ? 3u : 2u;
     spectrum_plan sp{};
-    if (!spectrum_query_on(shape, uses, 2, sp, tu, width).ok()) return;
+    if (!spectrum_query_on(shape, uses, nuses, sp, tu, width).ok()) return;
     p.yspec = 1;
     p.ysp = sp;
 }
@@ -142,14 +144,14 @@ uint64_t block_count(size_t qn, size_t nb, residue_want want) noexcept {
         if (qn <= nb || (want != residue_want::remainder && 10 * uint64_t(qn) <= 11 * uint64_t(nb))) return 1;
         target = qn <= 2 * nb ? 3 * uint64_t(nb) / 5 : 3 * uint64_t(nb) / 4;
     } else if (nb < div_block_mid) {
-        target = std::max<uint64_t>(nb, div_block_min);
+        target = sbn4::algo::max<uint64_t>(nb, div_block_min);
         if (qn <= 2 * target) return 1;
     } else if (nb < div_ring_min) {
         target = 3 * uint64_t(nb) / 2;
     } else {
         target = qn <= 3 * nb ? uint64_t(nb) / 2 : qn <= 6 * nb ? 2 * uint64_t(nb) / 3 : 3 * uint64_t(nb) / 4;
     }
-    return std::max<uint64_t>(1, (2 * uint64_t(qn) + target) / (2 * target));
+    return sbn4::algo::max<uint64_t>(1, (2 * uint64_t(qn) + target) / (2 * target));
 }
 
 // hensel: a short quotient, a small area or a short divisor's mid-length quotient that the blocks would take (above
@@ -180,9 +182,9 @@ status single_quote(div_plan &p, const tuning &tu, int force, status *beyond) no
     residue_plan_for(p, qn + 1, tu, force);
     const mul_rule rule{&tu, p.threads, false, false, beyond};
     const uint64_t res = limbs_bytes(residue_limbs(p.res)) + limbs_bytes(nb) + residue_hold_bytes(p.res) +
-                         std::max<uint64_t>(residue_prepare_bytes(p.res),
+                         sbn4::algo::max<uint64_t>(residue_prepare_bytes(p.res),
                                             residue_step_bytes(p.res, qn + 1, nb, rule));
-    p.frame_bytes = limbs_bytes(qn + 2) + std::max(fpb, res);
+    p.frame_bytes = limbs_bytes(qn + 2) + sbn4::algo::max(fpb, res);
     return ok_status();
 }
 
@@ -191,7 +193,7 @@ status single_quote(div_plan &p, const tuning &tu, int force, status *beyond) no
 // S kernel's high product) and the residue step. Both savings that moved these takes cost W16 divrem 2n / n in the same
 // band (bench/runs/2026-10-30_mem): P scoped to the estimate, on top of the ring's hold (2 s + 6 limbs, +5-9 % at
 // 100K-230K), and the residue's product in the spent W (residue_of's spare, L limbs; +3-7 % at 110K-230K).
-status blocks_quote(div_plan &p, const tuning &tu, int force, status *beyond) noexcept {
+status blocks_quote(div_plan &p, const tuning &tu, int force, status *beyond, size_t s0_extra = 0) noexcept {
     const size_t nb = size_t(p.nb), qn = size_t(p.na - p.nb + 1), s = size_t(p.s), t = size_t(p.t);
     const size_t s0 = qn - (t - 1) * s;
     uint64_t fpb = 0;
@@ -199,16 +201,23 @@ status blocks_quote(div_plan &p, const tuning &tu, int force, status *beyond) no
     if (!st.ok()) return st;
     residue_plan_for(p, s + 1, tu, force);
     const mul_rule rule{&tu, p.threads, false, false, beyond};
-    estimate_plan(p, s0, tu);
-    const uint64_t prod = s + 3 <= size_t(fp_inline_max) ? 0   // the S kernel's high product (machine stack)
-                          : p.yspec ? p.ysp.apply_bytes
-                          : std::max(mul_need_of(s + 3, s + 2, false, rule).frame, mul_need_of(s + 3, s0 + 2, false, rule).frame);
-    const uint64_t step = std::max(std::max<uint64_t>(residue_prepare_bytes(p.res), p.yspec ? p.ysp.forward_bytes : 0),
-                                   std::max(prod, residue_step_bytes(p.res, s + 1, nb, rule)));
+    estimate_plan(p, s0, tu, s0_extra);
+    uint64_t prod = 0;
+    if (s + 3 > size_t(fp_inline_max)) {
+        if (p.yspec) {
+            prod = p.ysp.apply_bytes;
+        } else {
+            prod = sbn4::algo::max(mul_need_of(s + 3, s + 2, false, rule).frame, mul_need_of(s + 3, s0 + 2, false, rule).frame);
+            if (s0_extra && s0_extra != s0 && s0_extra != s)
+                prod = sbn4::algo::max(prod, mul_need_of(s + 3, s0_extra + 2, false, rule).frame);
+        }
+    }
+    const uint64_t step = sbn4::algo::max(sbn4::algo::max<uint64_t>(residue_prepare_bytes(p.res), p.yspec ? p.ysp.forward_bytes : 0),
+                                   sbn4::algo::max(prod, residue_step_bytes(p.res, s + 1, nb, rule)));
     const uint64_t res = limbs_bytes(s + nb) + limbs_bytes(2 * s + 6) + limbs_bytes(s + 3) + limbs_bytes(residue_limbs(p.res)) +
                          limbs_bytes(nb) + residue_hold_bytes(p.res) +
                          (p.yspec ? p.ysp.table_bytes + take_bytes(p.ysp.spectrum_bytes) : 0) + step;
-    p.frame_bytes = limbs_bytes(s + 3) + std::max(limbs_bytes(s + 2) + fpb, res);
+    p.frame_bytes = limbs_bytes(s + 3) + sbn4::algo::max(limbs_bytes(s + 2) + fpb, res);
     return ok_status();
 }
 
@@ -217,7 +226,7 @@ status blocks_quote(div_plan &p, const tuning &tu, int force, status *beyond) no
 status halves_quote(div_plan &p, const tuning &tu, status *beyond) noexcept {
     const size_t nb = size_t(p.nb), qn = size_t(p.na - p.nb + 1), h = size_t(p.s);
     const mul_rule rule{&tu, p.threads, false, false, beyond};
-    const uint64_t low = limbs_bytes(h) + limbs_bytes(std::min(h, nb)) + bdiv_q_bytes(h, std::min(h, nb), rule);
+    const uint64_t low = limbs_bytes(h) + limbs_bytes(sbn4::algo::min(h, nb)) + bdiv_q_bytes(h, sbn4::algo::min(h, nb), rule);
     uint64_t top = 0;
     if (h < qn) {
         uint64_t fpb = 0;
@@ -225,7 +234,7 @@ status halves_quote(div_plan &p, const tuning &tu, status *beyond) noexcept {
         if (!st.ok()) return st;
         top = limbs_bytes(qn - h + 1) + limbs_bytes(qn - h + 2) + fpb;
     }
-    p.frame_bytes = std::max(low, top);
+    p.frame_bytes = sbn4::algo::max(low, top);
     return ok_status();
 }
 
@@ -277,7 +286,7 @@ void shift_down(limb *dst, const limb *src, size_t sn, size_t n, unsigned v) noe
 }
 
 void run_hensel(const div_plan &p, limb *q, const limb *a, const limb *b) noexcept {
-    const size_t na = size_t(p.na), nb = size_t(p.nb), qn = na - nb + 1, bn = std::min(qn, nb);
+    const size_t na = size_t(p.na), nb = size_t(p.nb), qn = na - nb + 1, bn = sbn4::algo::min(qn, nb);
     limb bb[div_hensel_nb];   // min(qn, nb) <= div_hensel_nb (plan/div.hpp)
     size_t z = 0;
     while (!b[z]) ++z;
@@ -298,7 +307,7 @@ void run_halves(const div_plan &p, const exec &e, limb *q, const limb *a, const 
         size_t z = 0;
         while (!b[z]) ++z;
         const unsigned v = unsigned(__builtin_ctzll(b[z]));
-        const size_t bn = std::min(h, nb);
+        const size_t bn = sbn4::algo::min(h, nb);
         limb *A = e.stack.take<limb>(h), *Bv = e.stack.take<limb>(bn);
         shift_down(A, a + z, na - z, h, v);
         shift_down(Bv, b + z, nb - z, bn, v);
@@ -397,6 +406,81 @@ void run_blocks(const div_plan &p, const exec &e, limb *q, limb *r, const limb *
     if (r) exec_copy(e, r, R, nb);
 }
 
+void run_blocks_pair(const div_plan &p, const exec &e, limb *q0, const limb *a0, size_t na0,
+                     limb *q1, const limb *a1, size_t na1, const limb *b, const tuning &tu) noexcept {
+    const size_t nb = size_t(p.nb), s = size_t(p.s);
+    const mul_rule rule{&tu, p.threads, false};
+    frame_scope scope(e.stack);
+    limb *Y = e.stack.take<limb>(s + 3);
+    const int64_t gy = -int64_t(nb + s + 1);
+    {
+        frame_scope inverse(e.stack);
+        limb *Z = e.stack.take<limb>(s + 2);
+        fxr o{};
+        const status st = fp_inv_call(e, o, Z, fx{b, int64_t(nb), uint64_t(nb)}, 64 * gy + 2, tu);
+        SBN4_INVARIANT(st.ok(), "div blocks pair: the fp inverse within the plan's quote");
+        (void)st;
+        grid_limbs(e, Y, s + 3, Z, o, gy);
+    }
+    limb *W = e.stack.take<limb>(s + nb), *P = e.stack.take<limb>(2 * s + 6);
+    limb *Qe = e.stack.take<limb>(s + 3);
+    limb *X = e.stack.take<limb>(size_t(residue_limbs(p.res))), *R = e.stack.take<limb>(nb);
+    const bool high = s + 3 <= size_t(fp_inline_max);
+    const void *ytab = nullptr;
+    void *ys = nullptr;
+    if (p.yspec) {
+        ytab = spectrum_tables(p.ysp, e.stack, e.team);
+        ys = e.stack.take(size_t(p.ysp.spectrum_bytes), 64);
+        spectrum_forward(p.ysp, ytab, e, ys, Y, s + 3);
+    }
+    size_t yl = s + 3;
+    while (yl > 1 && !Y[yl - 1]) --yl;
+    const fx yf{Y, gy + int64_t(yl), uint64_t(yl)};
+    const residue_engine eng = residue_prepare(p.res, e, b, nb);
+
+    auto run_one = [&](limb *q, const limb *a, size_t na) {
+        const size_t qn = na - nb + 1;
+        const size_t t = (qn + s - 1) / s;
+        exec_copy(e, R, a + qn, nb - 1);
+        R[nb - 1] = 0;
+        size_t pos = qn;
+        for (size_t j = 0; j < t; ++j) {
+            const size_t sj = j ? s : qn - (t - 1) * s;
+            const bool last = j + 1 == t;
+            exec_copy(e, W, a + (pos - sj), sj);
+            exec_copy(e, W + sj, R, nb);
+            if (high) {
+                size_t wl = sj + nb;
+                while (wl && !W[wl - 1]) --wl;
+                if (!wl) {
+                    std::memset(Qe, 0, (s + 3) * sizeof(limb));
+                } else {
+                    const fx wf{W, int64_t(wl), uint64_t(wl)};
+                    const fxr po = sbn4_fp_mul(P, &wf, &yf, guard_leps);
+                    grid_limbs(Qe, s + 3, P, po, -1);
+                }
+            } else {
+                if (p.yspec) spectrum_apply(p.ysp, ytab, e, P, W + (nb - 2), sj + 2, ys, Y, s + 3, spectrum_mode::linear, tu);
+                else mul_by_rule(e, P, Y, s + 3, W + (nb - 2), sj + 2, false, rule);
+                if (sj < s) exec_zero(e, P + (s + sj + 5), s - sj);
+                exec_copy(e, Qe, P + (s + 2), s + 3);
+            }
+            const bool certain = guard_settle(Qe, s + 1);
+            limb *qc = Qe + 1;
+            if (last) {
+                exec_copy(e, q + (pos - sj), qc, sj);
+                break;
+            }
+            residue_of(eng, e, X, W, sj + nb, qc, s + 1, b, nb, rule, tu);
+            settle_residue(e, qc, s + 1, R, X, eng, certain, b, nb);
+            exec_copy(e, q + (pos - sj), qc, sj);
+            pos -= sj;
+        }
+    };
+    run_one(q0, a0, na0);
+    run_one(q1, a1, na1);
+}
+
 }  // namespace
 
 div_method div_method_for(size_t na, size_t nb, residue_want want) noexcept {
@@ -449,7 +533,7 @@ status div_query_method(size_t na, size_t nb, residue_want want, div_method m, s
     }
     case div_method::halves:
         if (want != residue_want::exact) return unsupported();
-        p.s = s ? std::min(s, qn) : halves_split(qn, nb) ? halves_split(qn, nb) : (qn + 1) / 2;
+        p.s = s ? sbn4::algo::min(s, qn) : halves_split(qn, nb) ? halves_split(qn, nb) : (qn + 1) / 2;
         st = halves_quote(p, tu, &beyond);
         break;
     case div_method::hensel:
@@ -499,6 +583,69 @@ void div_execute(const div_plan &p, const exec &e, limb *q, limb *r, const limb 
     case div_method::hensel:
         return run_hensel(p, q, a, b);
     }
+}
+
+status div_pair_query(size_t na0, size_t na1, size_t nb, const mul_limits &lim, div_pair_plan &out,
+                      const tuning &tu) noexcept {
+    SBN4_REQUIRE(nb >= 1 && na0 >= nb && na1 >= nb, "div pair query: na0, na1 >= nb >= 1");
+    div_pair_plan pp{};
+    pp.na0 = na0, pp.na1 = na1;
+    const size_t na_max = sbn4::algo::max(na0, na1);
+    const div_method m = div_method_for(na_max, nb, residue_want::exact);
+    if (m == div_method::blocks && nb >= 3) {
+        const size_t qn_max = na_max - nb + 1;
+        const uint64_t t0 = block_count(qn_max, nb, residue_want::exact);
+        div_plan p{};
+        p.na = na_max, p.nb = nb;
+        p.threads = lim.threads ? lim.threads : 1;
+        p.method = uint8_t(div_method::blocks);
+        p.want = uint8_t(residue_want::exact);
+        p.s = (qn_max + t0 - 1) / t0;
+        p.t = (qn_max + p.s - 1) / p.s;
+        if (p.t >= 2) {
+            const size_t na_min = sbn4::algo::min(na0, na1);
+            const size_t qn_min = na_min - nb + 1;
+            const size_t t_min = (qn_min + size_t(p.s) - 1) / size_t(p.s);
+            const size_t s0_extra = qn_min - (t_min - 1) * size_t(p.s);
+            status beyond = ok_status();
+            const status st = blocks_quote(p, tu, -1, &beyond, s0_extra);
+            if (!st.ok()) return st;
+            if (!beyond.ok()) return beyond;
+            if (lim.memory_bytes && p.frame_bytes > lim.memory_bytes) return insufficient(p.frame_bytes, lim.memory_bytes);
+            pp.p0 = p;
+            pp.frame_bytes = p.frame_bytes;
+            pp.shared = 1;
+            out = pp;
+            return ok_status();
+        }
+    }
+    const mul_limits unlim{0, lim.threads};
+    const status s0 = div_query(na0, nb, residue_want::exact, unlim, pp.p0, tu);
+    if (!s0.ok()) return s0;
+    if (na1 == na0) {
+        pp.p1 = pp.p0;
+    } else {
+        const status s1 = div_query(na1, nb, residue_want::exact, unlim, pp.p1, tu);
+        if (!s1.ok()) return s1;
+    }
+    pp.frame_bytes = sbn4::algo::max(pp.p0.frame_bytes, pp.p1.frame_bytes);
+    if (lim.memory_bytes && pp.frame_bytes > lim.memory_bytes) return insufficient(pp.frame_bytes, lim.memory_bytes);
+    out = pp;
+    return ok_status();
+}
+
+void divexact_pair_execute(const div_pair_plan &pp, const exec &e, limb *q0, const limb *a0, size_t na0,
+                           limb *q1, const limb *a1, size_t na1, const limb *b, const tuning &tu) noexcept {
+    SBN4_EXECUTION_SCOPE();
+    const size_t nb = size_t(pp.p0.nb);
+    SBN4_REQUIRE(na0 == pp.na0 && na1 == pp.na1 && na0 >= nb && na1 >= nb, "divexact pair: lengths match plan");
+    SBN4_REQUIRE(a0[na0 - 1] != 0 && a1[na1 - 1] != 0 && b[nb - 1] != 0, "divexact pair: normalized operands");
+    if (pp.shared) {
+        run_blocks_pair(pp.p0, e, q0, a0, na0, q1, a1, na1, b, tu);
+        return;
+    }
+    div_execute(pp.p0, e, q0, nullptr, a0, b, tu);
+    div_execute(pp.p1, e, q1, nullptr, a1, b, tu);
 }
 
 status fdiv_residue(const exec &e, limb *q, limb *r, const limb *a, size_t na, const limb *b, size_t nb,

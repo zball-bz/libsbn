@@ -408,6 +408,49 @@ int main() {
             sbn4::team_destroy(team_t);
         }
     }
+    // shared-inverse exact division pair (plan::div_pair_query / divexact_pair_execute): same divisor b,
+    // different dividend lengths na0 != na1, including Fable 5.2 audit counterexamples and random length pairs
+    {
+        using namespace sbn4::plan;
+        auto check_pair = [&](size_t q0n, size_t q1n, size_t nb) {
+            vec b(nb), q0(q0n), q1(q1n);
+            fill(b.data(), nb, 0);
+            fill(q0.data(), q0n, 1);
+            fill(q1.data(), q1n, 2);
+            vec a0(q0n + nb), a1(q1n + nb);
+            CHECK(sbn4::mul(reg.exec(), a0.data(), q0.data(), q0n, b.data(), nb).ok());
+            CHECK(sbn4::mul(reg.exec(), a1.data(), q1.data(), q1n, b.data(), nb).ok());
+            while (a0.size() > 1 && !a0.back()) a0.pop_back();
+            while (a1.size() > 1 && !a1.back()) a1.pop_back();
+            div_pair_plan p{};
+            CHECK(div_pair_query(a0.size(), a1.size(), nb, {}, p).ok());
+            std::vector<uint8_t> room(static_cast<size_t>(p.frame_bytes));
+            sbn4::frame fr(room.data(), room.size());
+            vec out0(a0.size() - nb + 1), out1(a1.size() - nb + 1);
+            allocation_watch_start();
+            divexact_pair_execute(p, sbn4::exec{fr}, out0.data(), a0.data(), a0.size(), out1.data(), a1.data(), a1.size(), b.data());
+            CHECK(allocation_watch_stop() == 0 && fr.peak() <= p.frame_bytes);
+            while (out0.size() > q0n && !out0.back()) out0.pop_back();
+            while (out1.size() > q1n && !out1.back()) out1.pop_back();
+            CHECK(out0 == q0 && out1 == q1);
+        };
+        for (auto [q0n, q1n, nb] : {std::tuple<size_t, size_t, size_t>{71, 61, 13},
+                                    {101, 51, 20},
+                                    {200, 120, 40},
+                                    {800, 1500, 300},
+                                    {4899, 1853, 1100},
+                                    {3500, 5000, 1200},
+                                    {1200, 1200, 1200}}) {
+            if (slow && std::max(q0n, q1n) > 1500) continue;
+            check_pair(q0n, q1n, nb);
+        }
+        for (int i = 0; i < (slow ? 10 : 30); ++i) {
+            const size_t nb = 3 + R.below(slow ? 300 : 1200);
+            const size_t q0n = 1 + R.below(slow ? 1200 : 4000);
+            const size_t q1n = 1 + R.below(slow ? 1200 : 4000);
+            check_pair(q0n, q1n, nb);
+        }
+    }
     // the long divisors' blocks (plan/div.hpp div_block_long), the queries alone: one block to nb quotient limbs (11 nb / 10
     // for the quotient), then blocks of 3 nb / 5 to 2 nb, 3 nb / 4 beyond
     {

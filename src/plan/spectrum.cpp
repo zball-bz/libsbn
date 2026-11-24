@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Products with one operand stored as its spectrum (plan/spectrum.hpp, docs/design/spectrum.md).
+#include "common/algo.hpp"
 #include "plan/spectrum.hpp"
 #include "common/query_count.hpp"
 #include "gen/znver5/pq16_envelope.hpp"
@@ -39,7 +40,7 @@ uint64_t apply_need(core::pq16_shape s, const spectrum_use &u, uint64_t deficit,
     switch (u.mode) {
     case spectrum_mode::linear:   // the short product into r's top, then the ring into r[0 .. c)
         if (!deficit) return take_bytes(scratch_of(s, size_t(u.an), size_t(u.bn), false, width));
-        return std::max(mullo_need(size_t(u.an), size_t(u.bn), size_t(deficit), false, rule).frame, ring);
+        return sbn4::algo::max(mullo_need(size_t(u.an), size_t(u.bn), size_t(deficit), false, rule).frame, ring);
     case spectrum_mode::ring:
         return ring;
     case spectrum_mode::middle:   // the ring's result, then the window; or the fold's assembly
@@ -62,7 +63,7 @@ bool admits(core::pq16_shape s, const spectrum_use &u, uint64_t &deficit, bool l
         if (t <= c) return listed ? core::pq16_code_supported(s, size_t(u.an), size_t(u.bn))
                                   : core::pq16_supported(s, size_t(u.an), size_t(u.bn));
         deficit = t - c;   // the fold: the low deficit limbs by a short product (below the longer operand)
-        if (deficit > c / fold_deficit_div || deficit >= std::max(u.an, u.bn) || u.an > c || u.bn > c) return false;
+        if (deficit > c / fold_deficit_div || deficit >= sbn4::algo::max(u.an, u.bn) || u.an > c || u.bn > c) return false;
         return core::pq16_cyclic_code_supported(s, size_t(u.an), size_t(u.bn)) && core::pq16_fold_range(s, lo, hi) &&
                t >= lo && t <= hi;
     case spectrum_mode::ring:
@@ -92,7 +93,7 @@ bool plan_on(const gen::pq16_admitted &w, uint64_t ring, const spectrum_use *use
         uint64_t d = 0;
         if (!admits(s, uses[j], d, true)) return false;
         deficit += d;
-        if (cost) *cost += core::pq16::native_cost_of(s, size_t(std::min(uses[j].an, c)), size_t(uses[j].bn));
+        if (cost) *cost += core::pq16::native_cost_of(s, size_t(sbn4::algo::min(uses[j].an, c)), size_t(uses[j].bn));
     }
     return true;
 }
@@ -132,7 +133,7 @@ int query_pick(uint64_t ring, const spectrum_use *uses, unsigned nuses, double &
 }
 
 void fill_plan(const gen::pq16_admitted &w, uint64_t deficit, const spectrum_use *uses, unsigned nuses, spectrum_plan &p,
-               const tuning &tu, unsigned width) noexcept;
+               const tuning &tu, unsigned width, const size_t *spare_rooms = nullptr) noexcept;
 
 // The product of x (xn limbs) by the stored spectrum into R (ring: the ring's limbs; else xn + bn), its scratch from
 // e.stack, on the plan's ranks where the shape splits there.
@@ -163,7 +164,7 @@ bool spectrum_admits(core::pq16_shape s, const spectrum_use &u, uint64_t &defici
 }
 
 status spectrum_query(uint64_t ring, const spectrum_use *uses, unsigned nuses, spectrum_plan &p, const tuning &tu,
-                      unsigned width) noexcept {
+                      unsigned width, const size_t *spare_rooms) noexcept {
     SBN4_COUNT_QUERY_KEY(spectrum, 1, ring, uses_key(uses, nuses), &tu, width);
     status u;
     u.c = code::unsupported;
@@ -172,7 +173,7 @@ status spectrum_query(uint64_t ring, const spectrum_use *uses, unsigned nuses, s
     int pick = width > 1 ? query_pick(ring, uses, nuses, best, best_deficit, width) : -1;
     if (pick < 0) pick = query_pick(ring, uses, nuses, best, best_deficit, width = 1);
     if (pick < 0) return u;
-    fill_plan(gen::pq16_envelope_worst[pick], best_deficit, uses, nuses, p, tu, width);
+    fill_plan(gen::pq16_envelope_worst[pick], best_deficit, uses, nuses, p, tu, width, spare_rooms);
     return ok_status();
 }
 
@@ -193,7 +194,7 @@ status spectrum_query_dot(uint64_t an, uint64_t bn, spectrum_plan &p, const tuni
         double cost = 0;
         uint64_t deficit = 0;
         if (!plan_on(w, ring, &use, 1, &cost, deficit) || deficit) continue;
-        if (!core::pq16_dot_admits(s, size_t(std::min(an, bn)))) continue;
+        if (!core::pq16_dot_admits(s, size_t(sbn4::algo::min(an, bn)))) continue;
         if (direct_n == UINT32_MAX) direct_n = w.nfull;
         if (pick < 0 || cost < best) pick = int(i), best = cost;
     }
@@ -214,7 +215,7 @@ status spectrum_query_dot_ring(uint64_t min_ring, uint64_t an, uint64_t bn, spec
         const auto &w = gen::pq16_envelope_worst[i];
         if (w.nfull > direct_n) break;   // the first shape that runs it and its points' peers, as query_pick
         const core::pq16_shape s{w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits, w.balanced};
-        const uint64_t c = core::pq16_ring_limbs(s), a = std::min(an, c);
+        const uint64_t c = core::pq16_ring_limbs(s), a = sbn4::algo::min(an, c);
         if (c < min_ring || !core::pq16_dot_ring_admits(s, size_t(a), size_t(bn))) continue;
         if (direct_n == UINT32_MAX) direct_n = w.nfull;
         const double cost = core::pq16::native_cost_of(s, size_t(a), size_t(bn));
@@ -223,7 +224,7 @@ status spectrum_query_dot_ring(uint64_t min_ring, uint64_t an, uint64_t bn, spec
     if (pick < 0) return u;
     const auto &w = gen::pq16_envelope_worst[pick];
     const core::pq16_shape s{w.nfull, w.branch, w.radix, false, core::pq16::Recipe(w.recipe), w.bits, w.balanced};
-    const spectrum_use use{std::min(an, core::pq16_ring_limbs(s)), bn, spectrum_mode::ring};
+    const spectrum_use use{sbn4::algo::min(an, core::pq16_ring_limbs(s)), bn, spectrum_mode::ring};
     fill_plan(w, 0, &use, 1, p, tu, 1);
     return ok_status();
 }
@@ -276,7 +277,7 @@ void spectrum_dot_tail(const spectrum_plan &p, const void *tables, const exec &e
 }
 
 status spectrum_query_on(core::pq16_shape s, const spectrum_use *uses, unsigned nuses, spectrum_plan &p,
-                         const tuning &tu, unsigned width) noexcept {
+                         const tuning &tu, unsigned width, const size_t *spare_rooms) noexcept {
     SBN4_COUNT_QUERY_KEY(spectrum, 4, s.nfull, s.branch, s.radix, unsigned(s.recipe), s.bits, s.balanced, uses_key(uses, nuses), &tu, width);
     status u;
     u.c = code::unsupported;
@@ -288,7 +289,7 @@ status spectrum_query_on(core::pq16_shape s, const spectrum_use *uses, unsigned 
             continue;
         uint64_t deficit = 0;
         if (!plan_on(w, 0, uses, nuses, nullptr, deficit)) return u;
-        fill_plan(w, deficit, uses, nuses, p, tu, width > 1 && core::pq16_team_splits(s, width) ? width : 1);
+        fill_plan(w, deficit, uses, nuses, p, tu, width > 1 && core::pq16_team_splits(s, width) ? width : 1, spare_rooms);
         return ok_status();
     }
     return u;
@@ -296,8 +297,16 @@ status spectrum_query_on(core::pq16_shape s, const spectrum_use *uses, unsigned 
 
 namespace {
 
+// The fold deficit of an already-admitted use on a ring of c limbs (matches admits without re-checking tables).
+uint64_t use_deficit(const spectrum_use &u, uint64_t c) noexcept {
+    if (!u.an || !u.bn) return 0;
+    if (u.mode == spectrum_mode::linear) return u.an + u.bn > c ? u.an + u.bn - c : 0;
+    if (u.mode == spectrum_mode::middle) return u.an >= u.bn && u.an + 1 > c ? u.an + 1 - c : 0;
+    return 0;
+}
+
 void fill_plan(const gen::pq16_admitted &w, uint64_t deficit, const spectrum_use *uses, unsigned nuses, spectrum_plan &p,
-               const tuning &tu, unsigned width) noexcept {
+               const tuning &tu, unsigned width, const size_t *spare_rooms) noexcept {
     spectrum_plan q{};
     q.width = uint8_t(width);
     q.nfull = w.nfull, q.branch = w.branch, q.radix = uint8_t(w.radix), q.recipe = w.recipe, q.bits = w.bits;
@@ -309,12 +318,9 @@ void fill_plan(const gen::pq16_admitted &w, uint64_t deficit, const spectrum_use
     q.spectrum_bytes = core::pq16_spectrum_bytes(s);
     q.table_bytes = take_bytes(core::pq16_table_bytes(s), 128);
     const mul_rule rule{&tu, width, false};
-    uint64_t bn = 0;
     for (unsigned j = 0; j < nuses; ++j) {
-        uint64_t d = 0;
-        (void)admits(s, uses[j], d, true);
-        q.apply_bytes = std::max(q.apply_bytes, apply_need(s, uses[j], d, width, rule));
-        bn = std::max(bn, uses[j].bn);
+        const uint64_t d = deficit ? use_deficit(uses[j], q.ring) : 0;
+        q.apply_bytes = sbn4::algo::max(q.apply_bytes, apply_need(s, uses[j], d, width, rule, spare_rooms ? spare_rooms[j] : 0));
     }
     if (width > 1) q.forward_bytes = take_bytes(core::pq16_forward_team_scratch_bytes(s, width));
     p = q;
@@ -322,14 +328,10 @@ void fill_plan(const gen::pq16_admitted &w, uint64_t deficit, const spectrum_use
 
 }  // namespace
 
-status spectrum_query_ntt48_middle(uint64_t an, uint64_t bn, unsigned np, unsigned width, bool bailey,
-                                   spectrum_plan &p) noexcept {
-    status u;
-    u.c = code::unsupported;
-    ntt48_plan n{};
-    if (an < bn || !bn || !ntt48_query_middle(size_t(an), size_t(bn), np, n, width ? width : 1, bailey).ok()) return u;
+bool spectrum_from_ntt48_middle(const ntt48_plan &n, spectrum_plan &p) noexcept {
+    if (!n.middle || n.an < n.bn || !n.bn) return false;
     const uint64_t sb = ntt48_spectrum_bytes(n);
-    if (!sb) return u;
+    if (!sb) return false;
     spectrum_plan q{};
     q.kind = uint8_t(spectrum_kind::ntt48);
     q.width = uint8_t(n.width > 1 ? n.width : 1);
@@ -338,14 +340,22 @@ status spectrum_query_ntt48_middle(uint64_t an, uint64_t bn, unsigned np, unsign
     q.apply_bytes = q.forward_bytes = n.work_bytes + (n.work_alignment > 64 ? n.work_alignment : 64) - 1;
     q.ntt = n;
     p = q;
-    return ok_status();
+    return true;
+}
+
+status spectrum_query_ntt48_middle(uint64_t an, uint64_t bn, unsigned np, unsigned width, bool bailey,
+                                   spectrum_plan &p) noexcept {
+    status u;
+    u.c = code::unsupported;
+    ntt48_plan n{};
+    if (an < bn || !bn || !ntt48_query_middle(size_t(an), size_t(bn), np, n, width ? width : 1, bailey).ok()) return u;
+    return spectrum_from_ntt48_middle(n, p) ? ok_status() : u;
 }
 
 uint64_t spectrum_use_bytes(const spectrum_plan &p, const spectrum_use &u, size_t spare_room, const tuning &tu) noexcept {
     if (p.kind == uint8_t(spectrum_kind::ntt48)) return p.apply_bytes;
     const core::pq16_shape s = spectrum_shape(p);
-    uint64_t deficit = 0;
-    (void)admits(s, u, deficit, true);
+    const uint64_t deficit = p.folds ? use_deficit(u, p.ring) : 0;
     const unsigned w = p.width ? p.width : 1u;
     return apply_need(s, u, deficit, w, mul_rule{&tu, w, false}, spare_room);
 }
@@ -375,7 +385,6 @@ const void *spectrum_tables(const spectrum_plan &p, frame &f, team_view team) no
     if (p.kind == uint8_t(spectrum_kind::ntt48)) {
         frame t(f.take(size_t(p.ntt.table_bytes), 64), size_t(p.ntt.table_bytes));
         const void *h = ntt48_prepare(p.ntt, t, p.width > 1 ? team_part(team, 0, p.width) : team_view{});
-        SBN4_FRAME_RETIRED(t);
         return h;
     }
     return core::pq16_prepare(f, spectrum_shape(p));

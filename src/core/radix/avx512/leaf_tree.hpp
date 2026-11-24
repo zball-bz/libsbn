@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
+#include "common/algo.hpp"
 #include "common/frame.hpp"
 #include "core/radix/geometry.hpp"
 #include <array>
@@ -16,7 +17,7 @@ inline void block_product(__m512i *out,unsigned right,const __m512i *x,unsigned 
     auto carry=zero;
     for(unsigned col=first;col<n;++col){
         __m512i low4[4]{carry,zero,zero,zero},high4[4]{zero,zero,zero,zero};
-        unsigned j=p.begin[level];const unsigned end=std::min(col+1,p.end[level]);
+        unsigned j=p.begin[level];const unsigned end=sbn4::algo::min(col+1,p.end[level]);
         // Four independent accumulators hide IFMA latency on both issue
         // pipes. Each column's total remains below 64*2^52.
         for(;j+4<=end;j+=4){
@@ -65,7 +66,7 @@ inline void transpose8x8(__m512i r[8]) noexcept {
 }
 inline void block_subtree(uint64_t *out,const __m512i *x,unsigned n,unsigned fragments,
                           const DigitPlan &dp,const FractionBlockPlan &p,frame &space){
-    if(fragments==1){const unsigned keep=std::min(n,p.precision[1]);x+=n-keep;
+    if(fragments==1){const unsigned keep=sbn4::algo::min(n,p.precision[1]);x+=n-keep;
         #define LEAF_CASE(N) case N:block_terminal<N>(out,x,dp.b8);break;
         switch(keep){LEAF_CASE(1) LEAF_CASE(2) LEAF_CASE(3) LEAF_CASE(4) LEAF_CASE(5)
             LEAF_CASE(6) LEAF_CASE(7) LEAF_CASE(8) LEAF_CASE(9) LEAF_CASE(10)
@@ -75,12 +76,12 @@ inline void block_subtree(uint64_t *out,const __m512i *x,unsigned n,unsigned fra
     }
     const unsigned left=fragments/2,right=fragments-left,level=left-1;
     {
-        frame_scope mark(space);const unsigned rn=std::min(n,p.precision[right]);
+        frame_scope mark(space);const unsigned rn=sbn4::algo::min(n,p.precision[right]);
         auto *value=space.take<__m512i>(rn);
         block_product(value,rn,x,n,p,level);
         block_subtree(out+72*left,value,rn,right,dp,p,space);
     }
-    const unsigned ln=std::min(n,p.precision[left]);
+    const unsigned ln=sbn4::algo::min(n,p.precision[left]);
     block_subtree(out,x+n-ln,ln,left,dp,p,space);
 }
 }
@@ -135,7 +136,7 @@ void emit_fraction_block_tree(const FractionBlock *blocks,unsigned count,const D
         const uint64_t *src[8];
         for(unsigned u=0;u<8;++u)src[u]=u<count?blocks[u].value:zeros;
         for(unsigned w=0;w<limbs;w+=8){
-            const unsigned m=std::min(8u,limbs-w);const __mmask8 live=__mmask8((1u<<m)-1);
+            const unsigned m=sbn4::algo::min(8u,limbs-w);const __mmask8 live=__mmask8((1u<<m)-1);
             __m512i r[8];
             for(unsigned u=0;u<8;++u)r[u]=_mm512_maskz_loadu_epi64(live,src[u]+w);
             leaf_detail::transpose8x8(r);

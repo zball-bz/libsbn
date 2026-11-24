@@ -115,6 +115,27 @@ status div_query_method(size_t na, size_t nb, residue_want, div_method, size_t s
 void div_execute(const div_plan &, const exec &e, core::limb *q, core::limb *r, const core::limb *a, const core::limb *b,
                  const tuning &tu = default_tuning()) noexcept;
 
+// Plan for exact division of two dividends a0 (na0 limbs), a1 (na1 limbs) by the same divisor b (nb limbs).
+// When div_method_for(max(na0, na1), nb, exact) is blocks, p0 holds the shared blocks plan quoting both top-block
+// lengths (reusing 1/b, Y's spectrum, and b's ring spectrum for both dividends); otherwise p0 and p1 hold the two
+// pre-queried plans so execution performs zero queries and stays strictly within frame_bytes.
+struct div_pair_plan {
+    div_plan p0;
+    div_plan p1;
+    uint64_t frame_bytes;
+    uint64_t na0, na1;
+    uint8_t shared;
+    uint8_t reserved[7];
+};
+static_assert(std::is_trivially_copyable_v<div_pair_plan> && std::has_unique_object_representations_v<div_pair_plan>);
+
+status div_pair_query(size_t na0, size_t na1, size_t nb, const mul_limits &, div_pair_plan &,
+                      const tuning &tu = default_tuning()) noexcept;
+
+void divexact_pair_execute(const div_pair_plan &, const exec &e, core::limb *q0, const core::limb *a0, size_t na0,
+                           core::limb *q1, const core::limb *a1, size_t na1, const core::limb *b,
+                           const tuning &tu = default_tuning()) noexcept;
+
 // One call (api/div.hpp): a of any na >= nb limbs (top zeros allowed), b's top limb nonzero; the word and schoolbook
 // methods without a frame, the others by the query with the frame's room and the team's width. Fails only as the query
 // does (q, r untouched).

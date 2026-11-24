@@ -7,7 +7,7 @@
 #include "core/gcd/odd.hpp"
 #include "core/gcd/rows.hpp"
 #include "core/word.hpp"
-#include <algorithm>
+#include "common/algo.hpp"
 #include <cstring>
 #include <immintrin.h>
 
@@ -136,7 +136,7 @@ u128 remainder_2(const limb *a, size_t n, const limb *d) noexcept {
 // gcd(a, d) for a long a and one word d.
 limb gcd_word_operand(const limb *a, size_t n, limb d) noexcept {
     const unsigned z = unsigned(__builtin_ctzll(d)),
-                   common = a[0] ? std::min(z, unsigned(__builtin_ctzll(a[0]))) : z;
+                   common = a[0] ? sbn4::algo::min(z, unsigned(__builtin_ctzll(a[0]))) : z;
     d >>= z;
     return gcd_1(d, odd_residue(a, n, d)) << common;
 }
@@ -265,12 +265,12 @@ size_t persistent_room(size_t n) noexcept { return (((64 * (n + 1) + 51) / 52) +
 size_t word_room(size_t n) noexcept { return (n + 9) & ~size_t(7); }
 
 size_t gcd52(limb *out, const limb *aa, size_t an, const limb *bb, size_t bn, limb *work) noexcept {
-    const size_t cap = persistent_room(std::max(an, bn));
+    const size_t cap = persistent_room(sbn4::algo::max(an, bn));
     limb *a = work, *b = a + cap;
-    const size_t common = shared_zeros(aa, bb, std::min(an, bn));
+    const size_t common = shared_zeros(aa, bb, sbn4::algo::min(an, bn));
     an = copy_shift(a, aa, an, common);
     bn = copy_shift(b, bb, bn, common);
-    size_t n = std::max(an, bn);
+    size_t n = sbn4::algo::max(an, bn);
     memset(a + an, 0, (n - an + 1) * 8);
     memset(b + bn, 0, (n - bn + 1) * 8);
     // The conversion waits for a productive wide head: near-equal or unbalanced operands may collapse first.
@@ -291,7 +291,7 @@ size_t gcd52(limb *out, const limb *aa, size_t an, const limb *bb, size_t bn, li
             if (wide) {
                 an = expand52(a, an);
                 bn = expand52(b, bn);
-                n = std::max(an, bn);
+                n = sbn4::algo::max(an, bn);
                 memset(a + an, 0, (n - an) * 8);
                 memset(b + bn, 0, (n - bn) * 8);
                 n = rows_reduce52(a, b, n, m);
@@ -300,7 +300,7 @@ size_t gcd52(limb *out, const limb *aa, size_t an, const limb *bb, size_t bn, li
             n = rows_reduce(a, b, n, m, small_split(n));
             an = norm(a, n);
             bn = norm(b, n);
-            n = std::max(an, bn);
+            n = sbn4::algo::max(an, bn);
             continue;
         }
         const int cmp = compare(a, b, n);
@@ -322,7 +322,7 @@ size_t gcd52(limb *out, const limb *aa, size_t an, const limb *bb, size_t bn, li
         an = remainder(a, an, b, bn);
         if (!an)
             return emit(out, b, bn, common);
-        n = std::max(an, bn);
+        n = sbn4::algo::max(an, bn);
         memset(a + an, 0, (n - an + 1) * 8);
         memset(b + bn, 0, (n - bn + 1) * 8);
     }
@@ -368,7 +368,7 @@ size_t gcd52(limb *out, const limb *aa, size_t an, const limb *bb, size_t bn, li
             return emit(out, b, bn, common);
         an = expand52(a, an);
         bn = expand52(b, bn);
-        n = std::max(an, bn);
+        n = sbn4::algo::max(an, bn);
         memset(a + an, 0, (n - an) * 8);
         memset(b + bn, 0, (n - bn) * 8);
     }
@@ -454,14 +454,14 @@ u128 gcd_2(u128 a, u128 b) noexcept {
 }
 
 size_t small_work(size_t an, size_t bn) noexcept {
-    const size_t n = std::max(an, bn);
-    if (n <= 2 || std::min(an, bn) <= 2)
+    const size_t n = sbn4::algo::max(an, bn);
+    if (n <= 2 || sbn4::algo::min(an, bn) <= 2)
         return 0;
     return 2 * (n >= rows_persistent_from ? persistent_room(n) : word_room(n));
 }
 
 size_t gcd_small(limb *out, const limb *aa, size_t an, const limb *bb, size_t bn, limb *work) noexcept {
-    SBN4_REQUIRE((an <= small_max && bn <= small_max) || std::min(an, bn) <= 2,
+    SBN4_REQUIRE((an <= small_max && bn <= small_max) || sbn4::algo::min(an, bn) <= 2,
                  "gcd_small: operands of at most small_max limbs, or one of at most two");
     an = norm(aa, an);
     bn = norm(bb, bn);
@@ -476,7 +476,7 @@ size_t gcd_small(limb *out, const limb *aa, size_t an, const limb *bb, size_t bn
         out[0] = gcd_1(aa[0], bb[0]);
         return 1;
     }
-    if (std::min(an, bn) == 1) {
+    if (sbn4::algo::min(an, bn) == 1) {
         out[0] = gcd_word_operand(an == 1 ? bb : aa, an == 1 ? bn : an, an == 1 ? aa[0] : bb[0]);
         return 1;
     }
@@ -484,20 +484,20 @@ size_t gcd_small(limb *out, const limb *aa, size_t an, const limb *bb, size_t bn
         memcpy(out, aa, an * 8);
         return an;
     }
-    if (std::max(an, bn) <= 2)
+    if (sbn4::algo::max(an, bn) <= 2)
         return emit2(out, gcd_2(wide(aa, an), wide(bb, bn)), 0);
-    if (std::min(an, bn) == 2) {
+    if (sbn4::algo::min(an, bn) == 2) {
         const limb *d = an == 2 ? aa : bb;
         return emit2(out, gcd_2(wide(d, 2), remainder_2(an == 2 ? bb : aa, an == 2 ? bn : an, d)), 0);
     }
-    if (std::max(an, bn) >= rows_persistent_from)
+    if (sbn4::algo::max(an, bn) >= rows_persistent_from)
         return gcd52(out, aa, an, bb, bn, work);
-    const size_t cap = word_room(std::max(an, bn));
+    const size_t cap = word_room(sbn4::algo::max(an, bn));
     limb *a = work, *b = a + cap;
-    const size_t common = shared_zeros(aa, bb, std::min(an, bn));
+    const size_t common = shared_zeros(aa, bb, sbn4::algo::min(an, bn));
     an = copy_shift(a, aa, an, common);
     bn = copy_shift(b, bb, bn, common);
-    size_t n = std::max(an, bn);
+    size_t n = sbn4::algo::max(an, bn);
     memset(a + an, 0, (n - an + 1) * 8);
     memset(b + bn, 0, (n - bn + 1) * 8);
     while (n > 2) {
@@ -529,7 +529,7 @@ size_t gcd_small(limb *out, const limb *aa, size_t an, const limb *bb, size_t bn
         an = remainder(a, an, b, bn);
         if (!an)
             return emit(out, b, bn, common);
-        n = std::max(an, bn);
+        n = sbn4::algo::max(an, bn);
         memset(a + an, 0, (n - an + 1) * 8);
         memset(b + bn, 0, (n - bn + 1) * 8);
     }
@@ -537,11 +537,11 @@ size_t gcd_small(limb *out, const limb *aa, size_t an, const limb *bb, size_t bn
 }
 
 int jacobi_small(const limb *aa, size_t an, const limb *bb, size_t bn, limb *work, jacobi_state state) noexcept {
-    SBN4_REQUIRE((an <= small_max && bn <= small_max) || std::min(an, bn) <= 2,
+    SBN4_REQUIRE((an <= small_max && bn <= small_max) || sbn4::algo::min(an, bn) <= 2,
                  "jacobi_small: operands of at most small_max limbs, or one of at most two");
     an = norm(aa, an);
     bn = norm(bb, bn);
-    if (std::min(an, bn) <= 2)
+    if (sbn4::algo::min(an, bn) <= 2)
         return short_state(aa, an, bb, bn, state);
     const size_t cap = small_work(an, bn) / 2;
     limb *a = work, *b = a + cap;
@@ -549,10 +549,10 @@ int jacobi_small(const limb *aa, size_t an, const limb *bb, size_t bn, limb *wor
     memcpy(b, bb, bn * 8);
     bool packed = false;
     for (;;) {
-        size_t n = std::max(an, bn);
+        size_t n = sbn4::algo::max(an, bn);
         memset(a + an, 0, (n - an + 1) * 8);
         memset(b + bn, 0, (n - bn + 1) * 8);
-        if (!packed && std::min(an, bn) <= 2)
+        if (!packed && sbn4::algo::min(an, bn) <= 2)
             return short_state(a, an, b, bn, state);
         size_t bits = 0;
         if (packed) {
@@ -578,7 +578,7 @@ int jacobi_small(const limb *aa, size_t an, const limb *bb, size_t bn, limb *wor
             if (convert) {
                 an = expand52(a, an);
                 bn = expand52(b, bn);
-                n = std::max(an, bn);
+                n = sbn4::algo::max(an, bn);
                 memset(a + an, 0, (n - an) * 8);
                 memset(b + bn, 0, (n - bn) * 8);
                 packed = true;
@@ -592,10 +592,10 @@ int jacobi_small(const limb *aa, size_t an, const limb *bb, size_t bn, limb *wor
             an = compact52(a, an);
             bn = compact52(b, bn);
             packed = false;
-            n = std::max(an, bn);
+            n = sbn4::algo::max(an, bn);
             memset(a + an, 0, (n - an + 1) * 8);
             memset(b + bn, 0, (n - bn + 1) * 8);
-            if (std::min(an, bn) <= 2)
+            if (sbn4::algo::min(an, bn) <= 2)
                 return short_state(a, an, b, bn, state);
         }
         const int cmp = compare(a, b, n);
@@ -606,7 +606,7 @@ int jacobi_small(const limb *aa, size_t an, const limb *bb, size_t bn, limb *wor
         core::sub_n(large, large, small, n);
         ln = norm(large, n);
         state(cmp > 0 ? 1 : 0, 1);
-        if (std::min(an, bn) <= 2)
+        if (sbn4::algo::min(an, bn) <= 2)
             return short_state(a, an, b, bn, state);
         if (ln >= sn) {
             limb q;

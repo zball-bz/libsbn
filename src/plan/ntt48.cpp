@@ -18,8 +18,7 @@
 #include "gen/znver5/ntt48_loaded_rule.hpp"
 #include "gen/znver5/ntt48_team_rule.hpp"
 #include "core/ntt48/instances.hpp"
-#include <algorithm>
-
+#include "common/algo.hpp"
 namespace sbn4::plan {
 
 namespace {
@@ -70,10 +69,11 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &limits
         unsigned c = 0;
         while (c + 1 < gen::ntt48_team_classes && threads >= gen::ntt48_team_class_threads[c + 1]) ++c;
         unsigned lo = gen::ntt48_team_rule_start[c], hi = gen::ntt48_team_rule_start[c + 1] - 1;
-        // Above the measured totals: the width of the class's last run (W32 never beat W16: the SMT pairs add no
-        // bandwidth), primes and layout by the one-thread ranking below.
+        // Above the measured totals: cap at the class's last run width for >= 16 (W32 never beat W16 and ranks 17..31
+        // are SMT siblings on 16C/32T), while physical non-power-of-two counts < 16 keep their full width.
         if (total > gen::ntt48_team_rule_last_total) {
-            threads = gen::ntt48_team_rule[hi].width;
+            if (threads >= 16) threads = gen::ntt48_team_rule[hi].width;
+            else threads = sbn4::algo::min(threads, ntt48_max_width);
             lo = hi + 1;
         }
         while (lo < hi) {   // the last run starting at or below total (the first run starts at the first total)
@@ -83,9 +83,31 @@ status ntt48_query(size_t an, size_t bn, bool square, const ntt48_limits &limits
         }
         if (lo <= hi) {
             const auto &w = gen::ntt48_team_rule[lo];
-            if (w.width >= 2 && of(w.np).query(an, bn, square, ranked[0], &limit, w.flat ? 1 : 0, w.width)) {
-                score[0] = -1;
-                count = 1;
+            unsigned use_np = w.np, use_w = w.width;
+            bool use_flat = w.flat;
+            if (use_w >= 2) {
+                if (!use_flat) {
+                    // Bailey scales across physical non-po2 thread counts < 16 (keep >= 16 capped at 16 to avoid SMT).
+                    // For 9..15 threads, widen only once total >= 1M (past 1-CCD L3 spill) so fill-first 8+k
+                    // ladders (including fp_sqrt) never regress below 1M.
+                    if (threads < 16 && threads > use_w && use_w >= gen::ntt48_team_class_threads[c] &&
+                        (threads < 9 || total >= 1048576))
+                        use_w = threads;
+                } else {
+                    // Flat: match prime count to single-CCD non-po2 widths (3, 5, 6, 7). Dual-CCD widths (>= 8)
+                    // stay on 1-CCD Flat W8 until Bailey takes over (avoids fill-first 8+k regression); direct
+                    // callers requesting width >= 2 * np still use DualFlatTeamRun.
+                    if (threads == 3) {
+                        if (total <= 800000) use_np = 6, use_w = 3;
+                    } else if (threads >= 5 && threads <= 7) {
+                        use_np = threads, use_w = threads;
+                    }
+                }
+                if (of(use_np).query(an, bn, square, ranked[0], &limit, use_flat ? 1 : 0, use_w) ||
+                    of(w.np).query(an, bn, square, ranked[0], &limit, w.flat ? 1 : 0, w.width)) {
+                    score[0] = -1;
+                    count = 1;
+                } else threads = 1;
             } else threads = 1;
         }
     }
@@ -189,7 +211,7 @@ status ntt48_query_fold(size_t an, size_t bn, bool square, unsigned np, ntt48_pl
     SBN4_COUNT_QUERY_KEY(ntt48, 2, an, bn, square, np);
     uint32_t limit = ntt48_limit_root_order;
     if (np >= 4 && np <= 10) {
-        const size_t t = an + (square ? an : bn), longer = std::max(an, square ? an : bn);
+        const size_t t = an + (square ? an : bn), longer = sbn4::algo::max(an, square ? an : bn);
         for (int l = 26; l >= 4; --l) {
             ntt48_plan p;
             if (!of(np).query(an, bn, square, p, &limit, 64 + l, 1)) {
@@ -243,7 +265,7 @@ status ntt48_query_ring_at(size_t an, size_t bn, unsigned np, unsigned row_log, 
     ntt48_plan p;
     if (np >= 4 && np <= 10 && row_log >= 4 && row_log <= 26 &&
         of(np).query(an, bn, square, p, &limit, 64 + int(row_log), width < 1 ? 1 : width) &&
-        ntt48_ring_limbs(p) >= std::max(an, bn)) {
+        ntt48_ring_limbs(p) >= sbn4::algo::max(an, bn)) {
         out = p;
         return ok_status();
     }

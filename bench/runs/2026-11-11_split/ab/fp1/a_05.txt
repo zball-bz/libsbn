@@ -1,0 +1,103 @@
+mul k256	1606.4
+qe mul k256	1605.2
+mul k400	3175.3
+mul k1000	9188.5
+mul k2500	26148.2
+mul k4000	39467.8
+mul k8000	89729.6
+sqr k256	952.0
+sqr k400	2164.6
+sqr k1000	6849.6
+sqr k4000	28463.0
+qe sqr k600	3670.5
+qe sqr k2000	13418.6
+inv k256	1631.6
+qe inv k256	1631.3
+inv k450	4534.3
+inv k540	6216.4
+qe inv k540	6290.1
+inv k1000	13191.8
+inv k2000	28888.0
+qe inv k2000	29335.5
+inv k4000	61402.4
+inv k8000	134761.9
+rsqrt k256	2653.1
+qe rsqrt k256	2624.6
+rsqrt k450	6490.2
+rsqrt k600	10485.5
+qe rsqrt k600	10701.2
+rsqrt k1000	19879.5
+rsqrt k2000	44647.6
+qe rsqrt k2000	45147.3
+rsqrt k4000	95085.1
+rsqrt k8000	214078.1
+div k256	2243.7
+qe div k256	2229.7
+div k450	6122.9
+div k540	8381.1
+div k600	9253.8
+qe div k600	9450.7
+div k700	11952.7
+div k900	16094.2
+div k1020	19224.7
+div k2000	39910.0
+qe div k2000	40408.7
+div k4000	83129.8
+div k8000	181783.0
+sqrt k256	2078.5
+qe sqrt k256	2062.5
+sqrt k450	4453.8
+sqrt k540	6867.3
+qe sqrt k540	6884.4
+sqrt k640	10785.8
+sqrt k800	13941.5
+sqrt k1030	21483.8
+sqrt k2000	44256.4
+qe sqrt k2000	44837.6
+sqrt k4000	94193.3
+sqrt k8000	201712.2
+cbrt k256	6200.1
+qe cbrt k256	6148.0
+cbrt k450	13877.1
+cbrt k600	17366.2
+qe cbrt k600	17494.1
+cbrt k1000	35291.1
+cbrt k2000	78326.3
+qe cbrt k2000	78800.6
+cbrt k4000	173343.1
+short inv1 k256	286.8
+short div2 k256	966.6
+short inv1 k600	596.0
+short div2 k600	2260.9
+short sqrt2 k600	7516.7
+short inv1 k4000	3478.2
+short div2 k4000	15058.4
+short sqrt2 k4000	61866.2
+query mul k256	7.2
+query sqr k256	7.3
+query inv k256	6.7
+query rsqrt k256	6.3
+query div k256	9.6
+query sqrt k256	8.1
+query cbrt k256	2.8
+query mul k600	48.6
+query sqr k600	48.5
+query inv k600	221.5
+query rsqrt k600	190.7
+query div k600	209.5
+query sqrt k600	32.7
+query cbrt k600	130.7
+query mul k2000	54.0
+query sqr k2000	52.9
+query inv k2000	394.7
+query rsqrt k2000	477.0
+query div k2000	463.7
+query sqrt k2000	570.5
+query cbrt k2000	643.7
+query mul k8000	56.2
+query sqr k8000	56.2
+query inv k8000	814.1
+query rsqrt k8000	812.2
+query div k8000	817.8
+query sqrt k8000	736.2
+query cbrt k8000	3348.8
