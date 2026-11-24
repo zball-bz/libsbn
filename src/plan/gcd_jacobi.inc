@@ -77,8 +77,9 @@ static status quote_jacobi(size_t na, size_t nn, gcd_method m, size_t leaf, size
 status jacobi_query(size_t na, size_t nn, const mul_limits &lim, gcd_plan &p, const tuning &tu) noexcept {
     SBN4_COUNT_QUERY(jacobi);
     const bool small = sbn4::algo::max(na, nn) < gcd_hgcd_min || sbn4::algo::min(na, nn) <= 2;
-    return quote_jacobi(na, nn, small ? gcd_method::small : gcd_method::hgcd, gcd_leaf, gcd_finish, lim, p, tu,
-                        gcd_dot_min, gcd_reduce_min);
+    return quote_jacobi(na, nn, small ? gcd_method::small : gcd_method::hgcd,
+                        gcd_default_leaf(na, nn, lim.threads), gcd_finish, lim, p, tu, gcd_dot_min,
+                        gcd_reduce_min);
 }
 
 status jacobi_query_forced(size_t na, size_t nn, gcd_method m, size_t leaf, size_t finish, const mul_limits &lim,

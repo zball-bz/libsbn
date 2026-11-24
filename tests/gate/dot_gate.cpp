@@ -273,6 +273,49 @@ static void run_mac(const ntt48_plan &p, bool ones, team_view tv = {}) {
                       "ntt48 forward_mac np %u: %zu x %zu, three sides on a team", p.np, an, bn);
         }
     }
+    // Batched two-dot forward_mac2 and 2x2 mac_mat (run before product() overwrites tables on scratch).
+    vec r0_got, r1_got;
+    {
+        frame_scope bscope(f);
+        const uint64_t pw = ntt48_mac_pair_work_bytes(p);
+        CHECK(pw >= p.work_bytes);
+        void *pwork = f.take(pw, std::max<uint64_t>(p.work_alignment, 64));
+        limb *r0 = f.take<limb>(an + bn + 1), *r1 = f.take<limb>(an + bn + 1);
+        r0[an + bn] = r1[an + bn] = 0x5a5a5a5a5a5a5a5aull;
+        std::vector<uint8_t> sp2(2 * sb);
+        void *const s2p[2] = {sp2.data(), sp2.data() + sb};
+        const limb *const in2[2] = {b0.data(), b1.data()};
+        ntt48_forward_mac2(p, tables, s2p, in2, r0, a0.data(), 0, a1.data(), 1, r1, a1.data(), 0, a0.data(), 1, pwork, tv);
+        CHECK(r0[an + bn] == 0x5a5a5a5a5a5a5a5aull && r1[an + bn] == 0x5a5a5a5a5a5a5a5aull);
+        r0_got.assign(r0, r0 + an + bn);
+        r1_got.assign(r1, r1 + an + bn);
+    }
+    vec a2, a3, b2, b3, mat_got[4];
+    const bool do_mat = an <= 50000;
+    if (do_mat) {
+        frame_scope mscope(f);
+        const uint64_t mw = ntt48_mac_mat_work_bytes(p);
+        CHECK(mw >= p.work_bytes);
+        void *mwork = f.take(mw, std::max<uint64_t>(p.work_alignment, 64));
+        a2.resize(an), a3.resize(an), b2.resize(bn), b3.resize(bn);
+        for (vec *v : {&a2, &a3, &b2, &b3})
+            for (auto &x : *v) x = ones ? ~limb(0) : R();
+        b2[bn - 1] = b3[bn - 1] = 0;
+        std::vector<uint8_t> sp4(4 * sb);
+        void *const s4[4] = {sp4.data(), sp4.data() + sb, sp4.data() + 2 * sb, sp4.data() + 3 * sb};
+        const limb *const in_b[4] = {b0.data(), b1.data(), b2.data(), b3.data()};
+        const limb *const in_a[4] = {a0.data(), a1.data(), a2.data(), a3.data()};
+        limb *mr[4];
+        for (unsigned d = 0; d < 4; ++d) {
+            mr[d] = f.take<limb>(an + bn + 1);
+            mr[d][an + bn] = 0x5a5a5a5a5a5a5a5aull;
+        }
+        ntt48_mac_mat(p, tables, s4, in_b, in_a, mr, mwork, tv);
+        for (unsigned d = 0; d < 4; ++d) {
+            CHECK(mr[d][an + bn] == 0x5a5a5a5a5a5a5a5aull);
+            mat_got[d].assign(mr[d], mr[d] + an + bn);
+        }
+    }
     vec ref = product(a0, b0), t = product(a1, b1);
     limb c = 0;
     for (size_t i = 0; i < ref.size(); ++i) {
@@ -283,6 +326,20 @@ static void run_mac(const ntt48_plan &p, bool ones, team_view tv = {}) {
     }
     CHECK_MSG(!c && std::equal(ref.begin(), ref.end(), r.begin()) && r[an + bn] == 0x5a5a5a5a5a5a5a5aull && st == before,
               "ntt48 mac np %u T %u: %zu x %zu %s", p.np, p.trunk_bits, an, bn, ones ? "ones" : "random");
+    {
+        const vec ref_swap = dot_of(a1, b0, a0, b1);
+        CHECK_MSG(r0_got == ref && std::equal(ref_swap.begin(), ref_swap.begin() + long(an + bn), r1_got.begin()),
+                  "ntt48 forward_mac2 np %u: %zu x %zu", p.np, an, bn);
+    }
+    if (do_mat) {
+        const vec *av[4] = {&a0, &a1, &a2, &a3}, *bv[4] = {&b0, &b1, &b2, &b3};
+        for (unsigned row = 0; row < 2; ++row)
+            for (unsigned col = 0; col < 2; ++col) {
+                const vec mref = dot_of(*av[2 * row], *bv[col], *av[2 * row + 1], *bv[2 + col]);
+                CHECK_MSG(std::equal(mref.begin(), mref.begin() + long(an + bn), mat_got[2 * row + col].begin()),
+                          "ntt48 mac_mat np %u row %u col %u: %zu x %zu", p.np, row, col, an, bn);
+            }
+    }
     ++macs;
 }
 

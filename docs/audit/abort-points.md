@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 309，precondition 348，trap 10，124 个文件。
+合计：invariant 313，precondition 350，trap 10，124 个文件。
 
 ## src/api/fp.hpp
 
@@ -189,9 +189,12 @@
 ## src/core/ntt48/avx512/instance.hpp
 
 - invariant: dual flat span base
+- invariant: ntt48 forward_mac2: a Flat MAC2 plan
+- invariant: ntt48 forward_mac2: side indices in [0, 2)
 - invariant: ntt48 forward_mac: the dot's sides among the forwarded
 - invariant: ntt48 lean: a product's prime groups
-- invariant: ntt48 mac: a Flat plan of two terms
+- invariant: ntt48 mac: a Flat plan of two terms (×2)
+- invariant: ntt48 mac_mat: a Flat MAC2 plan
 - invariant: ntt48 plan geometry replay (×2)
 - invariant: ntt48 scratch sizer
 - invariant: ntt48 stored spectra: 1 .. ntt48_forward_max sides (×2)
@@ -733,10 +736,12 @@
 - precondition: ntt48 output limb aligned
 - precondition: ntt48 stored rows: a linear Bailey product (×3)
 - precondition: ntt48 stored spectrum: a middle plan, a linear Bailey product, or a linear Flat product into 64-byte aligned r
+- precondition: ntt48_forward_mac2: a two-term plan, r0/r1 64-byte aligned
 - precondition: ntt48_forward_mac: 1 .. ntt48_forward_max sides, the dot's among them
 - precondition: ntt48_forward_mac: a two-term plan, r 64-byte aligned
 - precondition: ntt48_forward_n: 1 .. ntt48_forward_max sides
 - precondition: ntt48_mac: a two-term plan, r 64-byte aligned
+- precondition: ntt48_mac_mat: a two-term plan, r[0..3] 64-byte aligned
 - precondition: ntt48_query_lean: 1 <= group < np, 4 <= np <= 10
 
 ## src/plan/radix.cpp

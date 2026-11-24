@@ -10,6 +10,7 @@
 // exactly the quote at a PROT_NONE page; inputs preserved; the one call's zeros; on a team of 2..4 ranks the one-rank
 // cofactors.
 #include "api/gcd.hpp"
+#include "api/mul.hpp"
 #include "support/gate.hpp"
 #include "support/oracle.hpp"
 #include "team/team.hpp"
@@ -245,6 +246,29 @@ static void team_checks() {
         CHECK_MSG(rw.g == r1.g && rw.x == r1.x && rw.y == r1.y && rw.xneg == r1.xneg && rw.yneg == r1.yneg,
                   "team of %u: %zu limbs", w, n);
         if (slow) break;
+    }
+    if (!slow) {   // NTT48 tier + deferred-column forward_mac2: Bezout identity and W1 == team
+        const size_t n = 140000;
+        const vec a = random_vec(n), b = random_vec(n - 5);
+        gcd_plan p1{}, pw{};
+        CHECK(gcdext_query(a.size(), b.size(), 3, mul_limits{}, p1).ok());
+        CHECK(gcdext_query(a.size(), b.size(), 3, mul_limits{0, w}, pw).ok() && pw.worker_stack_bytes <= to.stack_bytes);
+        const result r1 = run(p1, a, b), rw = run(pw, a, b, team_view{t, 0, w});
+        CHECK_MSG(rw.g == r1.g && rw.x == r1.x && rw.y == r1.y && rw.xneg == r1.xneg && rw.yneg == r1.yneg,
+                  "team of %u: NTT48 %zu limbs", w, n);
+        std::vector<uint8_t> mulbuf(size_t(64) << 20);
+        frame mf(mulbuf.data(), mulbuf.size());
+        const exec me{mf, team_view{t, 0, w}};
+        vec xa(r1.x.size() + a.size(), 0), yb(r1.y.size() + b.size(), 0);
+        if (!r1.x.empty()) CHECK(sbn4::mul(me, xa.data(), a.data(), a.size(), r1.x.data(), r1.x.size()).ok());
+        if (!r1.y.empty()) CHECK(sbn4::mul(me, yb.data(), b.data(), b.size(), r1.y.data(), r1.y.size()).ok());
+        xa = trimmed(xa), yb = trimmed(yb);
+        const bool id = r1.x.empty() || r1.y.empty()
+                            ? (r1.x.empty() ? (!r1.yneg && yb == r1.g) : (!r1.xneg && xa == r1.g))
+                            : (r1.xneg != r1.yneg &&
+                               (r1.xneg ? (cmpv(yb, xa) >= 0 && subv(yb, xa) == r1.g)
+                                        : (cmpv(xa, yb) >= 0 && subv(xa, yb) == r1.g)));
+        CHECK_MSG(id, "NTT48 gcdext Bezout identity (%zu limbs)", n);
     }
     team_destroy(t);
     CHECK(sched_setaffinity(0, sizeof set, &set) == 0);

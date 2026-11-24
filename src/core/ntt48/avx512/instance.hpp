@@ -1667,14 +1667,11 @@ struct MacRun {
     EmitMap map;
     int tasks = 0;
 };
-void mac_setup(MacRun &m, const ntt48_plan &p, const Tables &t, core::limb *r, const core::limb *a0, const void *s0,
-               const core::limb *a1, const void *s1, void *work, bool team) {
+void mac_setup_at(MacRun &m, const ntt48_plan &p, const Tables &t, core::limb *r, const core::limb *a0, const void *s0,
+                  const core::limb *a1, const void *s1, uint8_t *pool, uint64_t *tail, uint64_t (*spill)[8], bool team) {
     SBN4_INVARIANT(p.mac && p.flat && !p.middle && geometry(p, m.g), "ntt48 mac: a Flat plan of two terms");
     const Plan &g = m.g;
     m.l = work_layout(p, g);
-    m.base = static_cast<uint8_t *>(work);
-    uint8_t *pool = m.base + m.l.pool_at;
-    auto *tail = reinterpret_cast<uint64_t *>(m.base + m.l.tail_at);
     std::memset(tail, 0, m.l.tail);
     uint8_t *planes[PN];
     for (unsigned k = 0; k < PN; ++k) planes[k] = pool + k * m.l.plane_pitch;
@@ -1693,12 +1690,43 @@ void mac_setup(MacRun &m, const ntt48_plan &p, const Tables &t, core::limb *r, c
     m.product = t.scaled ? flat_product_fn<3, true> : flat_product_fn<3, false>;
     EmitCtx &e = m.e;
     e.pl = &g; e.PS = t.primes; e.G = &t.garner; e.rp = r; e.tail = tail;
-    e.spill = m.l.spill ? reinterpret_cast<uint64_t (*)[8]>(m.base + m.l.spill_at) : nullptr;
+    e.spill = spill;
     e.och = team ? emit_och(g, p) : OCH;
     e.nch = int((g.ntp + e.och - 1) / e.och); e.EK = &t.emit.EK; e.RG = &t.emit.RG; e.reversed = 0; e.vlim = g.Zw;
     for (unsigned k = 0; k < PN; ++k) e.plane[k] = planes[k];
     e.map = &m.map;
     m.tasks = emit_tasks(m.map, g, e.nch, 0);
+}
+void mac_setup(MacRun &m, const ntt48_plan &p, const Tables &t, core::limb *r, const core::limb *a0, const void *s0,
+               const core::limb *a1, const void *s1, void *work, bool team) {
+    SBN4_INVARIANT(p.mac && p.flat && !p.middle && geometry(p, m.g), "ntt48 mac: a Flat plan of two terms");
+    m.l = work_layout(p, m.g);
+    m.base = static_cast<uint8_t *>(work);
+    mac_setup_at(m, p, t, r, a0, s0, a1, s1, m.base + m.l.pool_at,
+                 reinterpret_cast<uint64_t *>(m.base + m.l.tail_at),
+                 m.l.spill ? reinterpret_cast<uint64_t (*)[8]>(m.base + m.l.spill_at) : nullptr, team);
+}
+struct MacBatchLayout {
+    size_t pool_at[4], tail_at[4], spill_at[4];
+    size_t worker_at, per_worker, total;
+};
+MacBatchLayout mac_batch_layout(const ntt48_plan &p, const Plan &g, unsigned ndots, unsigned extra_bufs) {
+    const layout l = work_layout(p, g);
+    const size_t width = p.width > 1 ? p.width : 1;
+    const size_t transform = (2 + extra_bufs) * (g.M2 + 16) * 64;
+    size_t pw = up(sbn4::algo::max(transform, size_t(PN) * (OCH / 8 + 3) * 64), 64);
+    if (width > 1) pw = up(pw, 4096);
+    MacBatchLayout bl{};
+    bl.per_worker = pw;
+    sizer w;
+    for (unsigned d = 0; d < ndots; ++d) {
+        w.take(l.pool, l.alignment); bl.pool_at[d] = w.at - l.pool;
+        w.take(l.tail); bl.tail_at[d] = w.at - l.tail;
+        w.take(l.spill); bl.spill_at[d] = w.at - l.spill;
+    }
+    w.take(pw * width, width > 1 ? 4096 : 64); bl.worker_at = w.at - pw * width;
+    bl.total = w.ok ? up(w.at, 64) : 0;
+    return bl;
 }
 void mac_join(MacRun &m, core::limb *r) {
     emit_join(m.e);
@@ -1839,6 +1867,246 @@ void forward_mac(const ntt48_plan &p, const void *tables, void *const *storage, 
     s.tasks = uint64_t(m.tasks);
     team_run(s.view, forward_mac_rank, &s);
     mac_join(m, r);
+}
+
+// Batched work bytes for forward_mac2 (ndots=2, extra_bufs=0 on team; p.work_bytes on 1 rank) and
+// mac_mat (ndots=4 on team / 2 on 1 rank, extra_bufs=1).
+size_t mac_batch_work_bytes(const ntt48_plan &p, unsigned ndots, unsigned extra_bufs) {
+    Plan g{};
+    if (!p.mac || !p.flat || p.middle || !geometry(p, g)) return 0;
+    if (p.width <= 1 && extra_bufs == 0) return p.work_bytes;
+    const unsigned slots = p.width > 1 ? ndots : sbn4::algo::min(ndots, 2u);
+    return mac_batch_layout(p, g, slots, extra_bufs).total;
+}
+
+namespace {
+// Two stored sides + two independent MAC2 dots in one team region across up to 16 ranks.
+struct ForwardMac2Run {
+    team_view view;
+    uint8_t *spans;
+    size_t span;
+    const MiddleForward *m;
+    uint8_t order[2 * PN][2];
+    uint64_t forwards;
+    FlatCtx *c[2];
+    void (*product)(void *, uint64_t, uint64_t, int, scratch *);
+    EmitCtx *e[2];
+    uint64_t tasks;
+    TeamCounter next[3];   // forwards (2*PN), products (2*PN), emit chunks (2*tasks)
+    std::atomic<uint32_t> stored[2][PN];
+};
+void forward_mac2_rank(void *ptr, unsigned w, unsigned) {
+    auto &s = *static_cast<ForwardMac2Run *>(ptr);
+    frame f(s.spans + size_t(w) * s.span, s.span);
+    auto ready = [&](uint64_t q) {
+        return s.stored[0][q].load(std::memory_order_acquire) && s.stored[1][q].load(std::memory_order_acquire);
+    };
+    auto product = [&](uint64_t id) {
+        const unsigned dot = unsigned(id & 1);
+        const uint64_t q = id >> 1;
+        frame_scope m(f);
+        s.product(s.c[dot], q, q + 1, int(w), &f);
+    };
+    for (;;) {
+        uint64_t id = s.next[1].v.load(std::memory_order_relaxed);
+        if (id < 2 * PN && ready(id >> 1)) {
+            if (s.next[1].v.compare_exchange_weak(id, id + 1, std::memory_order_relaxed)) product(id);
+            continue;
+        }
+        const uint64_t i = claim(s.next[0], 1);
+        if (i >= s.forwards) break;
+        {
+            frame_scope m(f);
+            middle_forward_prime(*s.m, s.order[i][0], s.order[i][1], f);
+        }
+        _mm_sfence();
+        s.stored[s.order[i][0]][s.order[i][1]].store(1, std::memory_order_release);
+    }
+    for (uint64_t id = claim(s.next[1], 1); id < 2 * PN; id = claim(s.next[1], 1)) {
+        const uint64_t q = id >> 1;
+        for (unsigned k = 0; !ready(q); ++k) {
+            if (k >= 4096) _mm_pause();
+            if (k >= (1u << 20)) team::yield();
+        }
+        product(id);
+    }
+    team_barrier(s.view, w);
+    const uint64_t total_emit = 2 * s.tasks;
+    for (uint64_t i = claim(s.next[2], 1); i < total_emit; i = claim(s.next[2], 1)) {
+        const unsigned dot = unsigned(i / s.tasks);
+        const int ci = int(i % s.tasks);
+        frame_scope m(f);
+        emit_fn<8>(s.e[dot], ci, int(w), &f);
+    }
+}
+
+// 2x2 matrix composition (4 stored sides + 2 fused rows x PN primes -> 4 outputs) in one team region across up to 16 ranks.
+struct MacMatRun {
+    team_view view;
+    uint8_t *spans;
+    size_t span;
+    const MiddleForward *m;
+    uint8_t order[4 * PN][2];
+    uint64_t forwards;
+    FlatCtx *c[4];
+    void (*row_fn)(const FlatCtx &, const FlatCtx &, unsigned, int, frame *);
+    EmitCtx *e[4];
+    uint64_t tasks;
+    TeamCounter next[3];   // forwards (4*PN), row-prime tasks (2*PN), emit chunks (4*tasks)
+    std::atomic<uint32_t> stored[4][PN];
+};
+void mac_mat_rank(void *ptr, unsigned w, unsigned) {
+    auto &s = *static_cast<MacMatRun *>(ptr);
+    frame f(s.spans + size_t(w) * s.span, s.span);
+    auto ready = [&](uint64_t q) {
+        return s.stored[0][q].load(std::memory_order_acquire) && s.stored[1][q].load(std::memory_order_acquire) &&
+               s.stored[2][q].load(std::memory_order_acquire) && s.stored[3][q].load(std::memory_order_acquire);
+    };
+    auto run_row = [&](uint64_t id) {
+        const unsigned row = unsigned(id & 1);
+        const unsigned q = unsigned(id >> 1);
+        frame_scope m(f);
+        s.row_fn(*s.c[2 * row], *s.c[2 * row + 1], q, int(w), &f);
+    };
+    for (;;) {
+        uint64_t id = s.next[1].v.load(std::memory_order_relaxed);
+        if (id < 2 * PN && ready(id >> 1)) {
+            if (s.next[1].v.compare_exchange_weak(id, id + 1, std::memory_order_relaxed)) run_row(id);
+            continue;
+        }
+        const uint64_t i = claim(s.next[0], 1);
+        if (i >= s.forwards) break;
+        {
+            frame_scope m(f);
+            middle_forward_prime(*s.m, s.order[i][0], s.order[i][1], f);
+        }
+        _mm_sfence();
+        s.stored[s.order[i][0]][s.order[i][1]].store(1, std::memory_order_release);
+    }
+    for (uint64_t id = claim(s.next[1], 1); id < 2 * PN; id = claim(s.next[1], 1)) {
+        const uint64_t q = id >> 1;
+        for (unsigned k = 0; !ready(q); ++k) {
+            if (k >= 4096) _mm_pause();
+            if (k >= (1u << 20)) team::yield();
+        }
+        run_row(id);
+    }
+    team_barrier(s.view, w);
+    const uint64_t total_emit = 4 * s.tasks;
+    for (uint64_t i = claim(s.next[2], 1); i < total_emit; i = claim(s.next[2], 1)) {
+        const unsigned d = unsigned(i / s.tasks);
+        const int ci = int(i % s.tasks);
+        frame_scope m(f);
+        emit_fn<8>(s.e[d], ci, int(w), &f);
+    }
+}
+}  // namespace
+
+void forward_mac2(const ntt48_plan &p, const void *tables, void *const storage[2], const core::limb *const b[2],
+                  core::limb *r0, const core::limb *x00, unsigned j00, const core::limb *x01, unsigned j01,
+                  core::limb *r1, const core::limb *x10, unsigned j10, const core::limb *x11, unsigned j11,
+                  void *work, team_view team) {
+    const unsigned fw = mac_width(p, team);
+    SBN4_INVARIANT(j00 < 2 && j01 < 2 && j10 < 2 && j11 < 2, "ntt48 forward_mac2: side indices in [0, 2)");
+    if (fw <= 1) {
+        middle_forward(p, tables, storage, b, 2, work, team);
+        mac(p, tables, r0, x00, storage[j00], x01, storage[j01], work, team);
+        mac(p, tables, r1, x10, storage[j10], x11, storage[j11], work, team);
+        return;
+    }
+    const auto &t = *static_cast<const Tables *>(tables);
+    Plan g{};
+    SBN4_INVARIANT(p.mac && p.flat && !p.middle && geometry(p, g), "ntt48 forward_mac2: a Flat MAC2 plan");
+    const MacBatchLayout bl = mac_batch_layout(p, g, 2, 0);
+    const layout l = work_layout(p, g);
+    auto *base = static_cast<uint8_t *>(work);
+    MacRun m[2];
+    mac_setup_at(m[0], p, t, r0, x00, storage[j00], x01, storage[j01], base + bl.pool_at[0],
+                 reinterpret_cast<uint64_t *>(base + bl.tail_at[0]),
+                 l.spill ? reinterpret_cast<uint64_t (*)[8]>(base + bl.spill_at[0]) : nullptr, true);
+    mac_setup_at(m[1], p, t, r1, x10, storage[j10], x11, storage[j11], base + bl.pool_at[1],
+                 reinterpret_cast<uint64_t *>(base + bl.tail_at[1]),
+                 l.spill ? reinterpret_cast<uint64_t (*)[8]>(base + bl.spill_at[1]) : nullptr, true);
+    MiddleForward fwd{&m[0].g, &t, {}, p.bn, {}, 2, base + bl.worker_at, bl.per_worker, {}};
+    for (unsigned j = 0; j < 2; ++j) fwd.b[j] = b[j], fwd.planes[j] = const_cast<uint8_t *>(middle_planes(storage[j]));
+    ForwardMac2Run s{};
+    s.view = team_part(team, 0, fw);
+    s.spans = base + bl.worker_at;
+    s.span = bl.per_worker;
+    s.m = &fwd;
+    unsigned n = 0;
+    for (unsigned q = 0; q < PN; ++q) {
+        s.order[n][0] = 0, s.order[n++][1] = uint8_t(q);
+        s.order[n][0] = 1, s.order[n++][1] = uint8_t(q);
+    }
+    s.forwards = n;
+    s.c[0] = &m[0].c; s.c[1] = &m[1].c;
+    s.product = m[0].product;
+    s.e[0] = &m[0].e; s.e[1] = &m[1].e;
+    s.tasks = uint64_t(m[0].tasks);
+    team_run(s.view, forward_mac2_rank, &s);
+    mac_join(m[0], r0);
+    mac_join(m[1], r1);
+}
+
+void mac_mat(const ntt48_plan &p, const void *tables, void *const s1[4], const core::limb *const b[4],
+             const core::limb *const a[4], core::limb *const r[4], void *work, team_view team) {
+    const unsigned fw = mac_width(p, team);
+    const auto &t = *static_cast<const Tables *>(tables);
+    Plan g{};
+    SBN4_INVARIANT(p.mac && p.flat && !p.middle && geometry(p, g), "ntt48 mac_mat: a Flat MAC2 plan");
+    auto row_fn = t.scaled ? flat_mac_row_prime<true> : flat_mac_row_prime<false>;
+    auto *base = static_cast<uint8_t *>(work);
+    const layout l = work_layout(p, g);
+    if (fw <= 1) {
+        const MacBatchLayout bl = mac_batch_layout(p, g, 2, 1);
+        frame worker(base + bl.worker_at, bl.per_worker);
+        MiddleForward fwd{&g, &t, {}, p.bn, {}, 4, base + bl.worker_at, bl.per_worker, {}};
+        for (unsigned j = 0; j < 4; ++j) fwd.b[j] = b[j], fwd.planes[j] = const_cast<uint8_t *>(middle_planes(s1[j]));
+        for (unsigned j = 0; j < 4; ++j)
+            for (unsigned q = 0; q < PN; ++q) { frame_scope sc(worker); middle_forward_prime(fwd, j, q, worker); }
+        for (unsigned row = 0; row < 2; ++row) {
+            MacRun m[2];
+            mac_setup_at(m[0], p, t, r[2 * row], a[2 * row], s1[0], a[2 * row + 1], s1[2], base + bl.pool_at[0],
+                         reinterpret_cast<uint64_t *>(base + bl.tail_at[0]),
+                         l.spill ? reinterpret_cast<uint64_t (*)[8]>(base + bl.spill_at[0]) : nullptr, false);
+            mac_setup_at(m[1], p, t, r[2 * row + 1], a[2 * row], s1[1], a[2 * row + 1], s1[3], base + bl.pool_at[1],
+                         reinterpret_cast<uint64_t *>(base + bl.tail_at[1]),
+                         l.spill ? reinterpret_cast<uint64_t (*)[8]>(base + bl.spill_at[1]) : nullptr, false);
+            for (unsigned q = 0; q < PN; ++q) { frame_scope sc(worker); row_fn(m[0].c, m[1].c, q, 0, &worker); }
+            for (unsigned col = 0; col < 2; ++col) {
+                for (int ci = 0; ci < m[col].tasks; ++ci) { frame_scope sc(worker); emit_fn<8>(&m[col].e, ci, 0, &worker); }
+                mac_join(m[col], r[2 * row + col]);
+            }
+        }
+        return;
+    }
+    const MacBatchLayout bl = mac_batch_layout(p, g, 4, 1);
+    MacRun m[4];
+    for (unsigned row = 0; row < 2; ++row) {
+        mac_setup_at(m[2 * row], p, t, r[2 * row], a[2 * row], s1[0], a[2 * row + 1], s1[2], base + bl.pool_at[2 * row],
+                     reinterpret_cast<uint64_t *>(base + bl.tail_at[2 * row]),
+                     l.spill ? reinterpret_cast<uint64_t (*)[8]>(base + bl.spill_at[2 * row]) : nullptr, true);
+        mac_setup_at(m[2 * row + 1], p, t, r[2 * row + 1], a[2 * row], s1[1], a[2 * row + 1], s1[3],
+                     base + bl.pool_at[2 * row + 1], reinterpret_cast<uint64_t *>(base + bl.tail_at[2 * row + 1]),
+                     l.spill ? reinterpret_cast<uint64_t (*)[8]>(base + bl.spill_at[2 * row + 1]) : nullptr, true);
+    }
+    MiddleForward fwd{&m[0].g, &t, {}, p.bn, {}, 4, base + bl.worker_at, bl.per_worker, {}};
+    for (unsigned j = 0; j < 4; ++j) fwd.b[j] = b[j], fwd.planes[j] = const_cast<uint8_t *>(middle_planes(s1[j]));
+    MacMatRun s{};
+    s.view = team_part(team, 0, fw);
+    s.spans = base + bl.worker_at;
+    s.span = bl.per_worker;
+    s.m = &fwd;
+    unsigned n = 0;
+    for (unsigned q = 0; q < PN; ++q)
+        for (unsigned j = 0; j < 4; ++j) s.order[n][0] = uint8_t(j), s.order[n++][1] = uint8_t(q);
+    s.forwards = n;
+    for (unsigned d = 0; d < 4; ++d) s.c[d] = &m[d].c, s.e[d] = &m[d].e;
+    s.row_fn = row_fn;
+    s.tasks = uint64_t(m[0].tasks);
+    team_run(s.view, mac_mat_rank, &s);
+    for (unsigned d = 0; d < 4; ++d) mac_join(m[d], r[d]);
 }
 
 }  // namespace sbn4::ntt48::SBN4_P48_NS

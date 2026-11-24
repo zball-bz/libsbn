@@ -452,6 +452,57 @@ void flat_product_fn(void *arg,uint64_t lo,uint64_t hi,int w,frame *space){
     }
 }
 
+// Fused two-output MAC2 row for one prime q: decodes and forwards a0, a1 once into y0, y1, then computes both
+// out0 = inv(y0 * s00 + y1 * s10) and out1 = inv(y0 * s01 + y1 * s11) in a single pointwise pass. Needs
+// 3 * (g.M2 + 16) * sizeof(V) bytes in `space`.
+template<bool Scaled>
+void flat_mac_row_prime(const FlatCtx &c0,const FlatCtx &c1,unsigned q,int w,frame *space){
+    const auto &g=*c0.pl;const auto &p=c0.primes->P[q];const auto &pv=c0.primes->V[q];
+    V *y0=space->template take<V>(g.M2+16);
+    V *y1=space->template take<V>(g.M2+16);
+    V *t0=space->template take<V>(g.M2+16);
+    const Pk52 pack=pk52_mk();
+    flat_decode(y0,c0.b[0],c0.bn[0],c0.constants->b,g,q);
+    flat_forward(y0,g,flat_input_vectors(c0.bn[0],g.T),p,pv);
+    flat_pad_frequency(y0,g);
+    flat_decode(y1,c0.b[1],c0.bn[1],c0.constants->b,g,q);
+    flat_forward(y1,g,flat_input_vectors(c0.bn[1],g.T),p,pv);
+    flat_pad_frequency(y1,g);
+    if(c0.counts)c0.counts[w].row_forward+=2;
+    const auto *b00=reinterpret_cast<const uint8_t *>(c0.cached[0][q]);
+    const auto *b10=reinterpret_cast<const uint8_t *>(c0.cached[1][q]);
+    const auto *b01=reinterpret_cast<const uint8_t *>(c1.cached[0][q]);
+    const auto *b11=reinterpret_cast<const uint8_t *>(c1.cached[1][q]);
+    const V kc0=Scaled?vset(c0.k[0][q]):V{},kr0=Scaled?vset(c0.rec[0][q]):V{};
+    const V kc1=Scaled?vset(c0.k[1][q]):V{},kr1=Scaled?vset(c0.rec[1][q]):V{};
+    for(size_t v=0;v<g.lbw;v+=8){
+        V d0[8],d1[8],u0[8],u1[8];
+        for(unsigned j=0;j<8;++j){
+            u0[j]=y0[v+j];u1[j]=y1[v+j];
+            d0[j]=ldslot<48>(b00+48*(v+j),pack);
+            d1[j]=ldslot<48>(b10+48*(v+j),pack);
+        }
+        const V roots=tower8<false>(p,v);
+        conv8x8<Scaled>(u0,d0,roots,pv,kc0,kr0);
+        conv8x8<Scaled>(u1,d1,roots,pv,kc1,kr1);
+        for(unsigned j=0;j<8;++j)t0[v+j]=_mm512_add_epi64(u0[j],u1[j]);
+        for(unsigned j=0;j<8;++j){
+            d0[j]=ldslot<48>(b01+48*(v+j),pack);
+            d1[j]=ldslot<48>(b11+48*(v+j),pack);
+        }
+        conv8x8<Scaled>(y0+v,d0,roots,pv,kc0,kr0);
+        conv8x8<Scaled>(y1+v,d1,roots,pv,kc1,kr1);
+        for(unsigned j=0;j<8;++j)y0[v+j]=_mm512_add_epi64(y0[v+j],y1[v+j]);
+    }
+    flat_inverse(t0,g,p,pv);
+    for(size_t v=g.lbv;v<g.lbw;++v)t0[v]=_mm512_setzero_si512();
+    flat_store_plane(c0.output[q],t0,g.lbw,pack,pv);
+    flat_inverse(y0,g,p,pv);
+    for(size_t v=g.lbv;v<g.lbw;++v)y0[v]=_mm512_setzero_si512();
+    flat_store_plane(c1.output[q],y0,g.lbw,pack,pv);
+    if(c0.counts){c0.counts[w].row_inverse+=2;c0.counts[w].leaf_products+=(g.lbw/8)*4;}
+}
+
 // ---- Dual-rank-per-prime Flat execution (2 same-CCD ranks per prime q) ------------------------------------
 // Decodes vectors [v_lo, v_hi) of src into dst; when do_zero is set, clears [nv, zero_end). Bit-identical to flat_decode.
 inline void flat_decode_range(V *dst,const uint64_t *src,size_t limbs,const Dec &d,const Plan &g,unsigned q,

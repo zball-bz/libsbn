@@ -22,6 +22,15 @@
     void forward_mac(const plan::ntt48_plan &p, const void *tables, void *const *storage,        \
                      const core::limb *const *b, unsigned count, core::limb *r, const core::limb *a0, \
                      unsigned j0, const core::limb *a1, unsigned j1, void *work, team_view team); \
+    size_t mac_batch_work_bytes(const plan::ntt48_plan &p, unsigned ndots, unsigned extra_bufs); \
+    void forward_mac2(const plan::ntt48_plan &p, const void *tables, void *const storage[2],     \
+                      const core::limb *const b[2], core::limb *r0, const core::limb *x00,       \
+                      unsigned j00, const core::limb *x01, unsigned j01, core::limb *r1,         \
+                      const core::limb *x10, unsigned j10, const core::limb *x11, unsigned j11,  \
+                      void *work, team_view team);                                               \
+    void mac_mat(const plan::ntt48_plan &p, const void *tables, void *const s1[4],               \
+                 const core::limb *const b[4], const core::limb *const a[4],                     \
+                 core::limb *const r[4], void *work, team_view team);                            \
     }
 SBN4_NTT48_DECLARE(4)
 SBN4_NTT48_DECLARE(5)

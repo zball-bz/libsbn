@@ -210,8 +210,8 @@ static status quote_gcd(size_t na, size_t nb, gcd_method m, size_t leaf, size_t 
 status gcd_query(size_t na, size_t nb, const mul_limits &lim, gcd_plan &p, const tuning &tu) noexcept {
     SBN4_COUNT_QUERY(gcd);
     const bool small = sbn4::algo::max(na, nb) < gcd_hgcd_min || sbn4::algo::min(na, nb) <= 2;
-    return quote_gcd(na, nb, small ? gcd_method::small : gcd_method::hgcd, gcd_leaf, gcd_finish, lim, p, tu,
-                     gcd_dot_min, gcd_reduce_min);
+    return quote_gcd(na, nb, small ? gcd_method::small : gcd_method::hgcd,
+                     gcd_default_leaf(na, nb, lim.threads), gcd_finish, lim, p, tu, gcd_dot_min, gcd_reduce_min);
 }
 
 status gcd_query_forced(size_t na, size_t nb, gcd_method m, size_t leaf, size_t finish, const mul_limits &lim,

@@ -36,11 +36,18 @@ struct instance {
                 const void *, void *, team_view);
     void (*forward_mac)(const ntt48_plan &, const void *, void *const *, const core::limb *const *, unsigned,
                         core::limb *, const core::limb *, unsigned, const core::limb *, unsigned, void *, team_view);
+    size_t (*mac_batch_work_bytes)(const ntt48_plan &, unsigned, unsigned);
+    void (*forward_mac2)(const ntt48_plan &, const void *, void *const *, const core::limb *const *, core::limb *,
+                         const core::limb *, unsigned, const core::limb *, unsigned, core::limb *, const core::limb *,
+                         unsigned, const core::limb *, unsigned, void *, team_view);
+    void (*mac_mat)(const ntt48_plan &, const void *, void *const *, const core::limb *const *,
+                    const core::limb *const *, core::limb *const *, void *, team_view);
 };
 #define SBN4_NTT48_ENTRY(N)                                                                                            \
     {ntt48::p48_np##N::query, ntt48::p48_np##N::volume, ntt48::p48_np##N::prepare, ntt48::p48_np##N::execute,           \
      ntt48::p48_np##N::middle_spectrum_bytes, ntt48::p48_np##N::middle_forward, ntt48::p48_np##N::mac,                 \
-     ntt48::p48_np##N::forward_mac}
+     ntt48::p48_np##N::forward_mac, ntt48::p48_np##N::mac_batch_work_bytes, ntt48::p48_np##N::forward_mac2,            \
+     ntt48::p48_np##N::mac_mat}
 constexpr instance instances[] = {SBN4_NTT48_ENTRY(4), SBN4_NTT48_ENTRY(5), SBN4_NTT48_ENTRY(6), SBN4_NTT48_ENTRY(7),
                                   SBN4_NTT48_ENTRY(8), SBN4_NTT48_ENTRY(9), SBN4_NTT48_ENTRY(10)};
 #undef SBN4_NTT48_ENTRY
@@ -396,6 +403,26 @@ void ntt48_forward_mac(const ntt48_plan &p, const void *tables, void *const *sto
                  "ntt48_forward_mac: 1 .. ntt48_forward_max sides, the dot's among them");
     SBN4_REQUIRE(p.mac && (uintptr_t(r) & 63) == 0, "ntt48_forward_mac: a two-term plan, r 64-byte aligned");
     of(p.np).forward_mac(p, tables, storage, b, count, r, a0, j0, a1, j1, work, team);
+}
+
+uint64_t ntt48_mac_pair_work_bytes(const ntt48_plan &p) noexcept { return of(p.np).mac_batch_work_bytes(p, 2, 0); }
+
+void ntt48_forward_mac2(const ntt48_plan &p, const void *tables, void *const storage[2], const core::limb *const b[2],
+                        core::limb *r0, const core::limb *x00, unsigned j00, const core::limb *x01, unsigned j01,
+                        core::limb *r1, const core::limb *x10, unsigned j10, const core::limb *x11, unsigned j11,
+                        void *work, team_view team) noexcept {
+    SBN4_REQUIRE(p.mac && (uintptr_t(r0) & 63) == 0 && (uintptr_t(r1) & 63) == 0,
+                 "ntt48_forward_mac2: a two-term plan, r0/r1 64-byte aligned");
+    of(p.np).forward_mac2(p, tables, storage, b, r0, x00, j00, x01, j01, r1, x10, j10, x11, j11, work, team);
+}
+
+uint64_t ntt48_mac_mat_work_bytes(const ntt48_plan &p) noexcept { return of(p.np).mac_batch_work_bytes(p, 4, 1); }
+
+void ntt48_mac_mat(const ntt48_plan &p, const void *tables, void *const s1[4], const core::limb *const b[4],
+                   const core::limb *const a[4], core::limb *const r[4], void *work, team_view team) noexcept {
+    SBN4_REQUIRE(p.mac && ((uintptr_t(r[0]) | uintptr_t(r[1]) | uintptr_t(r[2]) | uintptr_t(r[3])) & 63) == 0,
+                 "ntt48_mac_mat: a two-term plan, r[0..3] 64-byte aligned");
+    of(p.np).mac_mat(p, tables, s1, b, a, r, work, team);
 }
 
 }  // namespace sbn4::plan

@@ -137,5 +137,17 @@ void ntt48_mac(const ntt48_plan &, const void *tables, core::limb *r, const core
 void ntt48_forward_mac(const ntt48_plan &, const void *tables, void *const *storage, const core::limb *const *b,
                        unsigned count, core::limb *r, const core::limb *a0, unsigned j0, const core::limb *a1,
                        unsigned j1, void *work, team_view team = {}) noexcept;
+// Two stored sides + two independent MAC2 dots in one team region across up to 16 ranks (on 1 rank: sequential,
+// ntt48_mac_pair_work_bytes == p.work_bytes).
+uint64_t ntt48_mac_pair_work_bytes(const ntt48_plan &) noexcept;
+void ntt48_forward_mac2(const ntt48_plan &, const void *tables, void *const storage[2], const core::limb *const b[2],
+                        core::limb *r0, const core::limb *x00, unsigned j00, const core::limb *x01, unsigned j01,
+                        core::limb *r1, const core::limb *x10, unsigned j10, const core::limb *x11, unsigned j11,
+                        void *work, team_view team = {}) noexcept;
+// 2x2 matrix composition by MAC2: forwards b[0..3] once, forwards each row of a[0..3] once (fused two-column row
+// pointwise), and emits all four outputs r[0..3] in one team region across up to 16 ranks.
+uint64_t ntt48_mac_mat_work_bytes(const ntt48_plan &) noexcept;
+void ntt48_mac_mat(const ntt48_plan &, const void *tables, void *const s1[4], const core::limb *const b[4],
+                   const core::limb *const a[4], core::limb *const r[4], void *work, team_view team = {}) noexcept;
 
 }  // namespace sbn4::plan

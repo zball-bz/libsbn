@@ -25,7 +25,12 @@
 namespace sbn4::plan {
 
 // The switches (v3's measured, experiments/results/gcd_hgcd: leaf 48 +0.6 %, 192 +5.1 %; finish 1024 within 1 %).
-inline constexpr size_t gcd_leaf = 96, gcd_finish = 768;
+// On a team (threads > 1, pair >= 2 * gcd_leaf_team) the second rank composes the leaf's matrix in parallel with the
+// caller's Lehmer steps while small products remain serial, so a wider leaf (192) saves 2-4 % at zero extra frame bytes.
+inline constexpr size_t gcd_leaf = 96, gcd_leaf_team = 192, gcd_finish = 768;
+inline constexpr size_t gcd_default_leaf(size_t na, size_t nb, unsigned threads) noexcept {
+    return threads > 1 && (na < nb ? na : nb) >= 2 * gcd_leaf_team ? gcd_leaf_team : gcd_leaf;
+}
 // The small kernels' bound (core::gcd::small_max: what the Lehmer method takes; forced queries to it).
 inline constexpr size_t gcd_small_max = core::gcd::small_max;
 // The rule's switch to the HGCD (GCD, symbol), and the one-call path without a frame below it (either operand at most

@@ -151,6 +151,11 @@ using core::gcd::no_observer;
 // the rank's own scratch, a barrier between. From gcd_team_dot_nfull points of the dot's shape; smaller ones on the
 // caller alone.
 constexpr unsigned gcd_team_ranks = 8;
+constexpr unsigned gcd_ntt_ranks = 16;
+// Cross-CCD crossover (Zen 5 16C dual-CCD): mac_mat scales across both CCDs from ~200K limbs; ring forward_mac2
+// needs >= 900K limbs before 16-rank compute outweighs cross-CCD copy traffic (and avoids +32 MiB work at 1M).
+constexpr size_t gcd_ntt_dual_ccd_mac = 200000;
+constexpr size_t gcd_ntt_dual_ccd_ring = 900000;
 constexpr uint32_t gcd_team_dot_nfull = 512;
 
 struct dot_tasks {

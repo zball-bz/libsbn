@@ -164,36 +164,41 @@ struct engine {
         return mac_memo.get(1, an, bn, 0, p, [&](ntt48_plan &q) { return mac_plan_query(an, bn, q); });
     }
     bool mac_plan_query(size_t an, size_t bn, ntt48_plan &p) const noexcept {
-        const unsigned w = mac_width();
+        const unsigned w = mac_width(an + bn, gcd_ntt_dual_ccd_mac);
         uint64_t best = UINT64_MAX;
         for (unsigned np = 4; np <= 10; ++np) {
             ntt48_plan q{};
             if (!ntt48_query_mac(an, bn, np, q, w).ok()) continue;
-            const uint64_t cost = ntt48_flat_cost(q, w);
+            // Batched 2*np tasks (mac_mat: 2 rows x np primes; forward_mac2: 2 dots x np primes) across w ranks.
+            const uint64_t rounds = w > 1 ? (2 * np + w - 1) / w : np;
+            const uint64_t cost = (uint64_t(q.row_log) * ntt48_flat_unit[np] * rounds) << q.row_log;
             if (cost < best) best = cost, p = q;
         }
         return best != UINT64_MAX;
     }
-    // The NTT48 dots' plans on a team: up to gcd_team_ranks (one CCD) of its ranks, each dot's primes' products and
-    // its emit's chunks claimed by them (ntt48_query_mac with a width). 12 ranks across both CCDs ran 1 % slower than
-    // 8: the products are claimed per prime (4-10 of them), 2026-11-01.
-    unsigned mac_width() const noexcept { return rule.threads > 1 ? sbn4::algo::min(rule.threads, gcd_team_ranks) : 1u; }
+    // Batched NTT48 dots (mac_mat / forward_mac2): stay on one CCD (8 ranks) below the cross-CCD crossover,
+    // scale across both CCDs (up to gcd_ntt_ranks = 16) above it.
+    unsigned mac_width(size_t span, size_t dual_min) const noexcept {
+        if (rule.threads <= 1) return 1u;
+        const unsigned cap = span >= dual_min ? gcd_ntt_ranks : gcd_team_ranks;
+        return sbn4::algo::min(rule.threads, cap);
+    }
     team_view mac_team(const ntt48_plan &p) const noexcept {
         return team_part(e.team, 0, sbn4::algo::min<unsigned>(p.width > 1 ? p.width : 1, e.team.t ? e.team.width : 1));
     }
-    static uint64_t mac_common_bytes(const ntt48_plan &q, unsigned spectra) noexcept {
+    static uint64_t mac_common_bytes(const ntt48_plan &q, unsigned spectra, uint64_t work_bytes) noexcept {
         return take_bytes(q.table_bytes) + spectra * take_bytes(ntt48_spectrum_bytes(q)) +
-               take_bytes(q.work_bytes, sbn4::algo::max<uint64_t>(q.work_alignment, 64));
+               take_bytes(work_bytes, sbn4::algo::max<uint64_t>(q.work_alignment, 64));
     }
-    // The composition by NTT48 dots of M (m limbs) by M1 (stored with a zero limb above, q limbs): the tables, M1's
-    // four spectra, the work (a team plan's: a span per rank), a row's two results.
+    // The composition by batched NTT48 dots (ntt48_mac_mat): tables, M1's four spectra, batched work, four results.
     static uint64_t compose_mac_bytes(const ntt48_plan &p) noexcept {
-        return mac_common_bytes(p, 4) + 2 * limbs_bytes(p.an + p.bn);
+        return mac_common_bytes(p, 4, ntt48_mac_mat_work_bytes(p)) + 4 * limbs_bytes(p.an + p.bn);
     }
-    // The adjustment of p x M (m limbs, each dot's operand with a zero limb above) by NTT48 dots: the tables, the low
-    // parts' two spectra, the work, the two sums, two complements, a copy of a's low part.
+    // The adjustment by batched NTT48 dots (ntt48_forward_mac2): tables, two spectra, batched work, two sums,
+    // two complements, copy of a's low part.
     static uint64_t adjust_mac_bytes(const ntt48_plan &q) noexcept {
-        return mac_common_bytes(q, 2) + 2 * limbs_bytes(q.an + q.bn) + 2 * limbs_bytes(q.an) + limbs_bytes(q.bn);
+        return mac_common_bytes(q, 2, ntt48_mac_pair_work_bytes(q)) + 2 * limbs_bytes(q.an + q.bn) +
+               2 * limbs_bytes(q.an) + limbs_bytes(q.bn);
     }
     // A site's dots' room for products of at most an x bn (0: none): above the PQ16 dots' ring NTT48's, and PQ16's at
     // the shape scaled down to that ring. The execution runs the dots of its actual shape only when their bytes fit it.
@@ -239,7 +244,7 @@ struct engine {
     }
     bool apply_mac_plan_query(size_t min_ring, size_t n, size_t m, ntt48_plan &p) const noexcept {
         size_t L = sbn4::algo::min(n, min_ring);
-        const unsigned w = mac_width();
+        const unsigned w = mac_width(min_ring, gcd_ntt_dual_ccd_ring);
         for (unsigned i = 0; i < 4; ++i) {
             // The ring's slots are a power of two, its limbs 2^l T / 8: of all prime counts the least primes x slots
             // (about the same per limb for every count, so the ring nearest above min_ring); on a team of w ranks
@@ -250,7 +255,7 @@ struct engine {
             for (unsigned np = 4; np <= 10; ++np) {
                 ntt48_plan q{};
                 if (!ntt48_query_mac_ring(m, L, sbn4::algo::max({min_ring, m, L}), np, q, w).ok()) continue;
-                const uint64_t cost = uint64_t(w > 1 ? (np + w - 1) / w : np) << q.row_log, bytes = apply_mac_bytes(q);
+                const uint64_t cost = uint64_t(w > 1 ? (2 * np + w - 1) / w : np) << q.row_log, bytes = apply_mac_bytes(q);
                 if (cost < best || (cost == best && bytes < best_bytes)) best = cost, best_bytes = bytes, p = q, ok = true;
             }
             if (!ok) return false;
@@ -260,15 +265,16 @@ struct engine {
         }
         return false;
     }
-    // The application by NTT48 ring dots on a plan for the pair's own length (its stored side the folded pair): the
-    // tables, the pair's two spectra, the work, the two sums, two complements.
+    // The application by batched NTT48 ring dots (ntt48_forward_mac2): tables, pair's two spectra, batched work,
+    // two sums, two complements.
     static uint64_t apply_mac_bytes(const ntt48_plan &q) noexcept {
-        return mac_common_bytes(q, 2) + 2 * limbs_bytes(ntt48_ring_limbs(q)) + 2 * limbs_bytes(q.an);
+        return mac_common_bytes(q, 2, ntt48_mac_pair_work_bytes(q)) + 2 * limbs_bytes(ntt48_ring_limbs(q)) +
+               2 * limbs_bytes(q.an);
     }
     // The same by pieces of the pair (q: a piece's plan, its stored side the piece): a piece's dots as above with one
     // ring sum at a time, and the whole pair's two sums (n + m + 2 limbs each).
     static uint64_t apply_pieces_bytes(const ntt48_plan &q, size_t n, size_t m) noexcept {
-        return mac_common_bytes(q, 2) + limbs_bytes(ntt48_ring_limbs(q)) + 2 * limbs_bytes(q.an) +
+        return mac_common_bytes(q, 2, q.work_bytes) + limbs_bytes(ntt48_ring_limbs(q)) + 2 * limbs_bytes(q.an) +
                2 * limbs_bytes(n + m + 2);
     }
     // The pieces of a pair of n limbs: P of h limbs, the last r (0 < r <= h).
@@ -448,9 +454,8 @@ struct engine {
         return true;
     }
 
-    // M = M M1 by NTT48 dots (beyond the PQ16 dots' ring) when the plan fits the room (else false): M1's entries
-    // stored (q = M1.n + 1 limbs, the top one zero: the sum's carry stays inside the dot's limbs), each new entry of a
-    // row the dot of that row's entries with M1's column.
+    // M = M M1 by batched NTT48 dots (ntt48_mac_mat): M1's four entries forwarded once, each row of M forwarded once
+    // (fused two-column pointwise), all four results emitted in one team region across up to 16 ranks.
     bool mul_mac(matrix &M, const matrix &M1, uint64_t room) const noexcept {
         ntt48_plan p{};
         const size_t k = M.n + M1.n;
@@ -462,17 +467,13 @@ struct engine {
         const void *tables = ntt48_prepare(p, tf, tv);
         void *s1[4];
         for (auto &x : s1) x = e.stack.take(ntt48_spectrum_bytes(p));
-        void *work = e.stack.take(p.work_bytes, sbn4::algo::max<uint64_t>(p.work_alignment, 64));
-        limb *r0 = e.stack.take<limb>(k + 1), *r1 = e.stack.take<limb>(k + 1);
-        const limb *const in[4] = {M1.u[0][0], M1.u[0][1], M1.u[1][0], M1.u[1][1]};
-        // the four stored with the first dot (on a team: its products as their sides are stored)
-        ntt48_forward_mac(p, tables, s1, in, 4, r0, M.u[0][0], 0, M.u[0][1], 2, work, tv);
-        for (unsigned i = 0; i < 2; ++i) {
-            if (i) ntt48_mac(p, tables, r0, M.u[i][0], s1[0], M.u[i][1], s1[2], work, tv);
-            ntt48_mac(p, tables, r1, M.u[i][0], s1[1], M.u[i][1], s1[3], work, tv);
-            exec_copy(e, M.u[i][0], r0, k + 1);
-            exec_copy(e, M.u[i][1], r1, k + 1);
-        }
+        void *work = e.stack.take(ntt48_mac_mat_work_bytes(p), sbn4::algo::max<uint64_t>(p.work_alignment, 64));
+        limb *r[4];
+        for (auto &x : r) x = e.stack.take<limb>(k + 1);
+        const limb *const in_b[4] = {M1.u[0][0], M1.u[0][1], M1.u[1][0], M1.u[1][1]};
+        const limb *const in_a[4] = {M.u[0][0], M.u[0][1], M.u[1][0], M.u[1][1]};
+        ntt48_mac_mat(p, tables, s1, in_b, in_a, r, work, tv);
+        for (unsigned i = 0; i < 4; ++i) exec_copy(e, M.u[i / 2][i % 2], r[i], k + 1);
         size_t n = k;
         for (unsigned j = 0; j < 3 && n; ++j)
             if (!(M.u[0][0][n] | M.u[0][1][n] | M.u[1][0][n] | M.u[1][1][n])) --n;
@@ -559,14 +560,15 @@ struct engine {
         const team_view tv = mac_team(q);
         const void *tables = ntt48_prepare(q, tf, tv);
         void *sa = e.stack.take(ntt48_spectrum_bytes(q)), *sb = e.stack.take(ntt48_spectrum_bytes(q));
-        void *work = e.stack.take(q.work_bytes, sbn4::algo::max<uint64_t>(q.work_alignment, 64));
+        void *work = e.stack.take(ntt48_mac_pair_work_bytes(q), sbn4::algo::max<uint64_t>(q.work_alignment, 64));
         limb *X = e.stack.take<limb>(p + m + 1), *Y = e.stack.take<limb>(p + m + 1);
         limb *c01 = e.stack.take<limb>(m + 1), *c10 = e.stack.take<limb>(m + 1), *alo = e.stack.take<limb>(p);
         complement_on(e, c01, M.u[0][1], m);
         complement_on(e, c10, M.u[1][0], m);
         c01[m] = c10[m] = 0;
-        forward_mac2(q, tables, sa, a, sb, b, X, M.u[1][1], c01, work, tv);
-        ntt48_mac(q, tables, Y, M.u[0][0], sb, c10, sa, work, tv);
+        void *const sp[2] = {sa, sb};
+        const limb *const in_b[2] = {a, b};
+        ntt48_forward_mac2(q, tables, sp, in_b, X, M.u[1][1], 0, c01, 1, Y, M.u[0][0], 1, c10, 0, work, tv);
         adjust_finish(X, Y, alo, n, a, b, p, m, ah, bh);
         return true;
     }
@@ -1037,7 +1039,7 @@ struct engine {
         const team_view tv = mac_team(q);
         const void *tables = ntt48_prepare(q, tf, tv);
         void *sa = e.stack.take(ntt48_spectrum_bytes(q)), *sb = e.stack.take(ntt48_spectrum_bytes(q));
-        void *work = e.stack.take(q.work_bytes, sbn4::algo::max<uint64_t>(q.work_alignment, 64));
+        void *work = e.stack.take(ntt48_mac_pair_work_bytes(q), sbn4::algo::max<uint64_t>(q.work_alignment, 64));
         limb *X = e.stack.take<limb>(c), *Y = e.stack.take<limb>(c);
         limb *t0 = e.stack.take<limb>(q.an), *t1 = e.stack.take<limb>(q.an);
         const size_t la = ring_fold(e, a, n, c), lb = ring_fold(e, b, n, c);
@@ -1046,8 +1048,9 @@ struct engine {
         complement_on(e, t1, M.u[1][0], m);
         std::memset(t0 + m, 0, (q.an - m) * sizeof(limb));
         std::memset(t1 + m, 0, (q.an - m) * sizeof(limb));
-        forward_mac2(q, tables, sa, a, sb, b, X, M.u[1][1], t0, work, tv);
-        ntt48_mac(q, tables, Y, M.u[0][0], sb, t1, sa, work, tv);
+        void *const sp[2] = {sa, sb};
+        const limb *const in_b[2] = {a, b};
+        ntt48_forward_mac2(q, tables, sp, in_b, X, M.u[1][1], 0, t0, 1, Y, M.u[0][0], 1, t1, 0, work, tv);
         return apply_finish(X, Y, a, b, la, lb, c, m, nn);
     }
 

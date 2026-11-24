@@ -345,10 +345,84 @@ uint64_t column_bytes(const slot &s, const slot &b) noexcept {
     return 3 * limbs_bytes(column_room(s, b)) + sbn4::algo::max(slot_bytes(s), engine::result_bytes(b) + slot_bytes(b));
 }
 void column_update(const engine &E, row &v, const history::entry &m, const slot &s, const slot &b) noexcept {
+    const size_t vn = sbn4::algo::max(v.xn, v.yn), mn = m.n, k = vn + mn;
+    // Fast path: 2-term dot (PQ16 or batched NTT48 forward_mac2) when both sides are at least dot_min and the dot's
+    // scratch fits inside the already-quoted frame room (zero quote growth, halves forward/inverse FFTs).
+    if (sbn4::algo::min(v.xn, v.yn) > 0 && sbn4::algo::min(vn, mn) >= E.dot_min) {
+        if (vn + mn < gcd_dot_ring) {
+            spectrum_plan q{};
+            if (E.dot_plan(vn, mn, q)) {
+                const bool team = E.team_dot(q);
+                const uint64_t need =
+                    take_bytes(q.table_bytes, 128) + (team ? 6 : 4) * take_bytes(q.spectrum_bytes) +
+                    2 * limbs_bytes(k + 1) +
+                    (team ? E.tails_bytes(q) : sbn4::algo::max(spectrum_dot_bytes(q, true), take_bytes(q.forward_bytes)));
+                if (need <= E.e.stack.room(128)) {
+                    frame_scope scope(E.e.stack);
+                    const void *tables = spectrum_tables(q, E.e.stack);
+                    void *sa = E.e.stack.take(q.spectrum_bytes, 64), *sb = E.e.stack.take(q.spectrum_bytes, 64);
+                    void *s0 = E.e.stack.take(q.spectrum_bytes, 64), *s1 = E.e.stack.take(q.spectrum_bytes, 64);
+                    limb *t0 = E.e.stack.take<limb>(k + 1), *t2 = E.e.stack.take<limb>(k + 1);
+                    if (v.xn < vn) std::memset(v.X + v.xn, 0, (vn - v.xn) * sizeof(limb));
+                    if (v.yn < vn) std::memset(v.Y + v.yn, 0, (vn - v.yn) * sizeof(limb));
+                    const size_t terms = sbn4::algo::min(vn, mn);
+                    if (team) {
+                        void *s2 = E.e.stack.take(q.spectrum_bytes, 64), *s3 = E.e.stack.take(q.spectrum_bytes, 64);
+                        dot_tasks j;
+                        j.p = &q, j.tables = tables, j.nf = 6, j.nr = 2, j.cols = 1, j.nt = 2;
+                        void *const sp[6] = {sa, sb, s0, s1, s2, s3};
+                        const limb *const src[6] = {v.X, v.Y, m.u[1][1], m.u[1][0], m.u[0][1], m.u[0][0]};
+                        for (unsigned i = 0; i < 6; ++i) j.spec[i] = sp[i], j.src[i] = src[i], j.srcn[i] = i < 2 ? vn : mn;
+                        j.a[0][0] = s0, j.a[0][1] = s1, j.a[1][0] = s2, j.a[1][1] = s3, j.b[0][0] = sa, j.b[1][0] = sb;
+                        j.r[0] = t0, j.r[1] = t2, j.ta[0] = s0, j.ta[1] = s2, j.rn = k + 1, j.terms = terms;
+                        j.scratch_bytes = spectrum_dot_tail_bytes(q);
+                        j.scratch = static_cast<uint8_t *>(E.e.stack.take(E.dot_ranks() * j.scratch_bytes, 64));
+                        E.run_tasks(j);
+                    } else {
+                        spectrum_forward(q, tables, E.e, sa, v.X, vn);
+                        spectrum_forward(q, tables, E.e, sb, v.Y, vn);
+                        spectrum_forward(q, tables, E.e, s0, m.u[1][1], mn);
+                        spectrum_forward(q, tables, E.e, s1, m.u[1][0], mn);
+                        spectrum_dot(q, tables, E.e, t0, k + 1, s0, sa, s1, sb, terms, true);
+                        spectrum_forward(q, tables, E.e, s0, m.u[0][1], mn);
+                        spectrum_forward(q, tables, E.e, s1, m.u[0][0], mn);
+                        spectrum_dot(q, tables, E.e, t2, k + 1, s0, sa, s1, sb, terms, true);
+                    }
+                    v.xn = norm(t0, k + 1), v.yn = norm(t2, k + 1);
+                    exec_copy(E.e, v.X, t0, v.xn);
+                    exec_copy(E.e, v.Y, t2, v.yn);
+                    return;
+                }
+            }
+        } else {
+            ntt48_plan q{};
+            if (E.mac_plan(mn + 1, vn, q)) {
+                const uint64_t need = engine::mac_common_bytes(q, 2, ntt48_mac_pair_work_bytes(q)) + 2 * limbs_bytes(k + 1);
+                if (need <= E.e.stack.room(128)) {
+                    frame_scope scope(E.e.stack);
+                    frame tf(E.e.stack.take(q.table_bytes), q.table_bytes);
+                    const team_view tv = E.mac_team(q);
+                    const void *tables = ntt48_prepare(q, tf, tv);
+                    void *sa = E.e.stack.take(ntt48_spectrum_bytes(q)), *sb = E.e.stack.take(ntt48_spectrum_bytes(q));
+                    void *work = E.e.stack.take(ntt48_mac_pair_work_bytes(q), sbn4::algo::max<uint64_t>(q.work_alignment, 64));
+                    limb *t0 = E.e.stack.take<limb>(k + 1), *t2 = E.e.stack.take<limb>(k + 1);
+                    if (v.xn < vn) std::memset(v.X + v.xn, 0, (vn - v.xn) * sizeof(limb));
+                    if (v.yn < vn) std::memset(v.Y + v.yn, 0, (vn - v.yn) * sizeof(limb));
+                    void *const sp[2] = {sa, sb};
+                    const limb *const in_b[2] = {v.X, v.Y};
+                    ntt48_forward_mac2(q, tables, sp, in_b, t0, m.u[1][1], 0, m.u[1][0], 1, t2, m.u[0][1], 0,
+                                       m.u[0][0], 1, work, tv);
+                    v.xn = norm(t0, k + 1), v.yn = norm(t2, k + 1);
+                    exec_copy(E.e, v.X, t0, v.xn);
+                    exec_copy(E.e, v.Y, t2, v.yn);
+                    return;
+                }
+            }
+        }
+    }
     frame_scope scope(E.e.stack);
     const size_t room = column_room(s, b);
     limb *t0 = E.e.stack.take<limb>(room), *t1 = E.e.stack.take<limb>(room), *t2 = E.e.stack.take<limb>(room);
-    const size_t k = sbn4::algo::max(v.xn, v.yn) + m.n;
     SBN4_INVARIANT(k + 1 <= room, "gcdext: a row step within its room");
     auto term = [&](limb *t, const limb *z, size_t zn, const limb *u) {
         if (zn <= s.an && m.n <= s.bn) slot_product(E.e, t, z, zn, u, m.n, s, E.rule);
@@ -554,7 +628,8 @@ status gcdext_query(size_t na, size_t nb, unsigned want, const mul_limits &lim, 
                     const tuning &tu) noexcept {
     SBN4_COUNT_QUERY(gcdext);
     return quote_gcdext(na, nb, want, sbn4::algo::min(na, nb) <= gcdext_small_max ? gcd_method::small : gcd_method::hgcd,
-                        gcd_leaf, gcdext_finish, lim, p, tu, gcd_dot_min, gcd_reduce_min);
+                        gcd_default_leaf(na, nb, lim.threads), gcdext_finish, lim, p, tu, gcd_dot_min,
+                        gcd_reduce_min);
 }
 
 status gcdext_query_forced(size_t na, size_t nb, unsigned want, gcd_method m, size_t leaf, size_t finish,
