@@ -74,8 +74,18 @@ int main() {
                 r1.assign(n, 0), r2.assign(n, 0);
                 const limb s1 = exec_lshift_on(alone, r1.data(), b.data(), n, bits), s2 = exec_lshift_on(on, r2.data(), b.data(), n, bits);
                 ok = ok && r1 == r2 && s1 == s2;
+                // in-place left shift against out-of-place
+                std::vector<limb> ip1 = b, ip2 = b;
+                const limb p1 = exec_lshift_inplace_on(alone, ip1.data(), n, bits);
+                const limb p2 = exec_lshift_inplace_on(on, ip2.data(), n, bits);
+                ok = ok && ip1 == r1 && ip2 == r1 && p1 == s1 && p2 == s1;
+                // r += b << bits on team against caller alone
+                std::vector<limb> al1 = a, al2 = a;
+                const limb c1 = exec_add_lshift_on(alone, al1.data(), rn, b.data(), n, bits);
+                const limb c2 = exec_add_lshift_on(on, al2.data(), rn, b.data(), n, bits);
+                ok = ok && al1 == al2 && c1 == c2;
             }
-            cases += 5;
+            cases += 11;
         }
     }
     CHECK(ok);

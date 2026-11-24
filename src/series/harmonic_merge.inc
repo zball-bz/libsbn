@@ -136,9 +136,11 @@ void merge_lcm(hctx &c, uint64_t a, uint64_t mid, uint64_t b, hval &L, hval &R, 
     const auto ks = c.save();
     value S = make(c, 2 * rd);
     product(c, S, 2 * rd, R.v[D], rd, R.v[D], rd);
-    product(c, X, xr, S, 2 * rd, AR, rm);
-    // T = T_L S + U_L T_R
-    product(c, out.v[T], out.room[T], L.v[T], L.room[T], S, 2 * rd);
+    if (!shared_pair(c, X, xr, AR, rm, out.v[T], out.room[T], L.v[T], L.room[T], S, 2 * rd)) {
+        product(c, X, xr, S, 2 * rd, AR, rm);
+        // T = T_L S + U_L T_R
+        product(c, out.v[T], out.room[T], L.v[T], L.room[T], S, 2 * rd);
+    }
     if (c.odd > 1) {
         const uint64_t yr = R.room[T] + ur;
         value y = make(c, yr);

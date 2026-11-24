@@ -15,6 +15,8 @@
 #include "core/bdiv.hpp"
 #include "plan/bdiv.hpp"
 #include "plan/fold.hpp"
+#include "plan/linear.hpp"
+#include "plan/ntt48.hpp"
 #include "plan/slot.hpp"
 #include "plan/spectrum.hpp"
 #include "series/cancel/cancel.hpp"

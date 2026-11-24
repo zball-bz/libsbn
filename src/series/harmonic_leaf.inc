@@ -75,43 +75,58 @@ value &upow_of(const hctx &c, unsigned d, uint64_t len, uint64_t &room) noexcept
 // ---- a leaf batch: [a, b) term by term from the left (the merge with a one-term right child (n^2, k, n^2, 1, n^2)):
 //   T' = T k^2 + U n^2,  C' = C k + D,  E' = E k^3 + U n^2 C',  D' = D k,  U' = U n^2,
 // with U n^2 = odd^(2 (len + 1)) 2^(2m (len + 1)): plain integers, the powers of two added where they fall ----
-void addshift_into(value &r, const limb *y, uint64_t yn, uint64_t s) noexcept {   // r += y 2^s (plain integers)
+void addshift_into(value &r, const limb *y, uint64_t yn, uint64_t s, const exec *e) noexcept {   // r += y 2^s (plain integers)
     if (!yn) return;
-    const uint64_t q = s / 64, b = s % 64, top = q + yn + 1;
+    const uint64_t q = s / 64, b = s % 64, top = q + yn + (b ? 1 : 0);
     if (r.n < top) {
-        std::memset(r.p + r.n, 0, (top - r.n) * 8);
+        if (e && top - r.n >= exec_copy_min) exec_zero(*e, r.p + r.n, top - r.n);
+        else std::memset(r.p + r.n, 0, (top - r.n) * 8);
         r.n = top;
     }
-    if (yn <= 32) {   // short (the leaf batches' words): one scalar pass
-        limb prev = 0;
-        unsigned char cy = 0;
-        for (uint64_t i = 0; i <= yn; ++i) {
-            const limb cur = i < yn ? y[i] : 0;
-            cy = machine::addc(cy, r.p[q + i], b ? (cur << b | prev >> (64 - b)) : cur, r.p[q + i]);
-            prev = cur;
-        }
-        if (cy && core::add_1(r.p + top, r.n - top, 1)) r.p[r.n++] = 1;
-        trim(r);
+    if (!b) {
+        const limb cy = e && yn >= exec_copy_min ? plan::exec_add_on(*e, r.p + q, r.n - q, y, yn)
+                                                 : [&]() {
+                                                       const limb c = core::add_n(r.p + q, r.p + q, y, yn);
+                                                       return c && r.n > q + yn ? core::add_1(r.p + q + yn, r.n - q - yn, c) : c;
+                                                   }();
+        if (cy) r.p[r.n++] = cy;
         return;
     }
-    limb cy = 0, hi = 0;
-    if (!b) cy = core::add_n(r.p + q, r.p + q, y, yn);
-    else {   // y's chunks shifted into a buffer (no carried dependency: vectorized), each added with the carry
-        constexpr uint64_t chunk = 256;
-        limb buf[chunk];
-        for (uint64_t i = 0; i < yn; i += chunk) {
-            const uint64_t m = sbn4::algo::min(chunk, yn - i);
-            buf[0] = y[i] << b | (i ? y[i - 1] >> (64 - b) : 0);
-            for (uint64_t j = 1; j < m; ++j) buf[j] = y[i + j] << b | y[i + j - 1] >> (64 - b);
-            cy = core::add_n(r.p + q + i, r.p + q + i, buf, m, cy);
+    if (yn <= 32) {   // short (the leaf batches' words): branchless shifted pass
+        const unsigned rb = unsigned(64 - b);
+        limb prev = y[0];
+        unsigned char cy = machine::addc(0, r.p[q], prev << b, r.p[q]);
+        for (uint64_t i = 1; i < yn; ++i) {
+            const limb cur = y[i];
+            cy = machine::addc(cy, r.p[q + i], cur << b | prev >> rb, r.p[q + i]);
+            prev = cur;
         }
-        hi = y[yn - 1] >> (64 - b);
+        cy = machine::addc(cy, r.p[q + yn], prev >> rb, r.p[q + yn]);
+        if (cy && core::add_1(r.p + top, r.n - top, 1)) r.p[r.n++] = 1;
+        while (r.n && !r.p[r.n - 1]) --r.n;
+        return;
     }
-    // the top limb (q + yn): the shifted-out bits and the carry, then upwards
+    if (e && yn >= exec_copy_min) {
+        const limb out = plan::exec_add_lshift_on(*e, r.p + q, r.n - q, y, yn, unsigned(b));
+        if (out) r.p[r.n++] = out;
+        while (r.n && !r.p[r.n - 1]) --r.n;
+        return;
+    }
+    limb cy = 0;
+    constexpr uint64_t chunk = 256;
+    limb buf[chunk];
+    const unsigned rb = unsigned(64 - b);
+    for (uint64_t i = 0; i < yn; i += chunk) {
+        const uint64_t m = sbn4::algo::min(chunk, yn - i);
+        buf[0] = y[i] << b | (i ? y[i - 1] >> rb : 0);
+        for (uint64_t j = 1; j < m; ++j) buf[j] = y[i + j] << b | y[i + j - 1] >> rb;
+        cy = core::add_n(r.p + q + i, r.p + q + i, buf, m, cy);
+    }
+    const limb hi = y[yn - 1] >> rb;
     const unsigned char c1 = machine::addc(0, r.p[q + yn], hi, r.p[q + yn]);
     const unsigned char c2 = machine::addc(0, r.p[q + yn], cy, r.p[q + yn]);
     if ((c1 | c2) && core::add_1(r.p + top, r.n - top, 1)) r.p[r.n++] = 1;
-    trim(r);
+    while (r.n && !r.p[r.n - 1]) --r.n;
 }
 // K *= p^(sum - max) of v_p over [a, b) (the batch's multiples of p only): constant divisors (multiplications) for the
 // primes a 16-term batch repeats, a generic one past them
