@@ -225,56 +225,72 @@ constexpr uint64_t lean_ntt_spec_max_bytes = uint64_t(16) << 20;
     for (unsigned j = 0; j < t.powers; ++j) {
         const size_t p = cr::power_limbs(t.b, t.power_m[j]);
         if (p < stored_min_limbs) continue;
-        // 1) One-rank uses (PQ16 ring/fold, or single-rank NTT48 Flat)
+        // Gather one-rank (w = 1) and multi-rank (w > 1) node counts for this power so a handful of edge w = 1
+        // nodes cannot steal the stored spectrum slot from hundreds of w > 1 NTT48 nodes (e.g. m = 81920 at 5B/10B).
+        spectrum_use w1_uses[max_classes];
+        unsigned w1_nu = 0;
+        uint64_t w1_tot = 0, w1_best = 0;
+        size_t w1_max_an = 0, w1_best_an = 0;
         if (t.widths[0] == 1) {
-            spectrum_use uses[max_classes];
-            unsigned nu = 0;
-            uint64_t total = 0, best_cnt = 0;
-            size_t an = 0, best_an = 0;
             for (unsigned i = 0; i < t.count; ++i) {
                 const node_class &k = t.c[i];
                 if (k.leaf || k.power != j || !nw[i][0]) continue;
-                uses[nu++] = {uint64_t(k.an), uint64_t(k.p), spectrum_mode::middle};
-                total += nw[i][0];
-                an = sbn4::algo::max(an, k.an);
-                if (nw[i][0] > best_cnt) best_cnt = nw[i][0], best_an = k.an;
+                w1_uses[w1_nu++] = {uint64_t(k.an), uint64_t(k.p), spectrum_mode::middle};
+                w1_tot += nw[i][0];
+                w1_max_an = sbn4::algo::max(w1_max_an, k.an);
+                if (nw[i][0] > w1_best) w1_best = nw[i][0], w1_best_an = k.an;
             }
-            if (total >= 2 && (total >= 4 || p >= 1024)) {
-                ntt48_plan ntt{};
-                const tree_shape::mid_entry &mp = t.mid[mid_of(t, an, p, 1, rule, &ntt)];
-                if (mp.ok && (mp.tier == uint8_t(mulmid_tier::pq16_ring) || mp.tier == uint8_t(mulmid_tier::pq16_fold))) {
-                    if (spectrum_query_on(mp.shape, uses, nu, t.sp[j], *rule.tu, 1).ok()) {
-                        t.stored[j] = true;
-                        t.sp_w[j] = 1;
-                    }
-                    continue;
-                }
-                if (mp.ok && best_cnt >= 2 && best_an == an &&
-                    (mp.tier == uint8_t(mulmid_tier::ntt48_middle) || mp.tier == uint8_t(mulmid_tier::ntt48_middle_bailey))) {
-                    if (try_ntt48(j, an, p, 1, ntt)) continue;
+        }
+        uint64_t wm_best = 0;
+        size_t wm_best_an = 0;
+        unsigned wm_best_w = 0;
+        if (!rule.ntt_lean) {
+            for (unsigned wi = 0; wi < t.nwidths; ++wi) {
+                const unsigned w = t.widths[wi];
+                if (w <= 1) continue;
+                for (unsigned i = 0; i < t.count; ++i) {
+                    const node_class &k = t.c[i];
+                    if (k.leaf || k.power != j || !nw[i][wi]) continue;
+                    if (nw[i][wi] > wm_best) wm_best = nw[i][wi], wm_best_an = k.an, wm_best_w = w;
                 }
             }
         }
-        // 2) Multi-rank NTT48 middle uses (dominant (an, w) pair reused >= 2 times)
-        if (rule.ntt_lean) continue;
-        uint64_t best_cnt = 0;
-        size_t best_an = 0;
-        unsigned best_w = 0;
-        for (unsigned wi = 0; wi < t.nwidths; ++wi) {
-            const unsigned w = t.widths[wi];
-            if (w <= 1) continue;
-            for (unsigned i = 0; i < t.count; ++i) {
-                const node_class &k = t.c[i];
-                if (k.leaf || k.power != j || !nw[i][wi]) continue;
-                if (nw[i][wi] > best_cnt) best_cnt = nw[i][wi], best_an = k.an, best_w = w;
-            }
-        }
-        if (best_cnt >= 2) {
+        auto try_multi = [&]() noexcept {
+            if (rule.ntt_lean || wm_best < 2) return false;
             ntt48_plan ntt{};
-            const tree_shape::mid_entry &mp = t.mid[mid_of(t, best_an, p, best_w, rule, &ntt)];
-            if (mp.ok && (mp.tier == uint8_t(mulmid_tier::ntt48_middle) || mp.tier == uint8_t(mulmid_tier::ntt48_middle_bailey)))
-                (void)try_ntt48(j, best_an, p, best_w, ntt);
+            const tree_shape::mid_entry &mp = t.mid[mid_of(t, wm_best_an, p, wm_best_w, rule, &ntt)];
+            return mp.ok &&
+                   (mp.tier == uint8_t(mulmid_tier::ntt48_middle) || mp.tier == uint8_t(mulmid_tier::ntt48_middle_bailey)) &&
+                   try_ntt48(j, wm_best_an, p, wm_best_w, ntt);
+        };
+        const bool multi_first = !rule.ntt_lean && wm_best >= 2 && wm_best > w1_best;
+        if (multi_first && try_multi()) continue;
+        // One-rank uses (PQ16 ring/fold, or single-rank NTT48 Flat/Bailey)
+        if (t.widths[0] == 1 && w1_tot >= 2 && (w1_tot >= 4 || p >= 1024)) {
+            ntt48_plan ntt{};
+            const tree_shape::mid_entry &mp = t.mid[mid_of(t, w1_max_an, p, 1, rule, &ntt)];
+            if (mp.ok && (mp.tier == uint8_t(mulmid_tier::pq16_ring) || mp.tier == uint8_t(mulmid_tier::pq16_fold))) {
+                if (spectrum_query_on(mp.shape, w1_uses, w1_nu, t.sp[j], *rule.tu, 1).ok()) {
+                    t.stored[j] = true;
+                    t.sp_w[j] = 1;
+                }
+                continue;
+            }
+            if (mp.ok && w1_best >= 2 &&
+                (mp.tier == uint8_t(mulmid_tier::ntt48_middle) || mp.tier == uint8_t(mulmid_tier::ntt48_middle_bailey))) {
+                if (w1_best_an == w1_max_an) {
+                    if (try_ntt48(j, w1_best_an, p, 1, ntt)) continue;
+                } else {
+                    ntt48_plan ntt_b{};
+                    const tree_shape::mid_entry &mp_b = t.mid[mid_of(t, w1_best_an, p, 1, rule, &ntt_b)];
+                    if (mp_b.ok &&
+                        (mp_b.tier == uint8_t(mulmid_tier::ntt48_middle) || mp_b.tier == uint8_t(mulmid_tier::ntt48_middle_bailey)) &&
+                        try_ntt48(j, w1_best_an, p, 1, ntt_b))
+                        continue;
+                }
+            }
         }
+        if (!multi_first) (void)try_multi();
     }
 }
 

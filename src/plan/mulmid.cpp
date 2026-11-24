@@ -174,7 +174,7 @@ mid_route route_rule(size_t an, size_t bn, const mul_rule &rule, bool for_spectr
         if (r->key.count >= 2 && &e == r->key.data + (r->key.count - 1) && k > r->key.key[r->key.count - 2]) {
             const mulmid_tune_tier last = mulmid_tune_tier(r->key.data[r->key.count - 2].tier);
             if (last == mulmid_tune_tier::ntt48_middle || last == mulmid_tune_tier::ntt48_middle_bailey)
-                return {mulmid_tier::ntt48_middle_bailey, {}, w > 1 ? 10u : 9u, w > 1 ? rule.threads : 1u};
+                return {mulmid_tier::ntt48_middle_bailey, {}, w > 1 ? 0u : 9u, w > 1 ? rule.threads : 1u};
         }
         break;
     }
@@ -385,14 +385,34 @@ bool place(size_t an, size_t bn, const mid_route &rt, const mul_rule &rule, uint
     return true;
 }
 
+// Past the tuned mulmid table (> 2^23 limbs) on a team, pick np in {8, 9, 10} with the smallest Bailey row_log
+// (breaking ties by smaller np so we avoid 10-prime overhead unless it drops row_log, e.g. L1-fitting M2=4096 vs 8192).
+status ntt48_query_middle_auto(size_t an, size_t bn, unsigned width, ntt48_plan &out) noexcept {
+    bool found = false;
+    status last{};
+    last.c = code::unsupported;
+    for (unsigned np : {8u, 9u, 10u}) {
+        ntt48_plan cand{};
+        const status s = ntt48_query_middle(an, bn, np, cand, width, true);
+        if (s.ok()) {
+            if (!found || cand.row_log < out.row_log) out = cand, found = true;
+        } else {
+            last = s;
+        }
+    }
+    return found ? ok_status() : last;
+}
+
 // One ladder step's NTT48 ring (middle: the transposed recipe) on `width` ranks: ok with the plan within the budget
 // (0: none); insufficient with its need otherwise; unsupported when no ring (no plan) of these primes fits the operands.
 status ntt48_place(size_t an, size_t bn, unsigned np, unsigned width, uint64_t budget, mulmid_plan &p, uint64_t &need,
                    mulmid_tier t, size_t spare_room = 0) noexcept {
     const bool middle = t != mulmid_tier::ntt48_ring;
     ntt48_plan q;
-    const status s = middle ? ntt48_query_middle(an, bn, np, q, width, t == mulmid_tier::ntt48_middle_bailey)
-                            : ntt48_query_ring(an, bn, an + 1, np, q, width);
+    const status s = !middle ? ntt48_query_ring(an, bn, an + 1, np, q, width)
+                     : (!np && t == mulmid_tier::ntt48_middle_bailey)
+                         ? ntt48_query_middle_auto(an, bn, width, q)
+                         : ntt48_query_middle(an, bn, np, q, width, t == mulmid_tier::ntt48_middle_bailey);
     if (!s.ok()) return s;
     const bool in_spare = !middle && spare_room >= ntt48_ring_limbs(q);   // R in a's spare
     need = middle ? ntt48_frame_takes(q) : in_spare ? ntt48_frame_takes(q) : ntt48_frame(q);
@@ -543,7 +563,10 @@ mulmid_spec_route mulmid_route_spec(size_t an, size_t bn, unsigned threads, cons
     }
     if (rt.tier == mulmid_tier::ntt48_middle || rt.tier == mulmid_tier::ntt48_middle_bailey) {
         ntt48_plan q;
-        if (ntt48_query_middle(an, bn, rt.np, q, rt.width, rt.tier == mulmid_tier::ntt48_middle_bailey).ok())
+        const status s = (!rt.np && rt.tier == mulmid_tier::ntt48_middle_bailey)
+                             ? ntt48_query_middle_auto(an, bn, rt.width, q)
+                             : ntt48_query_middle(an, bn, rt.np, q, rt.width, rt.tier == mulmid_tier::ntt48_middle_bailey);
+        if (s.ok())
             return {rt.tier, {}, q.np, q.width > 1 ? unsigned(q.width) : 1u};
         return {mulmid_tier::full, {}, 0, 1};
     }
