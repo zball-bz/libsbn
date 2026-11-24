@@ -2,19 +2,20 @@
 
 主人："请调研一下FLINT的architecture；然后给我们的工作定一个roadmap"。依据：`working-notes.md` 的已定项、`contracts/README.md` 的状态、`design/functions.md`、FLINT 调研 `design/flint-architecture.md`。阶段的顺序和范围由主人定（§5）。
 
-## 1. 现状
+## 1. 现状（更新至 `v4.0-milestone-binarysplitting`，2026-11-24）
 
 | 块 | 状态 |
 |---|---|
-| 整数乘法 | S/M/L（标量与 u52、PQ16、NTT48）、team、不平衡乘积、mulmid、频谱值、实测阈值表；在 main |
-| 整数除法、开方、gcd 族、进制转换 | 在 main，均上 team |
-| binary splitting 与常数 | 引擎、π/e/log 2/ζ(3)/Catalan、log(n) 在 main，1e9 W16 约为 y-cruncher 的 0.73–0.87 倍时间（2026-11-03）；γ 和小常数（10⁴ 位以上是 FLINT 的 0.30–0.83 倍）2026-11-09 随 partitions 合入 main |
+| 整数乘法 | S/M/L（标量与 u52、PQ16 `O(1)` LUT、NTT48 含直接 4 行转置 / 融合 Bailey `mulmid` / 双 rank Flat / 非 2 次幂并行与双 CCD fill-first 路由）、team、不平衡乘积、mulmid、频谱值、实测阈值表；在 main |
+| 整数除法、开方、gcd 族、进制转换 | 在 main，均上 team；新增共享逆元成对精确除法 `div_pair_query`/`divexact_pair_execute`；进制转换支持 6 级内存预算阶梯与 NTT48 频谱存储，`1e9` W16 热身 `0.781 s`（比 y-cruncher `0.988 s` 快 20.9%，默认 `3.80 GiB` / 下限 `2.50 GiB`） |
+| binary splitting 与常数 | 引擎、π/e/log 2/ζ(3)/Catalan、log(n)、γ 与小常数在 main；2026-11-24 里程碑新增上层树素因子约分（`SieveDivExact`）、P1–P3 内存削减（`resident::bind` 零拷贝、顶层延迟分叉、`ntt_lean` 与 7 级预算阶梯）；`1e9` 位 π W16 默认冷启动 `10.31 s`（预缺页 `9.41 s`、较 y-cruncher 快 ~30%），`--mem 5000` 档 Peak RSS `4.66 GiB`（低于 y-cruncher `4.74 GiB`）且冷启动 `11.29 s`（`-23%`），`--mem 4500` 档 `4.40 GiB` / `4.22 GiB` RSS |
 | 筛法、字的分解 | 在 main |
-| fp 基本运算 | add、sub、mul、div、sqrt、inv、rsqrt、cbrt 在 main |
-| fp 超越函数 | exp、log、三角、反三角、双曲，S 层到 2²² limb（exp 到 2³⁰），调用者持有的基，团队并行（exp 的 team 规划器：块树、任务、按时间换内存，`design/fp-team-tree.md`）；2026-11-09 合入 main；最后三步的 bh 计时推迟 |
-| 契约 | 01–05 定稿（2026-11-07，阶段 1.6：46 条检查实现 42 条，余下随外存、06、08 与阶段 2，`contracts/checks.md`；试点验收见 `pilot.md`）；06（乘法阶段与频谱值）、07（配方、执行器、作业 API）未开始；08（公开接口）调研完成，等主人定 |
+| fp 基本运算 | add、sub、mul、div、sqrt、inv、rsqrt、cbrt 在 main（`plan/fp` 拆分为 7 TU，5 路 Hensel `div1`） |
+| fp 超越函数 | exp、log、三角、反三角、双曲，S 层到 2²² limb（exp 到 2³⁰），调用者持有的基，团队并行（exp 的 team 规划器：块树、任务、按时间换内存，`design/fp-team-tree.md`）；在 main |
+| 公开层与边界（阶段 1） | 实 `Ball` 与 C++ `Integer`/`Ball` 值类型（契约 08 草稿 v5）、零分配 `sbn4::algo`、严格头文件白名单与无堆检查、边界门禁均已落地并合入 main |
+| 契约 | 01–05 定稿（2026-11-07，阶段 1.6）；06（乘法阶段与频谱值）、07（配方、执行器、作业 API）未开始；08（公开接口）草稿 v5 已实现 C++ `Integer`/`Ball` 试点 |
 | p(n)（阶段 2） | 在 main（2026-11-09）：p(10²⁰) W16 4763 s 已核对；10¹⁴–10¹⁷ W16 是 FLINT 3.7 的 3.1–4.4 倍速度；尾项的平方根表与 double 段（`proofs/partitions.md` §2、§4d）；契约 07 未做 |
-| 未开始 | 公开的 Ball 和 C++ 接口、复数、特殊函数、外存 |
+| 未开始 | 复数（CBall）、特殊函数（Γ/ζ 等）、外存、可移植性（AVX2 / 运行时分派） |
 
 ## 2. 贯穿各阶段的原则
 
