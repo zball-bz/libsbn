@@ -46,7 +46,9 @@ struct format_plan {
     format_layout layout;
     uint64_t frame_bytes;           // value-stack bytes execution takes: an exact upper bound, alignment included
     uint32_t threads;               // the widest team the products may use
-    uint32_t reserved;
+    uint8_t lean;                   // budget ladder: defer top tree forks
+    uint8_t ntt_lean;               // budget ladder: NTT48 Bailey prime group cap (0: full, 4/2/1: lean)
+    uint8_t reserved[2];
     core::radix::DigitPlan digits;  // the base and the alphabet
 };
 static_assert(std::is_trivially_copyable_v<format_plan>);

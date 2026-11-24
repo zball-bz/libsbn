@@ -440,6 +440,11 @@ template <class Route> status query_by(size_t an, size_t bn, const mul_limits &l
         if (place(an, bn, rt, rule, limits.memory_bytes, p, need, spare_room)) return ok_status();
         smallest = need < smallest ? need : smallest;
     }
+    if (!forced && limits.memory_bytes) {
+        const status fs = full_query(an, bn, limits, p, tu);
+        if (fs.ok()) return ok_status();
+        if (fs.c == code::insufficient && fs.needed < smallest) smallest = fs.needed;
+    }
     status s;
     s.c = code::insufficient;
     s.about = subject::memory_bytes;

@@ -482,6 +482,35 @@ int main() {
         bool untouched = true;
         for (auto c : out) untouched = untouched && c == 0x77;
         CHECK(untouched);
+        // tight memory_bytes budget ladder in format_query + format_dyadic fallback
+        const vec Mb = random_limbs(3000, 0);
+        const format_shape sb{10, 3000, -64 * 1500, 30000, radix_mode::exact};
+        plan::format_plan fp_unlim{}, fp_min{};
+        CHECK(plan::format_query(sb, nullptr, plan::mul_limits{0, 1}, fp_unlim).ok());
+        const status st_low = plan::format_query(sb, nullptr, plan::mul_limits{1, 1}, fp_min);
+        CHECK(st_low.c == code::insufficient && st_low.about == subject::memory_bytes &&
+              st_low.needed > 0 && st_low.needed <= fp_unlim.frame_bytes);
+        CHECK(plan::format_query(sb, nullptr, plan::mul_limits{st_low.needed, 1}, fp_min).ok() &&
+              fp_min.frame_bytes == st_low.needed);
+        std::vector<uint8_t> out_u(fp_unlim.layout.bytes), out_m(fp_min.layout.bytes), out_d(fp_min.layout.bytes);
+        {
+            frame_run fr_u(fp_unlim.frame_bytes);
+            (void)plan::format_execute(fp_unlim, exec{fr_u.f}, out_u.data(), Mb.data());
+            CHECK(fr_u.f.used() == 0);
+        }
+        {
+            frame_run fr_m(fp_min.frame_bytes);
+            allocation_watch_start();
+            (void)plan::format_execute(fp_min, exec{fr_m.f}, out_m.data(), Mb.data());
+            CHECK(allocation_watch_stop() == 0 && fr_m.f.used() == 0 && out_m == out_u);
+        }
+        {
+            frame_run fr_d(fp_min.frame_bytes);
+            format_result rd{};
+            allocation_watch_start();
+            CHECK(format(exec{fr_d.f}, out_d.data(), rd, Mb.data(), sb).ok());
+            CHECK(allocation_watch_stop() == 0 && fr_d.f.used() == 0 && out_d == out_u);
+        }
     }
     std::printf("radix_gate: %u exact formats, %u enclosed (%u cut short), %u parses, %u round trips, %u invalid bytes "
                 "located, %u plans on a team; %.2f s\n", exact_cases, enclosed_cases, enclosed_cut, parse_cases, round_trips,

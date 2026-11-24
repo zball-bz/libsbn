@@ -319,21 +319,48 @@ status format_query(const format_shape &s, const uint8_t *alphabet, const mul_li
     (void)parts_of(s, p, q.digits.decimal_ascii);
     q.shape = s;
     q.layout = layout_of(s, p);
-    q.threads = format_threads(p, sbn4::algo::max(1u, limits.threads));
-    status beyond = ok_status();   // an inner product past the L tier (mul_rule)
-    q.frame_bytes = format_frame(s, p, mul_rule{&tu, q.threads, false, false, &beyond});
-    if (!beyond.ok()) return beyond;
-    if (limits.memory_bytes && q.frame_bytes > limits.memory_bytes)
-        return {code::insufficient, subject::memory_bytes, 0, q.frame_bytes, limits.memory_bytes};
-    plan = q;
-    return ok_status();
+    const unsigned w0 = format_threads(p, sbn4::algo::max(1u, limits.threads));
+    struct step_cfg {
+        unsigned threads;
+        bool lean;
+        uint8_t ntt_lean;
+    };
+    const step_cfg steps[6] = {
+        {w0, false, 0},
+        {w0, true, 0},
+        {w0, true, 4},
+        {w0, true, 2},
+        {w0, true, 1},
+        {1, true, 1},
+    };
+    uint64_t smallest = UINT64_MAX;
+    for (unsigned si = 0; si < 6; ++si) {
+        if (si && steps[si].threads == steps[si - 1].threads && steps[si].lean == steps[si - 1].lean &&
+            steps[si].ntt_lean == steps[si - 1].ntt_lean)
+            continue;
+        status beyond = ok_status();   // an inner product past the L tier (mul_rule)
+        const mul_rule r{&tu, steps[si].threads, steps[si].lean, false, &beyond, steps[si].ntt_lean};
+        const uint64_t fb = format_frame(s, p, r);
+        if (!beyond.ok()) return beyond;
+        smallest = sbn4::algo::min(smallest, fb);
+        if (!limits.memory_bytes || fb <= limits.memory_bytes) {
+            q.threads = steps[si].threads;
+            q.lean = steps[si].lean ? 1 : 0;
+            q.ntt_lean = steps[si].ntt_lean;
+            q.frame_bytes = fb;
+            plan = q;
+            return ok_status();
+        }
+    }
+    return {code::insufficient, subject::memory_bytes, 0, smallest, limits.memory_bytes};
 }
 
 format_result format_execute(const format_plan &plan, const exec &e, uint8_t *out, const limb *m, const tuning &tu) noexcept {
     SBN4_REQUIRE(disjoint_bytes(out, plan.layout.bytes, m, plan.shape.limbs * 8), "format execute: out does not overlap m");
     format_parts p;
     (void)parts_of(plan.shape, p, plan.digits.decimal_ascii);
-    return format_run(plan.shape, p, plan.layout.integer_digits, plan.digits, mul_rule{&tu, plan.threads, false},
+    return format_run(plan.shape, p, plan.layout.integer_digits, plan.digits,
+                      mul_rule{&tu, plan.threads, plan.lean != 0, false, nullptr, plan.ntt_lean},
                       narrowed(e, plan.threads), out, m);
 }
 
@@ -385,7 +412,13 @@ status format_dyadic(const exec &e, uint8_t *out, format_result &r, const limb *
         status beyond = ok_status();
         const uint64_t need = format_frame(s, p, mul_rule{&tu, threads, false, false, &beyond}), room_bytes = e.stack.room(1);
         if (!beyond.ok()) return beyond;
-        if (need > room_bytes) return {code::insufficient, subject::memory_bytes, 0, need, room_bytes};
+        if (need > room_bytes) {
+            format_plan plan;
+            const status qs = format_query(s, alphabet, mul_limits{room_bytes ? room_bytes : 1, threads}, plan, tu);
+            if (!qs.ok()) return qs;
+            r = format_execute(plan, e, out, m, tu);
+            return ok_status();
+        }
     }
     r = format_run(s, p, layout_of(s, p).integer_digits, *dp, rule, narrowed(e, threads), out, m);
     return ok_status();

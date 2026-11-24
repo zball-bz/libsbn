@@ -75,6 +75,8 @@ status spectrum_query_on(core::pq16_shape s, const spectrum_use *uses, unsigned 
 // the CRT bound of np primes or the layout's length fails.
 status spectrum_query_ntt48_middle(uint64_t an, uint64_t bn, unsigned np, unsigned width, bool bailey,
                                    spectrum_plan &) noexcept;
+// Wrap an already-queried NTT48 middle plan into a stored-spectrum plan (no extra ntt48_query_middle).
+bool spectrum_from_ntt48_middle(const ntt48_plan &, spectrum_plan &) noexcept;
 
 // The dot of two products on stored spectra (2026-10-31, docs/design/gcd.md: the HGCD's matrix products): r[0 .. rn) =
 // a0 b0 + a1 b1, a0 and a1 of at most the queried an limbs, b0 and b1 of at most bn, each stored by spectrum_forward;

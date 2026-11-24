@@ -328,14 +328,10 @@ void fill_plan(const gen::pq16_admitted &w, uint64_t deficit, const spectrum_use
 
 }  // namespace
 
-status spectrum_query_ntt48_middle(uint64_t an, uint64_t bn, unsigned np, unsigned width, bool bailey,
-                                   spectrum_plan &p) noexcept {
-    status u;
-    u.c = code::unsupported;
-    ntt48_plan n{};
-    if (an < bn || !bn || !ntt48_query_middle(size_t(an), size_t(bn), np, n, width ? width : 1, bailey).ok()) return u;
+bool spectrum_from_ntt48_middle(const ntt48_plan &n, spectrum_plan &p) noexcept {
+    if (!n.middle || n.an < n.bn || !n.bn) return false;
     const uint64_t sb = ntt48_spectrum_bytes(n);
-    if (!sb) return u;
+    if (!sb) return false;
     spectrum_plan q{};
     q.kind = uint8_t(spectrum_kind::ntt48);
     q.width = uint8_t(n.width > 1 ? n.width : 1);
@@ -344,7 +340,16 @@ status spectrum_query_ntt48_middle(uint64_t an, uint64_t bn, unsigned np, unsign
     q.apply_bytes = q.forward_bytes = n.work_bytes + (n.work_alignment > 64 ? n.work_alignment : 64) - 1;
     q.ntt = n;
     p = q;
-    return ok_status();
+    return true;
+}
+
+status spectrum_query_ntt48_middle(uint64_t an, uint64_t bn, unsigned np, unsigned width, bool bailey,
+                                   spectrum_plan &p) noexcept {
+    status u;
+    u.c = code::unsupported;
+    ntt48_plan n{};
+    if (an < bn || !bn || !ntt48_query_middle(size_t(an), size_t(bn), np, n, width ? width : 1, bailey).ok()) return u;
+    return spectrum_from_ntt48_middle(n, p) ? ok_status() : u;
 }
 
 uint64_t spectrum_use_bytes(const spectrum_plan &p, const spectrum_use &u, size_t spare_room, const tuning &tu) noexcept {

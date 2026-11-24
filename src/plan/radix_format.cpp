@@ -54,11 +54,11 @@ struct tree_shape {
     int batch_class[max_batches];
     unsigned batches = 0;
     bool ok = true;
-    uint64_t nodes[max_classes];        // the tree's nodes of each class
-    unsigned widths[max_widths];        // the team widths parts can have (the rule's, halved: subtree_frames)
+    unsigned widths[max_widths];        // the team widths parts can have (the rule's, halved: compute_widths)
     unsigned nwidths;
     uint64_t sub[max_classes][max_widths];   // a subtree's frame on each width
     bool stored[max_powers];            // P(m)'s spectrum stored (plan_spectra)
+    uint8_t sp_w[max_powers];           // node width at which sp[j] is applied
     spectrum_plan sp[max_powers];
     // the middle products' plans by shape, each queried once (contract 05 "一次规划": classes and the stored-spectrum
     // check share shapes): an x p on w ranks, its frame, tier and PQ16 shape
@@ -126,71 +126,40 @@ struct tree_shape {
 
 // The middle product's plan of an x p on w ranks from the shape's memo (queried at its first use: contract 05).
 // At execution (t.mid_plans) the plan itself is kept: the nodes run it (node), nothing is queried twice.
-unsigned mid_of(tree_shape &t, size_t an, size_t p, unsigned w, const mul_rule &rule) noexcept {
+unsigned mid_of(tree_shape &t, size_t an, size_t p, unsigned w, const mul_rule &rule, ntt48_plan *out_ntt = nullptr) noexcept {
     for (unsigned i = 0; i < t.nmid; ++i)
-        if (t.mid[i].an == an && t.mid[i].p == p && t.mid[i].w == w) return i;
+        if (t.mid[i].an == an && t.mid[i].p == p && t.mid[i].w == w) {
+            SBN4_INVARIANT(!out_ntt, "radix format: spectrum power sizes are distinct");
+            return i;
+        }
     SBN4_INVARIANT(t.nmid < max_mid, "radix format: the middle products' shapes");
     const unsigned i = t.nmid++;
     tree_shape::mid_entry &m = t.mid[i];
     mulmid_plan mp;
     m.ok = mulmid_query(an, p, mul_limits{0, w}, mp, *rule.tu).ok();
+    if (m.ok && rule.ntt_lean && mp.tier == uint8_t(mulmid_tier::ntt48_middle_bailey)) {
+        // Under ntt_lean, switch huge Bailey middle products to lean full products when they take less frame.
+        mul_rule wr = rule;
+        wr.threads = w;
+        const mul_need fn = mul_need_of(an, p, false, wr);
+        const uint64_t cap = limbs_bytes(an + p) + fn.frame;
+        mulmid_plan mp2{};
+        if (cap < mp.frame_bytes && mulmid_query(an, p, mul_limits{cap, w}, mp2, *rule.tu).ok()) mp = mp2;
+    }
     m.an = an, m.p = p, m.w = w, m.tier = mp.tier, m.bytes = mp.frame_bytes, m.shape = plan_shape(mp.product);
+    if (out_ntt) *out_ntt = mp.product.ntt;
     if (t.mid_plans) t.mid_plans[i] = mp;
     return i;
 }
 // The frame the execution's memo plans take (radix_format_fraction, radix_format_int).
 constexpr uint64_t mid_plans_bytes() noexcept { return take_bytes(max_mid * sizeof(mulmid_plan)); }
 
-// The powers whose middle products run on their stored spectra (docs/design/radix.md section 4: every node of a level
-// multiplies by the same P): those at least four nodes use, or two of at least 1024 limbs (ab_spectra*), where the
-// middle product's route on one rank is PQ16 (its ring or fold; spectrum_query_on with every class's use). The parts of
-// one rank apply them (node); those of a team fork, few nodes apiece, run their middle products on their ranks.
-constexpr size_t stored_min_limbs = 192;   // below it the middle product's route is never PQ16 (no query)
-void plan_spectra(tree_shape &t, const mul_rule &rule) noexcept {
-    bool any = false;
-    for (unsigned j = 0; j < t.powers; ++j) {
-        t.stored[j] = false;
-        any = any || cr::power_limbs(t.b, t.power_m[j]) >= stored_min_limbs;
-    }
-    if (!any) return;
-    unsigned order[max_classes];   // by decreasing size: a class's parents come first
-    for (unsigned j = 0; j < t.count; ++j) order[j] = j, t.nodes[j] = 0;
-    sbn4::algo::sort(order, order + t.count, [&](unsigned x, unsigned y) { return t.c[x].n > t.c[y].n; });
-    t.nodes[0] = 1;
-    for (unsigned i = 0; i < t.count; ++i) {
-        const node_class &k = t.c[order[i]];
-        if (!k.leaf) t.nodes[k.left] += t.nodes[order[i]], t.nodes[k.right] += t.nodes[order[i]];
-    }
-    for (unsigned j = 0; j < t.powers; ++j) {
-        t.stored[j] = false;
-        spectrum_use uses[max_classes];
-        unsigned nu = 0;
-        uint64_t total = 0;
-        size_t an = 0, p = 0;
-        for (unsigned i = 0; i < t.count; ++i) {
-            const node_class &k = t.c[i];
-            if (k.leaf || k.power != j) continue;
-            uses[nu++] = {uint64_t(k.an), uint64_t(k.p), spectrum_mode::middle};
-            total += t.nodes[i];
-            an = sbn4::algo::max(an, k.an), p = k.p;
-        }
-        if (total < 2 || (total < 4 && p < 1024) || p < stored_min_limbs) continue;   // two small uses do not repay it
-        const tree_shape::mid_entry &mp = t.mid[mid_of(t, an, p, 1, rule)];
-        if (!mp.ok || (mp.tier != uint8_t(mulmid_tier::pq16_ring) && mp.tier != uint8_t(mulmid_tier::pq16_fold)))
-            continue;
-        t.stored[j] = spectrum_query_on(mp.shape, uses, nu, t.sp[j], *rule.tu, 1).ok();
-    }
-}
-
-// Every subtree's frame on every width a part can have (the rule's ranks, halved at each fork: 0 .. w / 2 and the
-// rest), narrow widths first and small classes first: the right child's value and the middle product on w ranks
-// (applying a stored spectrum on one), then the children one after the other, or forked, each part with its own
-// batches and scratch (the parts' frames are sub-frames of the parent's: one take each).
 uint64_t part_overhead(const tree_shape &t) noexcept;
 uint64_t middle_bytes(tree_shape &t, unsigned ci, unsigned wi, const mul_rule &rule) noexcept;
-bool forks(const node_class &k, unsigned w) noexcept;
+bool forks(const node_class &k, unsigned w, const mul_rule &rule) noexcept;
 unsigned width_index(const tree_shape &t, unsigned w) noexcept;
-void subtree_frames(tree_shape &t, const mul_rule &rule) noexcept {
+
+void compute_widths(tree_shape &t, const mul_rule &rule) noexcept {
     unsigned todo[max_widths], n = 0;
     t.nwidths = 0;
     todo[n++] = rule.threads ? rule.threads : 1;
@@ -204,6 +173,116 @@ void subtree_frames(tree_shape &t, const mul_rule &rule) noexcept {
         if (w >= 2) todo[n++] = w / 2, todo[n++] = w - w / 2;
     }
     sbn4::algo::sort(t.widths, t.widths + t.nwidths);
+}
+
+// The powers whose middle products run on their stored spectra (docs/design/radix.md section 4: every node of a level
+// multiplies by the same P): PQ16 (ring or fold) on one rank, and NTT48 middle (Flat or Bailey) on its dominant width
+// when reused by at least two nodes (capped to <= 16 MiB per level under rule.lean, disabled under rule.ntt_lean).
+constexpr size_t stored_min_limbs = 192;   // below it the middle product's route is never PQ16/NTT48 (no query)
+constexpr uint64_t lean_ntt_spec_max_bytes = uint64_t(16) << 20;
+[[gnu::noinline]] void plan_spectra(tree_shape &t, const mul_rule &rule) noexcept {
+    bool any = false;
+    for (unsigned j = 0; j < t.powers; ++j) {
+        t.stored[j] = false;
+        t.sp_w[j] = 0;
+        any = any || cr::power_limbs(t.b, t.power_m[j]) >= stored_min_limbs;
+    }
+    if (!any) return;
+    unsigned order[max_classes];   // by decreasing size: a class's parents come first
+    for (unsigned j = 0; j < t.count; ++j) order[j] = j;
+    sbn4::algo::sort(order, order + t.count, [&](unsigned x, unsigned y) { return t.c[x].n > t.c[y].n; });
+    uint32_t nw[max_classes][max_widths]{};
+    const unsigned wroot = rule.threads ? rule.threads : 1;
+    nw[0][width_index(t, wroot)] = 1;
+    for (unsigned i = 0; i < t.count; ++i) {
+        const unsigned ci = order[i];
+        const node_class &k = t.c[ci];
+        if (k.leaf) continue;
+        for (unsigned wi = 0; wi < t.nwidths; ++wi) {
+            const uint32_t cnt = nw[ci][wi];
+            if (!cnt) continue;
+            const unsigned w = t.widths[wi];
+            if (forks(k, w, rule)) {
+                nw[k.left][width_index(t, w / 2)] += cnt;
+                nw[k.right][width_index(t, w - w / 2)] += cnt;
+            } else {
+                nw[k.left][wi] += cnt;
+                nw[k.right][wi] += cnt;
+            }
+        }
+    }
+    auto try_ntt48 = [&](unsigned j, size_t an, size_t p, unsigned w, const ntt48_plan &ntt) noexcept {
+        if (rule.ntt_lean) return false;
+        spectrum_plan sp{};
+        if (!spectrum_from_ntt48_middle(ntt, sp)) return false;
+        if (rule.lean && sp.spectrum_bytes + sp.table_bytes > lean_ntt_spec_max_bytes) return false;
+        (void)an, (void)p;
+        t.sp[j] = sp;
+        t.stored[j] = true;
+        t.sp_w[j] = uint8_t(w);
+        return true;
+    };
+    for (unsigned j = 0; j < t.powers; ++j) {
+        const size_t p = cr::power_limbs(t.b, t.power_m[j]);
+        if (p < stored_min_limbs) continue;
+        // 1) One-rank uses (PQ16 ring/fold, or single-rank NTT48 Flat)
+        if (t.widths[0] == 1) {
+            spectrum_use uses[max_classes];
+            unsigned nu = 0;
+            uint64_t total = 0, best_cnt = 0;
+            size_t an = 0, best_an = 0;
+            for (unsigned i = 0; i < t.count; ++i) {
+                const node_class &k = t.c[i];
+                if (k.leaf || k.power != j || !nw[i][0]) continue;
+                uses[nu++] = {uint64_t(k.an), uint64_t(k.p), spectrum_mode::middle};
+                total += nw[i][0];
+                an = sbn4::algo::max(an, k.an);
+                if (nw[i][0] > best_cnt) best_cnt = nw[i][0], best_an = k.an;
+            }
+            if (total >= 2 && (total >= 4 || p >= 1024)) {
+                ntt48_plan ntt{};
+                const tree_shape::mid_entry &mp = t.mid[mid_of(t, an, p, 1, rule, &ntt)];
+                if (mp.ok && (mp.tier == uint8_t(mulmid_tier::pq16_ring) || mp.tier == uint8_t(mulmid_tier::pq16_fold))) {
+                    if (spectrum_query_on(mp.shape, uses, nu, t.sp[j], *rule.tu, 1).ok()) {
+                        t.stored[j] = true;
+                        t.sp_w[j] = 1;
+                    }
+                    continue;
+                }
+                if (mp.ok && best_cnt >= 2 && best_an == an &&
+                    (mp.tier == uint8_t(mulmid_tier::ntt48_middle) || mp.tier == uint8_t(mulmid_tier::ntt48_middle_bailey))) {
+                    if (try_ntt48(j, an, p, 1, ntt)) continue;
+                }
+            }
+        }
+        // 2) Multi-rank NTT48 middle uses (dominant (an, w) pair reused >= 2 times)
+        if (rule.ntt_lean) continue;
+        uint64_t best_cnt = 0;
+        size_t best_an = 0;
+        unsigned best_w = 0;
+        for (unsigned wi = 0; wi < t.nwidths; ++wi) {
+            const unsigned w = t.widths[wi];
+            if (w <= 1) continue;
+            for (unsigned i = 0; i < t.count; ++i) {
+                const node_class &k = t.c[i];
+                if (k.leaf || k.power != j || !nw[i][wi]) continue;
+                if (nw[i][wi] > best_cnt) best_cnt = nw[i][wi], best_an = k.an, best_w = w;
+            }
+        }
+        if (best_cnt >= 2) {
+            ntt48_plan ntt{};
+            const tree_shape::mid_entry &mp = t.mid[mid_of(t, best_an, p, best_w, rule, &ntt)];
+            if (mp.ok && (mp.tier == uint8_t(mulmid_tier::ntt48_middle) || mp.tier == uint8_t(mulmid_tier::ntt48_middle_bailey)))
+                (void)try_ntt48(j, best_an, p, best_w, ntt);
+        }
+    }
+}
+
+// Every subtree's frame on every width a part can have (the rule's ranks, halved at each fork: 0 .. w / 2 and the
+// rest), narrow widths first and small classes first: the right child's value and the middle product on w ranks
+// (applying a stored spectrum where planned), then the children one after the other, or forked, each part with its own
+// batches and scratch (the parts' frames are sub-frames of the parent's: one take each).
+void subtree_frames(tree_shape &t, const mul_rule &rule) noexcept {
     unsigned order[max_classes];
     for (unsigned j = 0; j < t.count; ++j) order[j] = j;
     sbn4::algo::sort(order, order + t.count, [&](unsigned x, unsigned y) { return t.c[x].n < t.c[y].n; });
@@ -218,7 +297,7 @@ void subtree_frames(tree_shape &t, const mul_rule &rule) noexcept {
                 continue;
             }
             const uint64_t own = limbs_bytes(k.Lr + 1) + (k.pad ? limbs_bytes(k.an) : 0), mid = middle_bytes(t, order[i], wi, rule);
-            if (forks(k, w)) {
+            if (forks(k, w, rule)) {
                 const unsigned w0 = w / 2, w1 = w - w0;
                 const uint64_t b0 = overhead + t.sub[k.left][width_index(t, w0)];
                 const uint64_t b1 = overhead + t.sub[k.right][width_index(t, w1)];
@@ -248,6 +327,7 @@ void shape_of(tree_shape &t, unsigned base, uint64_t F, const mul_rule &rule) no
     t.seed = F;
     while (t.seed > t.leaf_cap) t.seed = (t.seed + 1) / 2;
     (void)t.classify(F, rule);
+    compute_widths(t, rule);
     plan_spectra(t, rule);
     subtree_frames(t, rule);
 }
@@ -374,10 +454,14 @@ struct shared {
     const void *tables[max_powers];   // the stored spectra's tables and spectra (tree_setup)
     void *spec[max_powers];
     uint64_t *first, *overlap, *group_start, *group_n;
+    bool lean = false;
+    uint8_t ntt_lean = 0;
 
     // The arrays stay uninitialized (tree_setup fills the entries the tree reads).
-    shared(const tree_shape &t_, const cr::DigitPlan &dp_, const tuning *tu_, uint8_t *out_) noexcept
-        : t(t_), dp(dp_), tu(tu_), out(out_), first(nullptr), overlap(nullptr), group_start(nullptr), group_n(nullptr) {}
+    shared(const tree_shape &t_, const cr::DigitPlan &dp_, const tuning *tu_, uint8_t *out_,
+           bool lean_ = false, uint8_t ntt_lean_ = 0) noexcept
+        : t(t_), dp(dp_), tu(tu_), out(out_), first(nullptr), overlap(nullptr), group_start(nullptr), group_n(nullptr),
+          lean(lean_), ntt_lean(ntt_lean_) {}
 };
 
 // One part of a run: its exec (frame and team ranks), its products' rule, its leaf batches and the leaf kernel's
@@ -385,6 +469,8 @@ struct shared {
 // half the ranks, its own frame, batches and scratch; a part of one rank runs its subtree alone, the stored spectra
 // with it.
 constexpr size_t fork_min_limbs = 512;   // smaller subtrees stay with their part
+constexpr size_t fork_max_limbs_default = size_t(1) << 23;   // >= 8M limbs: top mulmid already saturates W
+constexpr size_t fork_max_limbs_lean = size_t(1) << 20;      // lean budget step: defer forks from 1M limbs
 struct part {
     exec e;
     const shared &sh;
@@ -393,7 +479,8 @@ struct part {
     frame leaf_space;
 
     part(const exec &e_, const shared &sh_) noexcept
-        : e(e_), sh(sh_), rule{sh_.tu, e_.team.t ? e_.team.width : 1u, false}, leaf_space(nullptr, 0) {}
+        : e(e_), sh(sh_), rule{sh_.tu, e_.team.t ? e_.team.width : 1u, sh_.lean, false, nullptr, sh_.ntt_lean},
+          leaf_space(nullptr, 0) {}
 };
 unsigned width_of(const exec &e) noexcept { return e.team.t ? e.team.width : 1u; }
 
@@ -429,19 +516,30 @@ void flush_all(part &q) noexcept {
     for (unsigned j = 0; j < q.sh.t.batches; ++j) flush(q, j);
 }
 
-// The middle product's frame of class k on w ranks (a part of one rank applies a stored spectrum). An application is
+// The middle product's frame of class k on w ranks (applying a stored spectrum where planned). A PQ16 application is
 // held at the full product's quote (one spectrum spare, as before 2026-10-30): with the exact one the parts' frames
 // moved and W16 format_fraction ran 5-10 % slower in bands at 100K-210K (bench/runs/2026-10-30_mem).
+bool use_stored(const tree_shape &t, const node_class &k, unsigned w) noexcept {
+    if (!t.stored[k.power] || w != t.sp_w[k.power]) return false;
+    const spectrum_plan &sp = t.sp[k.power];
+    return sp.kind == uint8_t(spectrum_kind::pq16) || (k.an == sp.ntt.an && k.p == sp.ntt.bn);
+}
 uint64_t middle_bytes(tree_shape &t, unsigned ci, unsigned wi, const mul_rule &rule) noexcept {
     const node_class &k = t.c[ci];
     const unsigned w = t.widths[wi];
     t.mid_ix[ci][wi] = 0xffff;
-    if (w == 1 && t.stored[k.power]) return t.sp[k.power].apply_bytes + 16 * uint64_t(t.sp[k.power].nfull);
+    if (use_stored(t, k, w)) {
+        const spectrum_plan &sp = t.sp[k.power];
+        return sp.kind == uint8_t(spectrum_kind::pq16) ? sp.apply_bytes + 16 * uint64_t(sp.nfull) : sp.apply_bytes;
+    }
     const unsigned i = mid_of(t, k.an, k.p, w, rule);
     t.mid_ix[ci][wi] = uint16_t(i);
     return t.mid[i].bytes;
 }
-bool forks(const node_class &k, unsigned w) noexcept { return w >= 2 && !k.leaf && k.L >= fork_min_limbs; }
+bool forks(const node_class &k, unsigned w, const mul_rule &rule) noexcept {
+    const size_t cap = rule.lean ? fork_max_limbs_lean : fork_max_limbs_default;
+    return w >= 2 && !k.leaf && k.L >= fork_min_limbs && k.L < cap;
+}
 unsigned width_index(const tree_shape &t, unsigned w) noexcept {
     for (unsigned i = 0; i < t.nwidths; ++i)
         if (t.widths[i] == w) return i;
@@ -482,7 +580,7 @@ void node(part &q, int ci, const limb *Y, uint64_t s, uint64_t g) noexcept {
     }
     const node_class &l = sh.t.c[k.left];
     const unsigned w = width_of(q.e);
-    const bool fork = forks(k, w);
+    const bool fork = forks(k, w, q.rule);
     if (!fork) node(q, k.left, Y + (k.L - l.L), s, g);
     frame_scope scope(q.e.stack);
     const size_t top = k.L - size_t(sh.t.b.twos) * k.nl, wd = top - k.Lr;
@@ -497,7 +595,7 @@ void node(part &q, int ci, const limb *Y, uint64_t s, uint64_t g) noexcept {
         a = Y + (wd - k.p);
     }
     limb *R = q.e.stack.take<limb>(k.Lr + 1);
-    if (w == 1 && sh.t.stored[k.power]) {
+    if (use_stored(sh.t, k, w)) {
         spectrum_apply(sh.t.sp[k.power], sh.tables[k.power], q.e, R, a, k.an, sh.spec[k.power], sh.power[k.power], k.p,
                        spectrum_mode::middle, *q.rule.tu);
     } else {
@@ -512,11 +610,11 @@ void node(part &q, int ci, const limb *Y, uint64_t s, uint64_t g) noexcept {
               size_t(part_overhead(sh.t) + subtree_bytes(sh.t, k.right, w1)), fork_part, const_cast<fork_job *>(&j));
 }
 
-// The bytes every tree run keeps (its powers, the root part's batches and scratch, the groups' seam words, the stored
-// spectra) and the largest of its transient phases besides the root's: building the powers, the nodes on the rule's
-// ranks.
+// The bytes every tree run keeps inside its tree scope (its powers, stored spectra, the root part's batches and
+// scratch) and the largest of its transient phases besides the root's: building the powers/spectra, or running the
+// nodes on the rule's ranks. The four seam arrays live outside the tree scope so exact_guard never stacks on kept.
+uint64_t seam_bytes(const tree_shape &t) noexcept { return 4 * limbs_bytes(t.c[0].leaves); }
 void tree_bytes(const tree_shape &t, const mul_rule &rule, uint64_t &kept, uint64_t &transient) noexcept {
-    const node_class &root = t.c[0];
     uint64_t build = 0;
     unsigned order[max_powers];
     int half[max_powers];
@@ -527,7 +625,7 @@ void tree_bytes(const tree_shape &t, const mul_rule &rule, uint64_t &kept, uint6
         build = sbn4::algo::max(build, half[j] < 0 ? radix_power_bytes(t.b, t.power_m[j], rule)
                                             : radix_power_square_bytes(t.b, t.power_m[half[j]], rule));
     }
-    kept += part_overhead(t) + 4 * limbs_bytes(root.leaves);
+    kept += part_overhead(t);
     for (unsigned j = 0; j < t.powers; ++j)
         if (t.stored[j]) {
             kept += t.sp[j].table_bytes + take_bytes(t.sp[j].spectrum_bytes);
@@ -536,8 +634,16 @@ void tree_bytes(const tree_shape &t, const mul_rule &rule, uint64_t &kept, uint6
     transient = sbn4::algo::max(build, subtree_bytes(t, 0, rule.threads ? rule.threads : 1));
 }
 
-// The tree's setup: powers (ascending: the ladder by squares), stored spectra, the root part's batches and scratch,
-// seam words. Kept until the scope of the caller ends.
+void seam_setup(shared &sh, frame &st) noexcept {
+    const uint64_t leaves = sh.t.c[0].leaves;
+    sh.first = st.take<uint64_t>(leaves);
+    sh.overlap = st.take<uint64_t>(leaves);
+    sh.group_start = st.take<uint64_t>(leaves);
+    sh.group_n = st.take<uint64_t>(leaves);
+}
+
+// The tree's setup: powers (ascending: the ladder by squares), stored spectra, the root part's batches and scratch.
+// Kept until the tree scope of the caller ends.
 void tree_setup(shared &sh, part &root) noexcept {
     const tree_shape &t = sh.t;
     const exec &e = root.e;
@@ -551,29 +657,18 @@ void tree_setup(shared &sh, part &root) noexcept {
         else radix_power_square(e, p, sh.power[half[j]], t.b, t.power_m[half[j]], root.rule);
         sh.power[j] = p;
     }
-    for (unsigned j = 0; j < t.powers; ++j) {   // the stored spectra (planned on one rank)
+    for (unsigned j = 0; j < t.powers; ++j) {
         if (!t.stored[j]) continue;
         sh.tables[j] = spectrum_tables(t.sp[j], e.stack, e.team);
         sh.spec[j] = e.stack.take(size_t(t.sp[j].spectrum_bytes), 64);
         spectrum_forward(t.sp[j], sh.tables[j], e, sh.spec[j], sh.power[j], cr::power_limbs(t.b, t.power_m[j]));
     }
     part_setup(root);
-    const uint64_t leaves = t.c[0].leaves;
-    sh.first = e.stack.take<uint64_t>(leaves);
-    sh.overlap = e.stack.take<uint64_t>(leaves);
-    sh.group_start = e.stack.take<uint64_t>(leaves);
-    sh.group_n = e.stack.take<uint64_t>(leaves);
 }
 
-// The nodes from the root Y, then the certification of the last group (section 3.6: exact() gives the exact guard word
-// when the computed one is within e = 2 of a word boundary; the group's digits are then corrected modulo
-// b^(64 n), a wrapped group included) and the seams right to left (section 3.4), whose induction starts from that
-// group's exact first word: every group's digits are then exact (docs/proofs/exact-integer.md#radix). Returns the last
-// group's guard word, the exact one where it was settled (else within [-1, 2] of it, the digits exact).
-template <class Exact> uint64_t tree_digits(part &root, const limb *Y, Exact exact) noexcept {
-    const shared &sh = root.sh;
-    node(root, 0, Y, 0, 0);
-    flush_all(root);
+// Certification of the last group (section 3.6: exact() gives the exact guard word when the computed one is within
+// e = 2 of a word boundary) and the seams right to left (section 3.4), after the tree scope has been rewound.
+template <class Exact> uint64_t tree_seams(const shared &sh, Exact exact) noexcept {
     const cr::DigitPlan &dp = sh.dp;
     const uint64_t b8 = dp.b8, G = sh.t.c[0].leaves;
     uint64_t g = sh.overlap[G - 1];
@@ -712,8 +807,9 @@ uint64_t radix_format_fraction_bytes(unsigned base, uint64_t digits, size_t yn, 
     shape_of(t, base, radix_fragments(digits), rule);
     uint64_t kept, transient;
     tree_bytes(t, rule, kept, transient);
-    return kept + (yn < t.c[0].L ? limbs_bytes(t.c[0].L) : 0) + padded_bytes(t) + mid_plans_bytes() +
-           sbn4::algo::max(transient, exact_guard_bytes(t, yn, rule));
+    return seam_bytes(t) + padded_bytes(t) + mid_plans_bytes() +
+           sbn4::algo::max(kept + (yn < t.c[0].L ? limbs_bytes(t.c[0].L) : 0) + transient,
+                           exact_guard_bytes(t, yn, rule));
 }
 
 uint64_t radix_format_fraction(const exec &e, uint8_t *out, const limb *y, size_t yn, uint64_t digits,
@@ -725,20 +821,26 @@ uint64_t radix_format_fraction(const exec &e, uint8_t *out, const limb *y, size_
     shape_of(t, dp.base, radix_fragments(digits), rule);
     const node_class &root = t.c[0];
     uint8_t *to = t.F > t.asked ? e.stack.take<uint8_t>(size_t(64 * t.F)) : out;   // a padded tree's digits, then out's
-    shared sh(t, dp, rule.tu, to);
-    part root_part(e, sh);
-    root_part.rule = rule;
-    tree_setup(sh, root_part);
-    const limb *Y = y + (yn > root.L ? yn - root.L : 0);   // the root: f's top L limbs (truncated), zero-padded below
-    if (yn < root.L) {
-        limb *Z = e.stack.take<limb>(root.L);
-        std::memset(Z, 0, (root.L - yn) * sizeof(limb));
-        std::memcpy(Z + (root.L - yn), y, yn * sizeof(limb));
-        Y = Z;
+    shared sh(t, dp, rule.tu, to, rule.lean, rule.ntt_lean);
+    seam_setup(sh, e.stack);
+    {
+        frame_scope tree_sc(e.stack);
+        part root_part(e, sh);
+        root_part.rule = rule;
+        tree_setup(sh, root_part);
+        const limb *Y = y + (yn > root.L ? yn - root.L : 0);   // the root: f's top L limbs (truncated), zero-padded below
+        if (yn < root.L) {
+            limb *Z = e.stack.take<limb>(root.L);
+            std::memset(Z, 0, (root.L - yn) * sizeof(limb));
+            std::memcpy(Z + (root.L - yn), y, yn * sizeof(limb));
+            Y = Z;
+        }
+        node(root_part, 0, Y, 0, 0);
+        flush_all(root_part);
     }
     // both modes certify the last group (2026-11-07: ENCLOSED did not, so its seams' induction had no exact start over
-    // two or more groups, contract 03): the digits are X's own, ENCLOSED then keeps those every v of the interval shares
-    const uint64_t g = tree_digits(root_part, Y, [&] { return exact_guard(e, t, y, yn, dp.b8, rule); });
+    // two or more groups, contract 03): tree scope rewound so exact_guard does not stack on powers/spectra
+    const uint64_t g = tree_seams(sh, [&] { return exact_guard(e, t, y, yn, dp.b8, rule); });
     const uint64_t certified = mode == radix_mode::exact ? digits : radix_enclosed_digits(to, digits, t.F, g, dp);
     if (to != out) std::memcpy(out, to, size_t(64 * t.asked));
     return certified;
@@ -754,8 +856,8 @@ uint64_t radix_format_int_bytes(unsigned base, size_t an, const mul_rule &rule) 
     shape_of(t, base, radix_int_fragments(base, an), rule);
     uint64_t kept, transient;
     tree_bytes(t, rule, kept, transient);
-    return kept + limbs_bytes(root_room(t, rule)) + padded_bytes(t) + mid_plans_bytes() +
-           sbn4::algo::max(transient, int_root_bytes(t, an, rule));
+    return limbs_bytes(root_room(t, rule)) + padded_bytes(t) + mid_plans_bytes() +
+           sbn4::algo::max(int_root_bytes(t, an, rule), seam_bytes(t) + kept + transient);
 }
 
 size_t radix_format_int(const exec &e, uint8_t *out, const limb *a, size_t an, const cr::DigitPlan &dp,
@@ -766,13 +868,19 @@ size_t radix_format_int(const exec &e, uint8_t *out, const limb *a, size_t an, c
     t.mid_plans = e.stack.take<mulmid_plan>(max_mid);
     shape_of(t, dp.base, radix_int_fragments(dp.base, an), rule);
     uint8_t *to = t.F > t.asked ? e.stack.take<uint8_t>(size_t(64 * t.F)) : out;   // a padded tree: leading zeros first
-    shared sh(t, dp, rule.tu, to);
-    part root_part(e, sh);
-    root_part.rule = rule;
-    tree_setup(sh, root_part);
     limb *Y = int_root_run(e, e.stack.take<limb>(root_room(t, rule)), t, a, an, rule);
+    shared sh(t, dp, rule.tu, to, rule.lean, rule.ntt_lean);
+    seam_setup(sh, e.stack);
+    {
+        frame_scope tree_sc(e.stack);
+        part root_part(e, sh);
+        root_part.rule = rule;
+        tree_setup(sh, root_part);
+        node(root_part, 0, Y, 0, 0);
+        flush_all(root_part);
+    }
     const uint64_t b8 = dp.b8;
-    (void)tree_digits(root_part, Y, [&] { return 3 * b8 / 4; });   // frac((a + 3/4) / b^(64F) b^(64F)) = 3/4 exactly
+    (void)tree_seams(sh, [&] { return 3 * b8 / 4; });   // frac((a + 3/4) / b^(64F) b^(64F)) = 3/4 exactly
     const size_t count = size_t(64 * t.asked), lead = size_t(64 * (t.F - t.asked));
     const uint8_t zero = dp.encode[0];
     for (size_t j = 0; j < lead; ++j) SBN4_INVARIANT(to[j] == zero, "radix format: a below b^(64F)");
