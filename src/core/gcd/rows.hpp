@@ -24,7 +24,7 @@ void rows_compose(limb *x, limb *y, size_t n, const word_matrix &m, row_split sp
 // The splits by length: the small GCD's rows (52-bit digits from rows_vector_from limbs), the HGCD leaves' (halves
 // from rows_half_from).
 inline constexpr size_t rows_vector_from = 48, rows_half_from = 16;
-inline row_split small_split(size_t n) noexcept { return n >= rows_vector_from ? row_split::ifma52 : row_split::scalar; }
+inline row_split small_split(size_t n) noexcept { return n >= rows_vector_from ? row_split::half32 : row_split::scalar; }
 inline row_split leaf_split(size_t n) noexcept { return n >= rows_half_from ? row_split::half32 : row_split::scalar; }
 
 // The persistent radix-2^52 rows of the small GCD from rows_persistent_from limbs (digits in u64 words, values below

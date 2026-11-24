@@ -80,25 +80,29 @@ inline limb div2_bits(limb *r, limb nh, limb nl, limb dh, limb dl) noexcept {
     return q;
 }
 
-// floor((nh, nl) / (dh, dl)) and the remainder, (nh, nl) >= (dh, dl): the top words' quotient q0 is at most one above
-// the true quotient when q0 <= dh (the hardware division then fits), else the bit-wise division.
-inline limb div2(limb *r, limb nh, limb nl, limb dh, limb dl) noexcept {
-    const limb q0 = nh / dh;
-    if (q0 <= dh) {
+// floor((nh, nl) / (dh, dl)) and the remainder in (ah, al), (ah, al) >= (dh, dl): the top words' quotient q0 is at
+// most one above the true quotient when q0 <= dh (the hardware division then fits), else the bit-wise division.
+inline limb div2(limb &ah, limb &al, limb dh, limb dl) noexcept {
+    const limb q0 = ah / dh;
+    const limb r0 = ah % dh;
+    if (__builtin_expect(q0 <= dh, 1)) {
         limb q = q0;
         const u128 p = u128(q) * dl;
-        u128 n = (u128(nh - q * dh) << 64) | nl;
+        u128 n = (u128(r0) << 64) | al;
         if (p > n) {
             --q;
-            n += u128(dh) << 64;
-            n += dl;
+            n += (u128(dh) << 64) | dl;
         }
         n -= p;
-        r[0] = limb(n);
-        r[1] = limb(n >> 64);
+        al = limb(n);
+        ah = limb(n >> 64);
         return q;
     }
-    return div2_bits(r, nh, nl, dh, dl);
+    limb r[2];
+    const limb q = div2_bits(r, ah, al, dh, dl);
+    al = r[0];
+    ah = r[1];
+    return q;
 }
 
 }  // namespace detail
@@ -136,6 +140,8 @@ inline bool head_matrix(limb ah, limb al, limb bh, limb bl, word_matrix *M, Obse
     if (ah < bh)
         goto subtract_a;
 
+    // Direct quotient per step (no q == 1 vs q >= 2 branch, which is ~41.5%/58.5% unpredictable): bit-identical to
+    // GMP's hgcd2, including the quotient stream seen by Observer.
     for (;;) {
         if (ah == bh)
             goto done;
@@ -145,26 +151,17 @@ inline bool head_matrix(limb ah, limb al, limb bh, limb bl, word_matrix *M, Obse
             break;
         }
         // a -= q b; M times (1 q; 0 1) from the right (its second column).
-        sub_dd(ah, al, ah, al, bh, bl);
-        if (ah < 2)
-            goto done;
-        if (ah <= bh) {
-            u01 += u00;
-            u11 += u10;
-            observe(1, 1);
-        } else {
-            limb r[2];
-            limb q = div2(r, ah, al, bh, bl);
-            al = r[0];
-            ah = r[1];
+        {
+            const limb q = div2(ah, al, bh, bl);
             if (ah < 2) {
-                // a is too small, but q is correct.
-                u01 += q * u00;
-                u11 += q * u10;
-                observe(1, q);
+                // a is too small, so commit q - 1 (exact match to sub_dd + q1).
+                const limb qm1 = q - 1;
+                u01 += qm1 * u00;
+                u11 += qm1 * u10;
+                if constexpr (!__is_same(Observer, no_observer))
+                    if (qm1) observe(1, qm1);
                 goto done;
             }
-            q++;
             u01 += q * u00;
             u11 += q * u10;
             observe(1, q);
@@ -178,25 +175,16 @@ inline bool head_matrix(limb ah, limb al, limb bh, limb bl, word_matrix *M, Obse
             goto subtract_a1;
         }
         // b -= q a; M times (1 0; q 1) from the right (its first column).
-        sub_dd(bh, bl, bh, bl, ah, al);
-        if (bh < 2)
-            goto done;
-        if (bh <= ah) {
-            u00 += u01;
-            u10 += u11;
-            observe(0, 1);
-        } else {
-            limb r[2];
-            limb q = div2(r, bh, bl, ah, al);
-            bl = r[0];
-            bh = r[1];
+        {
+            const limb q = div2(bh, bl, ah, al);
             if (bh < 2) {
-                u00 += q * u01;
-                u10 += q * u11;
-                observe(0, q);
+                const limb qm1 = q - 1;
+                u00 += qm1 * u01;
+                u10 += qm1 * u11;
+                if constexpr (!__is_same(Observer, no_observer))
+                    if (qm1) observe(0, qm1);
                 goto done;
             }
-            q++;
             u00 += q * u01;
             u10 += q * u11;
             observe(0, q);
@@ -205,45 +193,33 @@ inline bool head_matrix(limb ah, limb al, limb bh, limb bl, word_matrix *M, Obse
 
     // Single precision loop. The least significant half limb is gone, so M is not truly maximal (GMP's note).
     for (;;) {
-        ah -= bh;
-        if (ah < (limb(1) << Stop))
-            break;
-        if (ah <= bh) {
-            u01 += u00;
-            u11 += u10;
-            observe(1, 1);
-        } else {
-            limb q = ah / bh;
-            ah -= q * bh;
+        {
+            const limb q = ah / bh;
+            ah = ah % bh;
             if (ah < (limb(1) << Stop)) {
-                u01 += q * u00;
-                u11 += q * u10;
-                observe(1, q);
+                const limb qm1 = q - 1;
+                u01 += qm1 * u00;
+                u11 += qm1 * u10;
+                if constexpr (!__is_same(Observer, no_observer))
+                    if (qm1) observe(1, qm1);
                 break;
             }
-            q++;
             u01 += q * u00;
             u11 += q * u10;
             observe(1, q);
         }
     subtract_a1:
-        bh -= ah;
-        if (bh < (limb(1) << Stop))
-            break;
-        if (bh <= ah) {
-            u00 += u01;
-            u10 += u11;
-            observe(0, 1);
-        } else {
-            limb q = bh / ah;
-            bh -= q * ah;
+        {
+            const limb q = bh / ah;
+            bh = bh % ah;
             if (bh < (limb(1) << Stop)) {
-                u00 += q * u01;
-                u10 += q * u11;
-                observe(0, q);
+                const limb qm1 = q - 1;
+                u00 += qm1 * u01;
+                u10 += qm1 * u11;
+                if constexpr (!__is_same(Observer, no_observer))
+                    if (qm1) observe(0, qm1);
                 break;
             }
-            q++;
             u00 += q * u01;
             u10 += q * u11;
             observe(0, q);
