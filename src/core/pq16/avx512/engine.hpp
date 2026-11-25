@@ -176,6 +176,23 @@ static inline void q_ibf4(qcv v[4], qcv w1, qcv w2){
     v[1] = q_add(b1, s); v[3] = q_sub(b1, s);
 }
 
+// Zero-upper-half specializations of q_bf4 (exact when omitted quarters are +0.0).
+static inline void q_bf4_z23(qcv v[4], qcv a0, qcv a1, qcv w1, qcv w2){
+    qcv b2 = q_mul(a0, w1);
+    qcv b3 = q_mulj(a1, w1);
+    v[0] = q_add(a0, a1);
+    v[1] = q_mul(q_sub(a0, a1), w2);
+    v[2] = q_add(b2, b3);
+    v[3] = q_mul(q_sub(b2, b3), w2);
+}
+static inline void q_bf4_z123(qcv v[4], qcv a0, qcv w1, qcv w2){
+    qcv b2 = q_mul(a0, w1);
+    v[0] = a0;
+    v[1] = q_mul(a0, w2);
+    v[2] = b2;
+    v[3] = q_mul(b2, w2);
+}
+
 // radix-4 forms of the same two levels: the 4-point DFT (bit-reversed slot order), then
 // the roots of slots 1..3 (w^2, w^1, w^3) -- three products per quad instead of four.
 static inline void q_bf4r(qcv v[4], qcv w1, qcv w2, qcv w3){
@@ -698,7 +715,18 @@ static void pq16_input_rng(double *data, const uint64_t *src, int64_t cnt,
     const sb_vec *IDX = pq16_dec_idx();
     alignas(64) uint64_t tail[16];
     q_tail_init(tail, src, cnt);
-    for(uint32_t i = i0; i < i1; ++i){
+    // Split [i0, i1) monotonically where quarters become all-zero so the hot
+    // loops need no per-iteration branches across linear and folded inputs.
+    auto split_at = [i0, i1](int64_t rem0) -> uint32_t {
+        if(rem0 <= 0) return i0;
+        const uint64_t need = (uint64_t)(rem0 + 7) >> 3;
+        return need >= (uint64_t)(i1 - i0) ? i1 : i0 + (uint32_t)need;
+    };
+    const uint32_t e2 = split_at(r[2]);
+    const uint32_t e1 = split_at(r[1]);
+    const uint32_t e0 = split_at(r[0]);
+    uint32_t i = i0;
+    for(; i < e2; ++i){
         qcv a[4], b[4];
         for(int q = 0; q < 4; ++q){
             q_dec2(&a[q], &b[q], q_raw8(s[q], r[q], tail), IDX);
@@ -713,6 +741,50 @@ static void pq16_input_rng(double *data, const uint64_t *src, int64_t cnt,
             q_st(p[q], a[q]);
             q_st(p[q] + 16, b[q]);
             p[q] += 32;
+        }
+    }
+    for(; i < e1; ++i){
+        qcv a0, b0, a1, b1;
+        q_dec2(&a0, &b0, q_raw8(s[0], r[0], tail), IDX);
+        q_dec2(&a1, &b1, q_raw8(s[1], r[1], tail), IDX);
+        s[0] += 8; r[0] -= 8;
+        s[1] += 8; r[1] -= 8;
+        qcv w1a, w2a, w1b, w2b;
+        pq16_tw22_get(twp, twc, &w1a, &w2a, &w1b, &w2b);
+        twp += pq16_tw_step(twc);
+        qcv a[4], b[4];
+        q_bf4_z23(a, a0, a1, w1a, w2a);
+        q_bf4_z23(b, b0, b1, w1b, w2b);
+        for(int q = 0; q < 4; ++q){
+            q_st(p[q], a[q]);
+            q_st(p[q] + 16, b[q]);
+            p[q] += 32;
+        }
+    }
+    for(; i < e0; ++i){
+        qcv a0, b0;
+        q_dec2(&a0, &b0, q_raw8(s[0], r[0], tail), IDX);
+        s[0] += 8; r[0] -= 8;
+        qcv w1a, w2a, w1b, w2b;
+        pq16_tw22_get(twp, twc, &w1a, &w2a, &w1b, &w2b);
+        twp += pq16_tw_step(twc);
+        qcv a[4], b[4];
+        q_bf4_z123(a, a0, w1a, w2a);
+        q_bf4_z123(b, b0, w1b, w2b);
+        for(int q = 0; q < 4; ++q){
+            q_st(p[q], a[q]);
+            q_st(p[q] + 16, b[q]);
+            p[q] += 32;
+        }
+    }
+    if(i < i1){
+        const qcv z = { _mm512_setzero_pd(), _mm512_setzero_pd() };
+        for(; i < i1; ++i){
+            for(int q = 0; q < 4; ++q){
+                q_st(p[q], z);
+                q_st(p[q] + 16, z);
+                p[q] += 32;
+            }
         }
     }
 }
@@ -948,7 +1020,8 @@ static inline void q_pfa_input_merge(double *data, const uint64_t *src,
     for(uint32_t i = 0; i < n / 16u; ++i){
         qcv t0[7], t1[7];
         for(uint32_t b = 0; b < M; ++b){
-            q_dec2(&t0[b], &t1[b], q_raw8(s[b], rm[b], tail), IDX);
+            if(rm[b] > 0) q_dec2(&t0[b], &t1[b], q_raw8(s[b], rm[b], tail), IDX);
+            else{ t0[b] = { _mm512_setzero_pd(), _mm512_setzero_pd() }; t1[b] = t0[b]; }
             s[b] += 8;
             rm[b] -= 8;
         }

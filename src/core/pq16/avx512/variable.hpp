@@ -212,18 +212,42 @@ static inline bool vx_close_signed(const vx_target &t,q_chain *ch,unsigned front
     for(unsigned f=F+2;f<fronts;++f)if(trailing(f))return false;
     return true;
 }
-// groups U and U + 1 (U = 0 or 2) of the 64-digit blocks at position j of the four quarters; dst[s] is where the
-// tile of point j of quarter s goes (the team's row buffers, core/pq16/mt.hpp, put the quarters elsewhere)
-template<unsigned B,bool S>static inline void vx_input_pair_to(double *const dst[4],const uint64_t *a,size_t count,const uint64_t *tail,unsigned n,unsigned j,unsigned U,const pq16_plan &pl,uint32_t wrapped=0){
-    const unsigned l=n/4;const bool compact=pq16_twc(n);qcv x[4],y[4];
-    for(unsigned s=0;s<4;++s){const size_t bp=(size_t(s)*l+j)*B/4+2*U*B;x[s]=vx_decode<B,S>(a,count,bp,tail,wrapped);y[s]=vx_decode<B,S>(a,count,bp+2*B,tail,wrapped);}
-    qcv w1,w2,w3,w4;const auto *tw=pl.tw22[__builtin_ctz(n)]+((j/16)+U/2)*pq16_tw_step(compact);
-    pq16_tw22_get(tw,compact,&w1,&w2,&w3,&w4);q_bf4(x,w1,w2);q_bf4(y,w3,w4);
-    for(unsigned s=0;s<4;++s){auto *p=dst[s]+16*U;q_st(p,x[s]);q_st(p+16,y[s]);}
+// One contiguous range [j0, j1) (multiples of 16) of the four quarters: decode + r22 butterfly.
+// All three M == 1 callers (vx_forward, vx_mt_input, vx_mt_rows_input_stage0) share the same
+// 32-double-per-16-point stride in dst[0..3], so one out-of-line loop serves all of them without
+// per-tile call overhead or caller-side duplication.
+template<unsigned B,bool S,bool Zero23=false>[[gnu::noinline]] static void vx_input_rng_to(
+    double *const dst[4],const uint64_t *a,size_t count,const uint64_t *tail,
+    unsigned n,unsigned j0,unsigned j1,const pq16_plan &pl,uint32_t wrapped=0){
+    const unsigned l=n/4;const bool compact=pq16_twc(n);
+    const size_t tw_step=pq16_tw_step(compact);
+    const double *tw=pl.tw22[__builtin_ctz(n)]+(j0/16)*tw_step;
+    double *p[4]={dst[0],dst[1],dst[2],dst[3]};
+    constexpr unsigned active=Zero23?2:4;
+    size_t bp[active];
+    for(unsigned s=0;s<active;++s)bp[s]=(size_t(s)*l+j0)*B/4;
+    for(unsigned j=j0;j<j1;j+=16){
+        qcv x[4],y[4];
+        for(unsigned s=0;s<active;++s){
+            x[s]=vx_decode<B,S>(a,count,bp[s],tail,wrapped);
+            y[s]=vx_decode<B,S>(a,count,bp[s]+2*B,tail,wrapped);
+            bp[s]+=4*B;
+        }
+        qcv w1,w2,w3,w4;
+        pq16_tw22_get(tw,compact,&w1,&w2,&w3,&w4);
+        tw+=tw_step;
+        if constexpr(Zero23){q_bf4_z23(x,x[0],x[1],w1,w2);q_bf4_z23(y,y[0],y[1],w3,w4);}
+        else{q_bf4(x,w1,w2);q_bf4(y,w3,w4);}
+        for(unsigned s=0;s<4;++s){q_st(p[s],x[s]);q_st(p[s]+16,y[s]);p[s]+=32;}
+    }
 }
-template<unsigned B,bool S>static inline void vx_input_pair(double *data,const uint64_t *a,size_t count,const uint64_t *tail,unsigned n,unsigned j,unsigned U,const pq16_plan &pl,uint32_t wrapped=0){
-    const unsigned l=n/4;double *const dst[4]={data+2*size_t(j),data+2*(size_t(l)+j),data+2*(2*size_t(l)+j),data+2*(3*size_t(l)+j)};
-    vx_input_pair_to<B,S>(dst,a,count,tail,n,j,U,pl,wrapped);
+template<unsigned B,bool S,bool Zero23=false>static inline void vx_input_rng(
+    double *data,const uint64_t *a,size_t count,const uint64_t *tail,
+    unsigned n,unsigned j0,unsigned j1,const pq16_plan &pl,uint32_t wrapped=0){
+    if(j0>=j1)return;
+    const unsigned l=n/4;
+    double *const dst[4]={data+2*size_t(j0),data+2*(size_t(l)+j0),data+2*(2*size_t(l)+j0),data+2*(3*size_t(l)+j0)};
+    vx_input_rng_to<B,S,Zero23>(dst,a,count,tail,n,j0,j1,pl,wrapped);
 }
 // One group of the radix-M input (M > 1): the 8 points at j of every active stripe, the PFA butterfly, the cross
 // roots, the 8 points at j of every branch (vx_forward; the team split, core/pq16/mt.hpp, runs its own groups)
@@ -237,6 +261,21 @@ template<unsigned M,unsigned B,bool S,bool Half>static inline void vx_input_m(do
     const unsigned n=t.shape.branch;double *dst[M];for(unsigned b=0;b<M;++b)dst[b]=data+2*size_t(b)*n+2*j;
     vx_input_m_to<M,B,S,Half>(dst,a,count,tail,wrapped,j,t);
 }
+// Exact stripe-support test for M > 1 Half mode: stripes s >= (M + 1) / 2 are all-zero
+// (strictly below stripe active's first limb when S = true so no balanced carry spills into it).
+template<unsigned M,unsigned B,bool S>static inline bool vx_m_half(size_t count,unsigned n){
+    const size_t cap=size_t((M+1)/2)*n*B/32;
+    return S?count<cap:count<=cap;
+}
+// First 32-point block j in [0, n/4] from which quarters 2 and 3 are all-zero
+// (each 32-point block spans exactly B limbs; S = true requires strict < so no carry spills into bp2).
+template<unsigned B,bool S>static inline unsigned vx_m1_split(size_t count,unsigned n){
+    const unsigned l=n/4;
+    const size_t q2=size_t(l)*B/16, lim=count+(S?1u:0u);
+    if(lim<=q2)return 0;
+    const size_t blocks=(lim-q2+B-1)/B;
+    return blocks>=l/32?l:unsigned(32*blocks);
+}
 template<unsigned M,unsigned B,bool S=false>[[gnu::noinline]] static void vx_forward(double *data,const uint64_t *a,size_t count,const CtTables &t){
     const unsigned n=t.shape.branch;const auto *pl=t.core;
     // At exactly one period, the appended balanced carry is congruent to
@@ -244,7 +283,9 @@ template<unsigned M,unsigned B,bool S=false>[[gnu::noinline]] static void vx_for
     const uint32_t wrapped=S&&count==cyclic_period(t.shape)?uint32_t(a[count-1]>>63):0;
     alignas(64) uint64_t tail[16];q_tail_init(tail,a,int64_t(count));
     if constexpr(M==1){
-        for(unsigned j=0;j<n/4;j+=32){vx_input_pair<B,S>(data,a,count,tail,n,j,0,*pl,wrapped);vx_input_pair<B,S>(data,a,count,tail,n,j,2,*pl,wrapped);}
+        const unsigned js=vx_m1_split<B,S>(count,n);
+        vx_input_rng<B,S,false>(data,a,count,tail,n,0,js,*pl,wrapped);
+        vx_input_rng<B,S,true>(data,a,count,tail,n,js,n/4,*pl,wrapped);
     }else{
         // A half-period input leaves the highest floor(M/2) stripes zero.
         // The signed carry remains in the middle stripe, whose spare half
@@ -253,7 +294,7 @@ template<unsigned M,unsigned B,bool S=false>[[gnu::noinline]] static void vx_for
         // One group (8 points of every stripe) at a time: with the byte-origin decode the four groups
         // share one body (2026-10-21; K4's earlier one-group form, per-group templates, cost 265 KB).
         auto input=[&]<bool Half>(){for(unsigned j=0;j<n;j+=8)vx_input_m<M,B,S,Half>(data,a,count,tail,wrapped,j,t);};
-        if(count<=cyclic_period(t.shape)/2)input.template operator()<true>();
+        if(vx_m_half<M,B,S>(count,n))input.template operator()<true>();
         else input.template operator()<false>();
         for(unsigned s=0;s<M;++s)pq16_odd_fwd(data+2*size_t(s)*n,n,pl);
     }

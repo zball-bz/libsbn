@@ -240,15 +240,15 @@ template <unsigned B, bool S> static void vx_mt_rows_input_stage0(vx_mt<B, S> &c
         const uint64_t *in = x ? c.a : c.b, *tail = x ? c.tail_a : c.tail_b;
         const size_t count = x ? c.an : c.bn;
         const uint32_t wrap = x ? c.wrap_a : c.wrap_b;
+        const unsigned js = vx_m1_split<B, S>(count, c.n);
         for (unsigned tc = t0; tc < t1; tc += C) {
-            for (unsigned e = 0; e < 8; ++e)
-                for (unsigned k = 0; k < C; k += 4) {
-                    const unsigned j = e * eighth + 8 * (tc + k);
-                    double *const dst[4] = {vx_mt_stg(c, rank, X, 0, e, tc, k), vx_mt_stg(c, rank, X, 1, e, tc, k),
-                                            vx_mt_stg(c, rank, X, 2, e, tc, k), vx_mt_stg(c, rank, X, 3, e, tc, k)};
-                    vx_input_pair_to<B, S>(dst, in, count, tail, c.n, j, 0, *c.pl, wrap);
-                    vx_input_pair_to<B, S>(dst, in, count, tail, c.n, j, 2, *c.pl, wrap);
-                }
+            for (unsigned e = 0; e < 8; ++e) {
+                const unsigned jb = e * eighth + 8 * tc;
+                double *const dst[4] = {vx_mt_stg(c, rank, X, 0, e, tc, 0), vx_mt_stg(c, rank, X, 1, e, tc, 0),
+                                        vx_mt_stg(c, rank, X, 2, e, tc, 0), vx_mt_stg(c, rank, X, 3, e, tc, 0)};
+                if (jb >= js) vx_input_rng_to<B, S, true>(dst, in, count, tail, c.n, jb, jb + 8 * C, *c.pl, wrap);
+                else vx_input_rng_to<B, S, false>(dst, in, count, tail, c.n, jb, jb + 8 * C, *c.pl, wrap);
+            }
             for (unsigned q = 0; q < 4; ++q)
                 for (unsigned k = 0; k < C; ++k) {
                     const double *pi[8];
@@ -463,7 +463,7 @@ template <unsigned M, unsigned B, bool S> static void vx_mt_rows_forward_m(vx_mt
         const uint64_t *in = x ? c.a : c.b, *tail = x ? c.tail_a : c.tail_b;
         const size_t count = x ? c.an : c.bn;
         const uint32_t wrap = x ? c.wrap_a : c.wrap_b;
-        const bool half = count <= cyclic_period(c.t->shape) / 2;
+        const bool half = vx_m_half<M, B, S>(count, n);
         for (unsigned tc = t0; tc < t1; tc += C) {
             for (unsigned run = 0; run < 32; ++run)
                 for (unsigned k = 0; k < C; ++k) {
@@ -571,16 +571,13 @@ template <unsigned B, bool S> static bool vx_mt_rows_close(vx_mt<B, S> &c) {
 // ---- shared and quarters modes (the spectra in place) ----
 template <unsigned B, bool S> static void vx_mt_input(vx_mt<B, S> &c, unsigned rank, unsigned T) {
     const unsigned steps = c.n / 4 / 32, s0 = steps * rank / T, s1 = steps * (rank + 1) / T;
-    if (!c.skip_d)
-        for (unsigned s = s0; s < s1; ++s) {
-            vx_input_pair<B, S>(c.D, c.b, c.bn, c.tail_b, c.n, 32 * s, 0, *c.pl, c.wrap_b);
-            vx_input_pair<B, S>(c.D, c.b, c.bn, c.tail_b, c.n, 32 * s, 2, *c.pl, c.wrap_b);
-        }
-    if (!c.fwd_only)
-    for (unsigned s = s0; s < s1; ++s) {
-        vx_input_pair<B, S>(c.A, c.a, c.an, c.tail_a, c.n, 32 * s, 0, *c.pl, c.wrap_a);
-        vx_input_pair<B, S>(c.A, c.a, c.an, c.tail_a, c.n, 32 * s, 2, *c.pl, c.wrap_a);
-    }
+    auto run = [&](double *X, const uint64_t *in, size_t count, const uint64_t *tail, uint32_t wrap) {
+        const unsigned sm = sbn4::algo::clamp(vx_m1_split<B, S>(count, c.n) / 32, s0, s1);
+        vx_input_rng<B, S, false>(X, in, count, tail, c.n, 32 * s0, 32 * sm, *c.pl, wrap);
+        vx_input_rng<B, S, true>(X, in, count, tail, c.n, 32 * sm, 32 * s1, *c.pl, wrap);
+    };
+    if (!c.skip_d) run(c.D, c.b, c.bn, c.tail_b, c.wrap_b);
+    if (!c.fwd_only) run(c.A, c.a, c.an, c.tail_a, c.wrap_a);
 }
 // Stage 0 (radix 8, length n/4) over the whole branch, items split over the ranks.
 template <unsigned B, bool S> static void vx_mt_stage0(vx_mt<B, S> &c, unsigned rank, unsigned T, int inv) {

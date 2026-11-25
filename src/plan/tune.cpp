@@ -192,8 +192,9 @@ struct interval {
     uint64_t last;
     tune_entry e;
     double pq_ns;    // pq16: the shape's time; pq16_fold: its ring time
-    uint64_t ring;   // pq16_fold: the ring (the cost at t adds C(t - ring) and pen past it)
+    uint64_t ring;   // pq16_fold: the ring (the cost at t adds C(t - ring) and pen * k / pen_k past it)
     double pen;
+    uint64_t pen_k;
 };
 
 struct built {
@@ -304,7 +305,8 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
         uint64_t lo, hi, ring;
         double ns;
         tune_entry e;
-        double pen;           // the in-place excess past the ring over ring time + C(k), from the probe
+        double pen;           // the in-place excess past the ring at pen_k over ring time + C(pen_k), from the probe
+        uint64_t pen_k;
         const double *meas;   // the C its items were measured with (theirs: serial or at the width)
         const double *cost;   // the C it runs with (at the width when width > 1)
         uint8_t from;         // the width of its items
@@ -323,7 +325,7 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
         else if (it.kind == tune_kind::ntt48 && it.width == 1) nttp[nn++] = &it;
         else if (it.kind == tune_kind::pq16 && counts(it)) sh[nsh++] = {it.an + it.bn, it.ns, entry_of(it.shape)};
         else if (it.kind == tune_kind::fold && !it.role && counts(it)) {
-            fold_c f{0, 0, core::pq16_ring_limbs(it.shape), it.ns, entry_of(it.shape, tune_tier::pq16_fold), 0,
+            fold_c f{0, 0, core::pq16_ring_limbs(it.shape), it.ns, entry_of(it.shape, tune_tier::pq16_fold), 0, 0,
                      it.width > 1 ? ck_w : ck, cost, it.width};
             fold_range(it.shape, f.lo, f.hi);
             if (f.lo <= f.hi) fc[nfc++] = f;
@@ -344,7 +346,7 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
     }
     // The in-place excess: a folded product past the ring costs more than ring time + C(k) measured
     // apart (mullo's work right before the ring's transform, 2026-10-20: 180 ns of 2.4 us at ring
-    // 456), so each shape's probe sets a constant added past the ring (never below zero).
+    // 456), scaled linearly from 0 at the ring through the probe's k = pen_k (never below zero).
     for (size_t i = 0; i < n_items; ++i) {
         const item &it = items[i];
         if (it.kind != tune_kind::fold || !it.role || it.square != square) continue;
@@ -353,9 +355,17 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
             if (!std::memcmp(&fc[j].e, &e, sizeof e) && fc[j].from == it.width) {
                 const uint64_t k = sbn4::algo::min(fold_k(fc[j], it.an + it.bn), kmax);
                 fc[j].pen = sbn4::algo::max(0.0, it.ns - fc[j].ns - fc[j].meas[k]);
+                fc[j].pen_k = k;
             }
     }
-    auto fold_cost = [&](const fold_c &f, uint64_t t) { return f.ns + f.cost[fold_k(f, t)] + (t > f.ring ? f.pen : 0.0); };
+    auto fold_pen = [](uint64_t k, double pen, uint64_t pen_k) -> double {
+        if (!k || pen <= 0.0) return 0.0;
+        return pen_k ? pen * double(k) / double(pen_k) : pen;
+    };
+    auto fold_cost = [&](const fold_c &f, uint64_t t) {
+        const uint64_t k = fold_k(f, t);
+        return f.ns + f.cost[k] + fold_pen(k, f.pen, f.pen_k);
+    };
     if (!nu || !nn || !nsh) {
         status s;
         s.c = code::unsupported;
@@ -430,7 +440,7 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
             if (sh[i].cap >= t0 && sh[i].ns <= tol * b0 && (sh[i].cap > reach || (sh[i].cap == reach && sh[i].ns < at0))) {
                 reach = sh[i].cap;
                 at0 = sh[i].ns;
-                pick = {0, sh[i].e, sh[i].ns, 0, 0};
+                pick = {0, sh[i].e, sh[i].ns, 0, 0, 0};
             }
         for (size_t i = 0; i < nfc; ++i) {
             const fold_c &f = fc[i];
@@ -440,7 +450,7 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
             if (t > reach || (t == reach && fold_cost(f, t0) < at0)) {
                 reach = t;
                 at0 = fold_cost(f, t0);
-                pick = {0, f.e, f.ns, f.ring, f.pen};
+                pick = {0, f.e, f.ns, f.ring, f.pen, f.pen_k};
             }
         }
         for (const curve *c : {&cu, &cn}) {
@@ -451,7 +461,7 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
             if (r > reach || (r == reach && c->at(t0) < at0)) {
                 reach = r;
                 at0 = c->at(t0);
-                pick = {0, {0, uint8_t(c == &cu ? tune_tier::u52 : tune_tier::ntt48), 0, 0, 0}, 0, 0, 0};
+                pick = {0, {0, uint8_t(c == &cu ? tune_tier::u52 : tune_tier::ntt48), 0, 0, 0}, 0, 0, 0, 0};
             }
         }
         if (reach < t0) {   // the fastest candidate always qualifies; this cannot happen
@@ -469,7 +479,7 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
     }
     if (iv[niv - 1].last != inf) {
         if (iv[niv - 1].e.tier == uint8_t(tune_tier::ntt48)) iv[niv - 1].last = inf;
-        else iv[niv++] = {inf, {0, uint8_t(tune_tier::ntt48), 0, 0, 0}, 0, 0, 0};
+        else iv[niv++] = {inf, {0, uint8_t(tune_tier::ntt48), 0, 0, 0}, 0, 0, 0, 0};
     }
     uint64_t *last = stack.take<uint64_t>(niv);
     tune_entry *ent = stack.take<tune_entry>(niv);
@@ -506,7 +516,7 @@ status build(frame &stack, const tune_options &o, bool square, item *items, size
                     else {
                         const double table = tier == tune_tier::pq16        ? iv[k].pq_ns
                                              : tier == tune_tier::pq16_fold ? iv[k].pq_ns + ck[t > iv[k].ring ? t - iv[k].ring : 0] +
-                                                                                  (t > iv[k].ring ? iv[k].pen : 0.0)
+                                                                                  fold_pen(t > iv[k].ring ? t - iv[k].ring : 0, iv[k].pen, iv[k].pen_k)
                                              : tier == tune_tier::u52       ? cu.at(t)
                                                                             : cn.at(t);
                         wins = sm->ns <= table;

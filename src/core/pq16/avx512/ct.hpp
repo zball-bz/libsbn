@@ -107,13 +107,18 @@ static inline qcv ct_cross_root(const CtTables &t,unsigned b,unsigned j){
 template<unsigned M>static inline void ct_forward(double *data,const uint64_t *a,size_t count,const CtTables &t){
     const unsigned n=t.shape.branch;const auto *pl=t.core;
     alignas(64) uint64_t tail[16];q_tail_init(tail,a,int64_t(count));
-    for(unsigned j=0;j<n;j+=16){
-        qcv x0[M],x1[M],y[M];
-        for(unsigned s=0;s<M;++s){const size_t first=(size_t(s)*n+j)/2;
-            const auto raw=first<count?q_raw8(a+first,int64_t(count-first),tail):sb_zero();q_dec2(x0+s,x1+s,raw,pq16_dec_idx());}
-        for(unsigned u=0;u<2;++u){q_pfa_bfly(u?x1:x0,y,M,1);
-            for(unsigned b=0;b<M;++b){if(b)y[b]=q_mul(y[b],ct_cross_root(t,b,j+8*u));q_st(data+2*size_t(b)*n+2*j+16*u,y[b]);}}
-    }
+    auto run=[&]<bool Half>(){
+        constexpr unsigned active=Half?(M+1)/2:M;
+        for(unsigned j=0;j<n;j+=16){
+            qcv x0[active],x1[active],y[M];
+            for(unsigned s=0;s<active;++s){const size_t first=(size_t(s)*n+j)/2;
+                const auto raw=first<count?q_raw8(a+first,int64_t(count-first),tail):sb_zero();q_dec2(x0+s,x1+s,raw,pq16_dec_idx());}
+            for(unsigned u=0;u<2;++u){q_pfa_bfly<Half>(u?x1:x0,y,M,1);
+                for(unsigned b=0;b<M;++b){if(b)y[b]=q_mul(y[b],ct_cross_root(t,b,j+8*u));q_st(data+2*size_t(b)*n+2*j+16*u,y[b]);}}
+        }
+    };
+    if(count<=size_t((M+1)/2)*(n/2))run.template operator()<true>();
+    else run.template operator()<false>();
     for(unsigned b=0;b<M;++b)pq16_odd_fwd(data+2*size_t(b)*n,n,pl);
 }
 template<unsigned M>static inline void ct_pointwise(double *A,double *B,const CtTables &t){
