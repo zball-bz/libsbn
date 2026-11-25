@@ -261,3 +261,73 @@ template <class P> struct plan_memo {
         return x.ok;
     }
 };
+
+// ---- batched B=12, K=13 stripe-parallel leaf (owner 2026-11-25) ----
+// When threads >= 4 and a leaf >= gcd_leaf_stripe_min limbs, rank 0 computes up to B = 12 Lehmer heads on the top
+// >= 32 limbs, rank 1 composes M via leaf_ring, and ranks 2 .. 1 + P reduce disjoint cache-line-aligned low stripes
+// independently using rows_reduce_stripe and a K = 13-limb signed two's-complement carry accumulator.
+constexpr size_t gcd_leaf_stripe_min = 128;
+constexpr unsigned gcd_leaf_stripe_stripes = 2;
+
+inline void update_signed_carry(limb ea[13], limb eb[13], const word_matrix &H, int64_t ca, int64_t cb) noexcept {
+    using I = __int128;
+    const I s00 = I(H.u[0][0]), s01 = I(H.u[0][1]), s10 = I(H.u[1][0]), s11 = I(H.u[1][1]);
+    I va = I(ca), vb = I(cb);
+    for (unsigned j = 0; j < 13; ++j) {
+        const I x = j < 12 ? I(ea[j]) : I(int64_t(ea[12]));
+        const I y = j < 12 ? I(eb[j]) : I(int64_t(eb[12]));
+        const I na = x * s11 - y * s01 + va;
+        const I nb = y * s00 - x * s10 + vb;
+        ea[j] = limb(na);
+        eb[j] = limb(nb);
+        va = na >> 64;
+        vb = nb >> 64;
+    }
+}
+
+inline int64_t stitch_signed_carry(limb *dst, size_t off, size_t n_cur, const limb e[13]) noexcept {
+    if (off >= n_cur) return 0;
+    if (int64_t(e[12]) >= 0) {
+        unsigned el = 13;
+        while (el && !e[el - 1]) --el;
+        if (!el) return 0;
+        const size_t cnt = sbn4::algo::min<size_t>(el, n_cur - off);
+        limb cy = core::add_n(dst + off, dst + off, e, cnt);
+        if (cy && off + cnt < n_cur) cy = core::add_1(dst + off + cnt, n_cur - off - cnt, cy);
+        return int64_t(cy);
+    }
+    limb mag[13];
+    limb c = 1;
+    for (unsigned j = 0; j < 13; ++j) {
+        const limb v = ~e[j] + c;
+        c = v < c;
+        mag[j] = v;
+    }
+    unsigned el = 13;
+    while (el && !mag[el - 1]) --el;
+    if (!el) return 0;
+    const size_t cnt = sbn4::algo::min<size_t>(el, n_cur - off);
+    limb bw = core::sub_n(dst + off, dst + off, mag, cnt);
+    if (bw && off + cnt < n_cur) bw = core::sub_1(dst + off + cnt, n_cur - off - cnt, bw);
+    return -int64_t(bw);
+}
+
+struct leaf_stripe_batch {
+    static constexpr unsigned batch_cap = 12, max_stripes = 4;
+    struct alignas(64) worker_slot {
+        alignas(64) limb ea[13]{};
+        limb eb[13]{};
+        alignas(64) std::atomic<uint64_t> done_gen{0};
+    };
+    alignas(64) std::atomic<uint64_t> batch_gen{0};
+    alignas(64) std::atomic<uint32_t> step_count{0};
+    alignas(64) std::atomic<uint32_t> batch_done{0};
+    alignas(64) std::atomic<uint32_t> stop{0};
+    limb *batch_a = nullptr;
+    limb *batch_b = nullptr;
+    unsigned stripes = 0;
+    size_t stripe_lo[max_stripes]{};
+    size_t stripe_hi[max_stripes]{};
+    word_matrix H[batch_cap]{};
+    worker_slot worker[max_stripes];
+};

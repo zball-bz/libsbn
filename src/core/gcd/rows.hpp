@@ -19,6 +19,8 @@ enum class row_split : uint8_t { scalar = 0, ifma52 = 1, half32 = 2 };
 
 // The limbs n of the result less one when both rows' top limbs became zero, else n.
 size_t rows_reduce(limb *a, limb *b, size_t n, const word_matrix &m, row_split split) noexcept;
+// Variant for disjoint stripe reduction in a parallel leaf: leaves (ca_out, cb_out) signed carries in [-2^63+1, 2^63-1].
+void rows_reduce_stripe(limb *a, limb *b, size_t n, const word_matrix &m, int64_t &ca_out, int64_t &cb_out) noexcept;
 void rows_compose(limb *x, limb *y, size_t n, const word_matrix &m, row_split split) noexcept;
 
 // The splits by length: the small GCD's rows (52-bit digits from rows_vector_from limbs), the HGCD leaves' (halves

@@ -173,6 +173,149 @@ static void rows_checks() {
         }
 }
 
+static void stripe_stitch_checks() {
+    using I = __int128;
+    // Build a bank of diverse valid Lehmer word_matrices (both head_matrix<33> and extreme 63-bit random matrices).
+    static constexpr unsigned BANK = 128;
+    std::vector<word_matrix> bank(BANK);
+    for (unsigned i = 0; i < BANK; ++i) {
+        if (i % 4 == 0) {
+            bank[i] = random_matrix(62);
+        } else {
+            for (;;) {
+                limb a[2] = {R(), R()}, b[2] = {R(), R()};
+                if (i % 4 == 1) b[1] = a[1] - R.below(1u << 16);
+                if (i % 4 == 2) b[1] = a[1] >> R.below(30);
+                const unsigned sh = unsigned(__builtin_clzll(a[1] | b[1] | 1));
+                a[1] = (a[1] << sh) | (sh ? a[0] >> (64 - sh) : 0);
+                b[1] = (b[1] << sh) | (sh ? b[0] >> (64 - sh) : 0);
+                a[0] <<= sh;
+                b[0] <<= sh;
+                if (head_matrix<33>(a[1], a[0], b[1], b[0], &bank[i])) break;
+            }
+        }
+    }
+    static constexpr size_t lengths[] = {48, 64, 96, 128, 192, 48, 64, 96, 128, 256, 384, 448};
+    const size_t max_n = 448;
+    std::vector<limb> al(max_n), be(max_n), ref_a(max_n), ref_b(max_n), st_a(max_n), st_b(max_n);
+    const unsigned n_cases = gate::tsan ? 10000u : 100000u;
+    for (unsigned tc = 0; tc < n_cases; ++tc) {
+        const size_t n = lengths[tc % (sizeof(lengths) / sizeof(lengths[0]))];
+        const unsigned P = 2u + (tc % 3u);
+        const unsigned t = 1u + (tc % 12u);
+        word_matrix Hs[12];
+        for (unsigned r = 0; r < t; ++r) Hs[r] = bank[(tc * 7u + r * 13u) & (BANK - 1u)];
+        // Construct nonnegative inputs guaranteed not to wrap when composed/reduced across t <= 12 steps:
+        // leave 13 guard limbs at top so rows_compose over 12 steps fits strictly in n limbs.
+        const size_t base = n - 13;
+        fill(al.data(), base);
+        fill(be.data(), base);
+        std::fill(al.begin() + long(base), al.begin() + long(n), 0);
+        std::fill(be.begin() + long(base), be.begin() + long(n), 0);
+        if (tc % 8 == 0) {
+            const limb pat = (tc & 8) ? ~limb(0) : (limb(1) << 63);
+            for (size_t j = 0; j < base; ++j) {
+                al[j] = (j & 1) ? pat : (R() & 1 ? 0 : ~limb(0));
+                be[j] = (j & 1) ? 0 : (pat - 1);
+            }
+        }
+        std::copy(al.begin(), al.begin() + long(n), ref_a.begin());
+        std::copy(be.begin(), be.begin() + long(n), ref_b.begin());
+        for (unsigned r = t; r-- > 0;) {
+            const word_matrix HT = {{{Hs[r].u[0][0], Hs[r].u[1][0]}, {Hs[r].u[0][1], Hs[r].u[1][1]}}};
+            rows_compose(ref_a.data(), ref_b.data(), n, HT, row_split::half32);
+        }
+        std::copy(ref_a.begin(), ref_a.begin() + long(n), st_a.begin());
+        std::copy(ref_b.begin(), ref_b.begin() + long(n), st_b.begin());
+
+        size_t rn = n;
+        for (unsigned r = 0; r < t && rn; ++r) rn = rows_reduce(ref_a.data(), ref_b.data(), rn, Hs[r], row_split::scalar);
+
+        size_t lo[4]{}, hi[4]{};
+        const size_t chunk = ((n / P) + 7) & ~size_t(7);
+        for (unsigned i = 0; i < P; ++i) {
+            lo[i] = std::min(n, size_t(i) * chunk);
+            hi[i] = (i + 1 == P) ? n : std::min(n, size_t(i + 1) * chunk);
+        }
+        limb ea[4][13]{}, eb[4][13]{};
+        for (unsigned i = 0; i < P; ++i) {
+            if (lo[i] >= hi[i]) continue;
+            for (unsigned r = 0; r < t; ++r) {
+                int64_t ca = 0, cb = 0;
+                rows_reduce_stripe(st_a.data() + lo[i], st_b.data() + lo[i], hi[i] - lo[i], Hs[r], ca, cb);
+                const I s00 = I(Hs[r].u[0][0]), s01 = I(Hs[r].u[0][1]), s10 = I(Hs[r].u[1][0]), s11 = I(Hs[r].u[1][1]);
+                I va = I(ca), vb = I(cb);
+                for (unsigned j = 0; j < 13; ++j) {
+                    const I x = j < 12 ? I(ea[i][j]) : I(int64_t(ea[i][12]));
+                    const I y = j < 12 ? I(eb[i][j]) : I(int64_t(eb[i][12]));
+                    const I na = x * s11 - y * s01 + va, nb = y * s00 - x * s10 + vb;
+                    ea[i][j] = limb(na), eb[i][j] = limb(nb);
+                    va = na >> 64, vb = nb >> 64;
+                }
+            }
+        }
+        limb top_ea[13]{}, top_eb[13]{};
+        auto add_top_vec = [](limb top[13], const limb e[13]) {
+            (void)oracle::add_n(top, top, e, 13, 0);
+        };
+        auto add_top_s64 = [&](limb top[13], int64_t v) {
+            if (!v) return;
+            limb ext[13];
+            ext[0] = limb(v);
+            std::fill(ext + 1, ext + 13, v < 0 ? ~limb(0) : limb(0));
+            add_top_vec(top, ext);
+        };
+        for (unsigned i = 0; i < P; ++i) {
+            if (lo[i] >= hi[i]) continue;
+            if (hi[i] == n) {
+                add_top_vec(top_ea, ea[i]);
+                add_top_vec(top_eb, eb[i]);
+                continue;
+            }
+            auto stitch_one = [&](limb *dst, const limb e[13]) -> int64_t {
+                if (int64_t(e[12]) >= 0) {
+                    unsigned el = 13;
+                    while (el && !e[el - 1]) --el;
+                    if (!el) return 0;
+                    const size_t cnt = std::min<size_t>(el, n - hi[i]);
+                    limb cy = oracle::add_n(dst + hi[i], dst + hi[i], e, cnt, 0);
+                    for (size_t k = hi[i] + cnt; k < n && cy; ++k) {
+                        const limb v = dst[k] + cy;
+                        cy = v < cy;
+                        dst[k] = v;
+                    }
+                    return int64_t(cy);
+                }
+                limb mag[13], c = 1;
+                for (unsigned j = 0; j < 13; ++j) {
+                    const limb v = ~e[j] + c;
+                    c = v < c;
+                    mag[j] = v;
+                }
+                unsigned el = 13;
+                while (el && !mag[el - 1]) --el;
+                if (!el) return 0;
+                const size_t cnt = std::min<size_t>(el, n - hi[i]);
+                limb bw = oracle::sub_n(dst + hi[i], dst + hi[i], mag, cnt, 0);
+                for (size_t k = hi[i] + cnt; k < n && bw; ++k) {
+                    const limb v = dst[k];
+                    dst[k] = v - bw;
+                    bw = v < bw;
+                }
+                return -int64_t(bw);
+            };
+            add_top_s64(top_ea, stitch_one(st_a.data(), ea[i]));
+            add_top_s64(top_eb, stitch_one(st_b.data(), eb[i]));
+        }
+        bool top_zero = true;
+        for (unsigned j = 0; j < 13; ++j)
+            if (top_ea[j] | top_eb[j]) top_zero = false;
+        CHECK(top_zero);
+        CHECK(std::equal(st_a.begin(), st_a.begin() + long(n), ref_a.begin()) &&
+              std::equal(st_b.begin(), st_b.begin() + long(n), ref_b.begin()));
+    }
+}
+
 // ---- word and two-word ----
 
 static void word_checks() {
@@ -334,13 +477,15 @@ int main() {
     head_checks();
     const double t1 = gate::seconds();
     rows_checks();
+    const double t1s = gate::seconds();
+    stripe_stitch_checks();
     const double t2 = gate::seconds();
     word_checks();
     const double t3 = gate::seconds();
     double big = 0;
     small_checks(big);
-    std::printf("gcd_leaf_gate: %.2f s (heads %.2f, rows %.2f, words %.2f, small %.2f of which the 1024-limb cases %.2f, "
-                "mostly the binary reference)\n",
-                gate::seconds() - t0, t1 - t0, t2 - t1, t3 - t2, gate::seconds() - t3, big);
+    std::printf("gcd_leaf_gate: %.2f s (heads %.2f, rows %.2f, stripes %.2f, words %.2f, small %.2f of which the "
+                "1024-limb cases %.2f, mostly the binary reference)\n",
+                gate::seconds() - t0, t1 - t0, t1s - t1, t2 - t1s, t3 - t2, gate::seconds() - t3, big);
     return gate::finish("gcd_leaf_gate");
 }

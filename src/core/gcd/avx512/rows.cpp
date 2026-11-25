@@ -86,7 +86,8 @@ inline V carry_signed(product d, V &carry) noexcept {
     return _mm512_load_si512(lo);
 }
 
-size_t reduce_scalar(limb *a, limb *b, size_t n, const word_matrix &m, size_t j, I ca, I cb) noexcept {
+[[gnu::always_inline]] inline void reduce_scalar_pass(limb *a, limb *b, size_t n, const word_matrix &m, size_t j,
+                                                  I &ca, I &cb) noexcept {
     for (; j < n; ++j) {
         const limb x = a[j], y = b[j];
         const I v = I(x) * m.u[1][1] - I(y) * m.u[0][1] + ca;
@@ -96,8 +97,30 @@ size_t reduce_scalar(limb *a, limb *b, size_t n, const word_matrix &m, size_t j,
         ca = v >> 64;
         cb = w >> 64;
     }
+}
+
+size_t reduce_scalar(limb *a, limb *b, size_t n, const word_matrix &m, size_t j, I ca, I cb) noexcept {
+    reduce_scalar_pass(a, b, n, m, j, ca, cb);
     SBN4_INVARIANT(!ca && !cb, "gcd rows: a reduction's rows stay nonnegative");
     return n - unsigned((a[n - 1] | b[n - 1]) == 0);
+}
+
+[[gnu::always_inline]] inline void reduce_vector32_body(limb *a, limb *b, size_t n, const word_matrix &m, size_t &j,
+                                                    V &va, V &vb) noexcept {
+    const V mask = _mm512_set1_epi64(0xffffffffu);
+    const V l00 = _mm512_set1_epi64(uint32_t(m.u[0][0])), h00 = _mm512_set1_epi64(m.u[0][0] >> 32);
+    const V l01 = _mm512_set1_epi64(uint32_t(m.u[0][1])), h01 = _mm512_set1_epi64(m.u[0][1] >> 32);
+    const V l10 = _mm512_set1_epi64(uint32_t(m.u[1][0])), h10 = _mm512_set1_epi64(m.u[1][0] >> 32);
+    const V l11 = _mm512_set1_epi64(uint32_t(m.u[1][1])), h11 = _mm512_set1_epi64(m.u[1][1] >> 32);
+    for (; j + 8 <= n; j += 8) {
+        const V x = _mm512_loadu_si512(a + j), y = _mm512_loadu_si512(b + j);
+        const V xh = _mm512_srli_epi64(x, 32), yh = _mm512_srli_epi64(y, 32);
+        const auto v = difference(multiply32_pre(x, xh, l11, h11, mask), multiply32_pre(y, yh, l01, h01, mask));
+        const auto w = difference(multiply32_pre(y, yh, l00, h00, mask), multiply32_pre(x, xh, l10, h10, mask));
+        const V ra = carry_signed(v, va), rb = carry_signed(w, vb);
+        _mm512_storeu_si512(a + j, ra);
+        _mm512_storeu_si512(b + j, rb);
+    }
 }
 
 template <row_split S>
@@ -105,20 +128,7 @@ size_t reduce_vector(limb *a, limb *b, size_t n, const word_matrix &m) noexcept 
     V va = _mm512_setzero_si512(), vb = va;
     size_t j = 0;
     if constexpr (S == row_split::half32) {
-        const V mask = _mm512_set1_epi64(0xffffffffu);
-        const V l00 = _mm512_set1_epi64(uint32_t(m.u[0][0])), h00 = _mm512_set1_epi64(m.u[0][0] >> 32);
-        const V l01 = _mm512_set1_epi64(uint32_t(m.u[0][1])), h01 = _mm512_set1_epi64(m.u[0][1] >> 32);
-        const V l10 = _mm512_set1_epi64(uint32_t(m.u[1][0])), h10 = _mm512_set1_epi64(m.u[1][0] >> 32);
-        const V l11 = _mm512_set1_epi64(uint32_t(m.u[1][1])), h11 = _mm512_set1_epi64(m.u[1][1] >> 32);
-        for (; j + 8 <= n; j += 8) {
-            const V x = _mm512_loadu_si512(a + j), y = _mm512_loadu_si512(b + j);
-            const V xh = _mm512_srli_epi64(x, 32), yh = _mm512_srli_epi64(y, 32);
-            const auto v = difference(multiply32_pre(x, xh, l11, h11, mask), multiply32_pre(y, yh, l01, h01, mask));
-            const auto w = difference(multiply32_pre(y, yh, l00, h00, mask), multiply32_pre(x, xh, l10, h10, mask));
-            const V ra = carry_signed(v, va), rb = carry_signed(w, vb);
-            _mm512_storeu_si512(a + j, ra);
-            _mm512_storeu_si512(b + j, rb);
-        }
+        reduce_vector32_body(a, b, n, m, j, va, vb);
     } else {
         for (; j + 8 <= n; j += 8) {
             const V x = _mm512_loadu_si512(a + j), y = _mm512_loadu_si512(b + j);
@@ -271,6 +281,22 @@ size_t rows_reduce(limb *a, limb *b, size_t n, const word_matrix &m, row_split s
     default:
         return reduce_scalar(a, b, n, m, 0, 0, 0);
     }
+}
+
+void rows_reduce_stripe(limb *a, limb *b, size_t n, const word_matrix &m, int64_t &ca_out, int64_t &cb_out) noexcept {
+    SBN4_REQUIRE(n >= 1 && !((m.u[0][0] | m.u[0][1] | m.u[1][0] | m.u[1][1]) >> 63),
+                 "rows_reduce_stripe: n >= 1, entries below 2^63");
+    size_t j = 0;
+    I ca = 0, cb = 0;
+    if (n >= rows_half_from) {
+        V va = _mm512_setzero_si512(), vb = va;
+        reduce_vector32_body(a, b, n, m, j, va, vb);
+        ca = I(int64_t(last_lane(va)));
+        cb = I(int64_t(last_lane(vb)));
+    }
+    reduce_scalar_pass(a, b, n, m, j, ca, cb);
+    ca_out = int64_t(ca);
+    cb_out = int64_t(cb);
 }
 
 void rows_compose(limb *x, limb *y, size_t n, const word_matrix &m, row_split split) noexcept {

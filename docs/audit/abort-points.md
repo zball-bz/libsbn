@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 325，precondition 350，trap 10，124 个文件。
+合计：invariant 327，precondition 351，trap 10，124 个文件。
 
 ## src/api/fp.hpp
 
@@ -169,6 +169,7 @@
 - precondition: rows_compose: n >= 1, entries below 2^63
 - precondition: rows_reduce52: n >= 1, entries below 2^63
 - precondition: rows_reduce: n >= 1, entries below 2^63
+- precondition: rows_reduce_stripe: n >= 1, entries below 2^63
 
 ## src/core/gcd/avx512/small.cpp
 
@@ -652,6 +653,7 @@
 
 ## src/plan/gcd_engine.inc
 
+- invariant: gcd leaf stripe: zero carry overflow
 - invariant: gcd: a composed matrix within its room (×2)
 - invariant: gcd: a composed matrix within its room and the dot's ring
 - invariant: gcd: a decremented quotient
@@ -661,7 +663,7 @@
 - invariant: gcd: a piece's sum exact (×2)
 - invariant: gcd: a piece's sums within its ring
 - invariant: gcd: a quotient's update within the matrix
-- invariant: gcd: a step's top limb
+- invariant: gcd: a step's top limb (×2)
 - invariant: gcd: an adjusted a stays nonnegative (×3)
 - invariant: gcd: an adjusted b stays nonnegative (×3)
 - invariant: gcd: an adjustment loses at most one limb

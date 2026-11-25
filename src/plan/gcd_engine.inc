@@ -401,7 +401,7 @@ struct engine {
         limb *t = e.stack.take<limb>(s.an + s.bn + 1);
         limb c[2];
         for (unsigned row = 0; row < 2; ++row) {
-            slot_product(e, t, q, qn, M.u[row][1 - col], n, s, rule);
+            slot_product(ring ? exec{e.stack, team_view{}} : e, t, q, qn, M.u[row][1 - col], n, s, rule);
             c[row] = add(M.u[row][col], t, n + qn, M.u[row][col], M.n);
         }
         n += qn;
@@ -718,7 +718,9 @@ struct engine {
             return;
         }
         const size_t qn = bn - an + 1;
-        if (qn > 32 && an > 32 && fdiv_residue(e, q, r, b, bn, a, an, residue_want::remainder, *rule.tu).ok()) return;
+        if (qn > 32 && an > 32 &&
+            fdiv_residue(ring ? exec{e.stack, team_view{}} : e, q, r, b, bn, a, an, residue_want::remainder, *rule.tu).ok())
+            return;
         frame_scope scope(e.stack);
         limb *work = e.stack.take<limb>(core::div_school_work(an));
         // R = b's top an - 1 limbs (below a), N = the rest.
@@ -853,6 +855,250 @@ struct engine {
         ring = nullptr;
     }
 
+    [[gnu::always_inline]] static inline void extract_head(const limb *a, const limb *b, size_t n, limb &ah, limb &al,
+                                                           limb &bh, limb &bl) noexcept {
+        const limb mask = a[n - 1] | b[n - 1];
+        SBN4_INVARIANT(mask, "gcd: a step's top limb");
+        if (mask >> 63) {
+            ah = a[n - 1], al = a[n - 2], bh = b[n - 1], bl = b[n - 2];
+        } else {
+            const unsigned sh = unsigned(__builtin_clzll(mask));
+            ah = (a[n - 1] << sh) | (a[n - 2] >> (64 - sh));
+            al = (a[n - 2] << sh) | (a[n - 3] >> (64 - sh));
+            bh = (b[n - 1] << sh) | (b[n - 2] >> (64 - sh));
+            bl = (b[n - 2] << sh) | (b[n - 3] >> (64 - sh));
+        }
+    }
+
+    // Batched B=12, K=13 stripe-parallel leaf: rank 0 computes up to 12 Lehmer heads on top >= 32 limbs, rank 1
+    // composes M via leaf_ring, ranks 2..1+P reduce disjoint cache-line-aligned low stripes independently and stitch
+    // deferred signed carries at batch end before falling through cleanly to rank-0+1 leaf_ring execution.
+    template <bool Appr, class Obs>
+    [[gnu::noinline]] bool with_stripe_leaf(limb *a, limb *b, size_t &n_inout, size_t s, matrix &M, unsigned k,
+                                            Obs obs) const noexcept {
+        const unsigned w_ccd0 = sbn4::algo::min(e.team.width, sbn4::algo::min(rule.threads, 8u));
+        const unsigned P = sbn4::algo::min(gcd_leaf_stripe_stripes, w_ccd0 - 2u);
+        leaf_ring r_ring;
+        r_ring.M = &M;
+        leaf_stripe_batch batch;
+        batch.stripes = P;
+        bool success = false;
+        size_t final_n = n_inout;
+        struct stripe_ctx {
+            const engine *E;
+            leaf_ring *r;
+            leaf_stripe_batch *b;
+            matrix *M;
+            limb *a, *b_ptr;
+            size_t n, s;
+            unsigned k, P;
+            Obs obs;
+            bool *success;
+            size_t *final_n;
+        } ctx{this, &r_ring, &batch, &M, a, b, n_inout, s, k, P, obs, &success, &final_n};
+        ring = &r_ring;
+        team_run(team_part(e.team, 0, 2u + P), [](void *ptr, unsigned rank, unsigned) {
+            auto &c = *static_cast<stripe_ctx *>(ptr);
+            auto &r_ring = *c.r;
+            auto &batch = *c.b;
+            if (rank == 1) {
+                uint64_t t = 0;
+                for (;;) {
+                    auto &sl = r_ring.slots[t % leaf_ring::cap];
+                    if (sl.seq.load(std::memory_order_acquire) != t + 1) {
+                        if (r_ring.stop.load(std::memory_order_acquire) &&
+                            r_ring.slots[t % leaf_ring::cap].seq.load(std::memory_order_acquire) != t + 1)
+                            break;
+                        machine::pause();
+                        continue;
+                    }
+                    mul_1_now(*r_ring.M, sl.H);
+                    ++t;
+                    r_ring.tail.store(t, std::memory_order_release);
+                }
+                return;
+            }
+            if (rank >= 2) {
+                const unsigned idx = rank - 2u;
+                uint64_t next_gen = 1;
+                for (;;) {
+                    uint64_t g;
+                    while ((g = batch.batch_gen.load(std::memory_order_acquire)) < next_gen) {
+                        if (batch.stop.load(std::memory_order_acquire)) return;
+                        machine::pause();
+                    }
+                    const size_t lo = batch.stripe_lo[idx], hi = batch.stripe_hi[idx];
+                    limb ea[13]{}, eb[13]{};
+                    uint32_t r = 0;
+                    for (;;) {
+                        const uint32_t avail = batch.step_count.load(std::memory_order_acquire);
+                        while (r < avail) {
+                            const word_matrix &Hr = batch.H[r];
+                            int64_t ca = 0, cb = 0;
+                            if (lo < hi) {
+                                core::gcd::rows_reduce_stripe(batch.batch_a + lo, batch.batch_b + lo, hi - lo, Hr, ca,
+                                                              cb);
+                                update_signed_carry(ea, eb, Hr, ca, cb);
+                            }
+                            ++r;
+                        }
+                        if (r >= leaf_stripe_batch::batch_cap ||
+                            (batch.batch_done.load(std::memory_order_acquire) &&
+                             r == batch.step_count.load(std::memory_order_acquire)))
+                            break;
+                        machine::pause();
+                    }
+                    std::memcpy(batch.worker[idx].ea, ea, sizeof(ea));
+                    std::memcpy(batch.worker[idx].eb, eb, sizeof(eb));
+                    batch.worker[idx].done_gen.store(g, std::memory_order_release);
+                    next_gen = g + 1;
+                }
+            }
+            limb *ap = c.a, *bp = c.b_ptr;
+            size_t nc = c.n, sc = c.s;
+            unsigned extra_bits = 0;
+            uint64_t gen = 0;
+            bool done_steps = false;
+            auto maybe_drop = [&]() noexcept {
+                if constexpr (Appr) {
+                    if (nc > 2 && 64 * (nc + 1) + 2 * extra_bits <= 128 * sc) {
+                        const size_t p_drop = (64 * (2 * sc - nc) - 2 * extra_bits) / 64;
+                        if (!extra_bits) {
+                            if (sc + 1 == nc || zero(ap + sc + 1, nc - sc - 1) || zero(bp + sc + 1, nc - sc - 1))
+                                return;
+                            extra_bits = 63;
+                            ++sc;
+                        } else {
+                            --extra_bits;
+                        }
+                        ap += p_drop, bp += p_drop, nc -= p_drop, sc -= p_drop;
+                    }
+                }
+            };
+            while (nc >= gcd_leaf_stripe_min && nc > sc + 1) {
+                const size_t p = (nc - 32) & ~size_t(7);
+                const size_t n_before = nc;
+                size_t m_cur = n_before - p;
+                word_matrix H0;
+                bool h0_ok = ((ap[p + m_cur - 4] + 1) > 1 && (bp[p + m_cur - 4] + 1) > 1);
+                if (h0_ok) {
+                    limb ah, al, bh, bl;
+                    extract_head(ap + p, bp + p, m_cur, ah, al, bh, bl);
+                    h0_ok = core::gcd::head_matrix<33>(ah, al, bh, bl, &H0, c.obs);
+                }
+                if (!h0_ok) {
+                    const size_t nn = c.E->step(nc, ap, bp, sc, *c.M, c.k, c.obs);
+                    if (!nn) {
+                        done_steps = true;
+                        break;
+                    }
+                    nc = nn;
+                    *c.success = true;
+                    maybe_drop();
+                    continue;
+                }
+                batch.batch_a = ap;
+                batch.batch_b = bp;
+                const size_t chunk = ((p / c.P) + 7) & ~size_t(7);
+                for (unsigned i = 0; i < c.P; ++i) {
+                    batch.stripe_lo[i] = sbn4::algo::min(p, size_t(i) * chunk);
+                    batch.stripe_hi[i] = (i + 1 == c.P) ? p : sbn4::algo::min(p, size_t(i + 1) * chunk);
+                }
+                batch.H[0] = H0;
+                batch.step_count.store(1, std::memory_order_relaxed);
+                batch.batch_done.store(0, std::memory_order_relaxed);
+                batch.batch_gen.store(++gen, std::memory_order_release);
+                c.E->mul_1(*c.M, H0);
+                limb *const ahi = ap + p, *const bhi = bp + p;
+                m_cur = core::gcd::rows_reduce(ahi, bhi, m_cur, H0, core::gcd::leaf_split(m_cur));
+                nc = p + m_cur;
+                *c.success = true;
+                bool early = false;
+                for (unsigned r = 1; r < leaf_stripe_batch::batch_cap; ++r) {
+                    if (nc <= sc + 1 || m_cur < size_t(r) + 4 || (ahi[m_cur - 4] + 1) <= 1 ||
+                        (bhi[m_cur - 4] + 1) <= 1) {
+                        early = true;
+                        break;
+                    }
+                    limb ah, al, bh, bl;
+                    extract_head(ahi, bhi, m_cur, ah, al, bh, bl);
+                    word_matrix Hr;
+                    if (!core::gcd::head_matrix<33>(ah, al, bh, bl, &Hr, c.obs)) {
+                        early = true;
+                        break;
+                    }
+                    batch.H[r] = Hr;
+                    batch.step_count.store(r + 1, std::memory_order_release);
+                    c.E->mul_1(*c.M, Hr);
+                    m_cur = core::gcd::rows_reduce(ahi, bhi, m_cur, Hr, core::gcd::leaf_split(m_cur));
+                    nc = p + m_cur;
+                }
+                batch.batch_done.store(1, std::memory_order_release);
+                for (unsigned i = 0; i < c.P; ++i) {
+                    while (batch.worker[i].done_gen.load(std::memory_order_acquire) != gen) machine::pause();
+                }
+                int64_t cy_a = 0, cy_b = 0;
+                for (unsigned i = 0; i < c.P; ++i) {
+                    if (batch.stripe_lo[i] < batch.stripe_hi[i]) {
+                        cy_a += stitch_signed_carry(ap, batch.stripe_hi[i], n_before, batch.worker[i].ea);
+                        cy_b += stitch_signed_carry(bp, batch.stripe_hi[i], n_before, batch.worker[i].eb);
+                    }
+                }
+                SBN4_INVARIANT(cy_a == 0 && cy_b == 0, "gcd leaf stripe: zero carry overflow");
+                while (nc && !(ap[nc - 1] | bp[nc - 1])) --nc;
+                maybe_drop();
+                if (early && (!Appr || nc > 2)) {
+                    const size_t nn = c.E->step(nc, ap, bp, sc, *c.M, c.k, c.obs);
+                    if (!nn) {
+                        done_steps = true;
+                        break;
+                    }
+                    nc = nn;
+                    maybe_drop();
+                }
+            }
+            batch.stop.store(1, std::memory_order_release);
+            if (!done_steps) {
+                while (!Appr || nc > 2) {
+                    const size_t nn = c.E->step(nc, ap, bp, sc, *c.M, c.k, c.obs);
+                    if (!nn) break;
+                    nc = nn;
+                    *c.success = true;
+                    maybe_drop();
+                }
+            }
+            if constexpr (Appr) {
+                if (extra_bits) {
+                    --ap, --bp;
+                    ap[0] = shift_down(ap + 1, nc, 64 - extra_bits);
+                    bp[0] = shift_down(bp + 1, nc, 64 - extra_bits);
+                    nc += (ap[nc] | bp[nc]) != 0;
+                    while (nc > 2) {
+                        const size_t nn = c.E->step(nc, ap, bp, sc, *c.M, c.k, c.obs);
+                        if (!nn) {
+                            r_ring.stop.store(1, std::memory_order_release);
+                            return;
+                        }
+                        nc = nn;
+                    }
+                }
+                if (nc == 2) {
+                    word_matrix H;
+                    if (core::gcd::head_matrix<33>(ap[1], ap[0], bp[1], bp[0], &H, c.obs)) {
+                        c.E->mul_1(*c.M, H);
+                        *c.success = true;
+                    }
+                }
+            } else {
+                *c.final_n = nc;
+            }
+            r_ring.stop.store(1, std::memory_order_release);
+        }, &ctx);
+        ring = nullptr;
+        n_inout = final_n;
+        return success;
+    }
+
     // One step of the HGCD at depth k (GMP hgcd_step): a Lehmer head on the top two limbs, else subdiv.
     template <class Obs>
     size_t step(size_t n, limb *a, limb *b, size_t s, matrix &M, unsigned k, Obs obs) const noexcept {
@@ -862,14 +1108,8 @@ struct engine {
         if (n == s + 1) {
             if (mask < 4) goto subtract;
             ah = a[n - 1], al = a[n - 2], bh = b[n - 1], bl = b[n - 2];
-        } else if (mask >> 63) {
-            ah = a[n - 1], al = a[n - 2], bh = b[n - 1], bl = b[n - 2];
         } else {
-            const unsigned sh = unsigned(__builtin_clzll(mask));
-            ah = (a[n - 1] << sh) | (a[n - 2] >> (64 - sh));
-            al = (a[n - 2] << sh) | (a[n - 3] >> (64 - sh));
-            bh = (b[n - 1] << sh) | (b[n - 2] >> (64 - sh));
-            bl = (b[n - 2] << sh) | (b[n - 3] >> (64 - sh));
+            extract_head(a, b, n, ah, al, bh, bl);
         }
         {
             word_matrix H;
@@ -921,7 +1161,9 @@ struct engine {
                 }
             }
         }
-        if (n <= leaf) {   // a leaf (its matrix on the team's second rank where there is one)
+        if (n <= leaf) {   // a leaf (its matrix on the team's second rank, with stripe workers from gcd_leaf_stripe_min)
+            if (!ring && rule.threads >= 4 && e.team.t && e.team.width >= 4 && n >= gcd_leaf_stripe_min)
+                return with_stripe_leaf<false>(a, b, n, s, M, k, obs) ? n : 0;
             with_leaf_rank(M, [&] {
                 for (;;) {
                     nn = step(n, a, b, s, M, k, obs);
@@ -975,6 +1217,8 @@ struct engine {
         size_t s = n / 2 + 1;
         bool success = false;
         if (n <= leaf || k + 1 >= depths) {
+            if (n <= leaf && !ring && rule.threads >= 4 && e.team.t && e.team.width >= 4 && n >= gcd_leaf_stripe_min)
+                return with_stripe_leaf<true>(a, b, n, s, M, k, obs);
             if (n <= leaf && !ring && rule.threads >= 2 && e.team.t && e.team.width >= 2) {
                 with_leaf_rank(M, [&] { success = appr(a, b, n, M, k, obs); });
                 return success;
