@@ -176,6 +176,17 @@ struct engine {
     }
     bool mac_plan_query(size_t an, size_t bn, ntt48_plan &p) const noexcept {
         const unsigned w = mac_width(an + bn, gcd_ntt_dual_ccd_mac);
+        if (w >= 2 && an + bn >= (w <= 8 ? size_t(900000) : size_t(1300000))) {
+            uint64_t best = UINT64_MAX, best_bytes = UINT64_MAX;
+            for (unsigned np = 4; np <= 10; ++np) {
+                ntt48_plan q{};
+                if (!ntt48_query_mac(an, bn, np, q, w, true).ok()) continue;
+                const unsigned lgM = q.column_log + q.row_log;
+                const uint64_t cost = (uint64_t(np) * lgM) << lgM;
+                if (cost < best || (cost == best && q.work_bytes < best_bytes)) best = cost, best_bytes = q.work_bytes, p = q;
+            }
+            if (best != UINT64_MAX) return true;
+        }
         uint64_t best = UINT64_MAX;
         for (unsigned np = 4; np <= 10; ++np) {
             ntt48_plan q{};
@@ -263,6 +274,7 @@ struct engine {
     bool apply_mac_plan_query(size_t min_ring, size_t n, size_t m, ntt48_plan &p) const noexcept {
         size_t L = sbn4::algo::min(n, min_ring);
         const unsigned w = mac_width(min_ring, gcd_ntt_dual_ccd_ring);
+        const bool bailey = w >= 2 && min_ring >= (w <= 8 ? 780000 : 1000000);
         for (unsigned i = 0; i < 4; ++i) {
             // The ring's slots are a power of two, its limbs 2^l T / 8: of all prime counts the least primes x slots
             // (about the same per limb for every count, so the ring nearest above min_ring); on a team of w ranks
@@ -270,12 +282,19 @@ struct engine {
             // fewer bytes on a tie (W8: 4 primes on 2^16 slots took 1.7x the work of 8 on 2^15, half the ranks idle).
             bool ok = false;
             uint64_t best = UINT64_MAX, best_bytes = UINT64_MAX;
-            for (unsigned np = 4; np <= 10; ++np) {
-                ntt48_plan q{};
-                if (!ntt48_query_mac_ring(m, L, sbn4::algo::max({min_ring, m, L}), np, q, w).ok()) continue;
-                const uint64_t cost = uint64_t(w > 1 ? (2 * np + w - 1) / w : np) << q.row_log, bytes = apply_mac_bytes(q);
-                if (cost < best || (cost == best && bytes < best_bytes)) best = cost, best_bytes = bytes, p = q, ok = true;
-            }
+            auto search = [&](bool use_b) {
+                for (unsigned np = 4; np <= 10; ++np) {
+                    ntt48_plan q{};
+                    if (!ntt48_query_mac_ring(m, L, sbn4::algo::max({min_ring, m, L}), np, q, w, use_b).ok()) continue;
+                    const uint64_t cost = use_b
+                                              ? (uint64_t(np) * (q.column_log + q.row_log)) << (q.column_log + q.row_log)
+                                              : uint64_t(w > 1 ? (2 * np + w - 1) / w : np) << q.row_log;
+                    const uint64_t bytes = apply_mac_bytes(q);
+                    if (cost < best || (cost == best && bytes < best_bytes)) best = cost, best_bytes = bytes, p = q, ok = true;
+                }
+            };
+            if (bailey) search(true);
+            if (!ok) search(false);
             if (!ok) return false;
             const size_t c = ntt48_ring_limbs(p);
             if (sbn4::algo::min(n, c) == L) return true;
@@ -1256,6 +1275,86 @@ struct engine {
     // alpha = X - b (B^m - 1), beta = Y - a (B^m - 1), canonical, written over a, b (nn limbs); the new length.
     size_t apply_finish(limb *X, limb *Y, limb *a, limb *b, size_t la, size_t lb, size_t c, size_t m,
                         size_t nn) const noexcept {
+        if (c >= exec_copy_min && e.team.t && rule.threads >= 2 && e.team.width >= 2) {
+            const unsigned w = sbn4::algo::min(e.team.width, sbn4::algo::min(rule.threads, 8u));
+            if (w >= 2) {
+                const team_view tv = team_part(e.team, 0, w);
+                const size_t part = ((c + w - 1) / w + 7) & ~size_t(7);
+                const size_t nn_part = ((nn + w - 1) / w + 7) & ~size_t(7);
+                struct fused_ctx {
+                    team_view tv;
+                    limb *X, *Y, *a, *b;
+                    size_t la, lb, c, m, nn, part, nn_part;
+                    unsigned w;
+                    int64_t cx[16], cy[16];
+                } ctx{tv, X, Y, a, b, la, lb, c, m, nn, part, nn_part, w, {}, {}};
+                team_run(tv, [](void *ptr, unsigned r, unsigned) {
+                    auto &x = *static_cast<fused_ctx *>(ptr);
+                    const size_t lo = sbn4::algo::min(x.c, r * x.part), hi = sbn4::algo::min(x.c, lo + x.part);
+                    auto chunk_corr = [&](limb *dst, const limb *src, size_t l) -> int64_t {
+                        if (lo >= hi) return 0;
+                        const size_t rot = x.m % x.c, h = sbn4::algo::min(l, x.c - rot), wrap_end = l - h;
+                        limb ca = 0, cb = 0;
+                        for (size_t j = lo; j < hi; j += 1024) {
+                            const size_t je = sbn4::algo::min(hi, j + 1024);
+                            const size_t a_end = sbn4::algo::min(je, l);
+                            if (j < a_end) ca = core::add_n(dst + j, dst + j, src + j, a_end - j, ca);
+                            if (a_end < je && ca) ca = core::add_1(dst + (j < a_end ? a_end : j), je - (j < a_end ? a_end : j), ca);
+                            size_t p = j;
+                            if (p < wrap_end) {
+                                const size_t s_end = sbn4::algo::min(je, wrap_end);
+                                cb = core::sub_n(dst + p, dst + p, src + p + h, s_end - p, cb);
+                                p = s_end;
+                            }
+                            if (p < je && p < rot) {
+                                const size_t z_end = sbn4::algo::min(je, rot);
+                                if (cb) cb = core::sub_1(dst + p, z_end - p, cb);
+                                p = z_end;
+                            }
+                            if (p < je && p < rot + h) {
+                                const size_t r_end = sbn4::algo::min(je, rot + h);
+                                cb = core::sub_n(dst + p, dst + p, src + (p - rot), r_end - p, cb);
+                                p = r_end;
+                            }
+                            if (p < je && cb) cb = core::sub_1(dst + p, je - p, cb);
+                        }
+                        return int64_t(ca) - int64_t(cb);
+                    };
+                    x.cx[r] = chunk_corr(x.X, x.b, x.lb);
+                    x.cy[r] = chunk_corr(x.Y, x.a, x.la);
+                    team_barrier(x.tv, r);
+                    if (r == 0) {
+                        auto propagate = [&](limb *dst, const int64_t *deltas) {
+                            int64_t cy = 0;
+                            for (unsigned k = 0; k < x.w; ++k) {
+                                const size_t clo = sbn4::algo::min(x.c, k * x.part), chi = sbn4::algo::min(x.c, clo + x.part);
+                                const size_t len = chi - clo;
+                                if (cy > 0 && len) cy = deltas[k] + int64_t(core::add_1(dst + clo, len, limb(cy)));
+                                else if (cy < 0 && len) cy = deltas[k] - int64_t(core::sub_1(dst + clo, len, limb(-cy)));
+                                else cy += deltas[k];
+                            }
+                            while (cy > 0) cy = int64_t(core::add_1(dst, x.c, limb(cy)));
+                            while (cy < 0) cy = -int64_t(core::sub_1(dst, x.c, limb(-cy)));
+                            if (dst[0] == ~limb(0) && sbn4::algo::all_of(dst, dst + x.c, [](limb v) { return v == ~limb(0); }))
+                                std::memset(dst, 0, x.c * sizeof(limb));
+                        };
+                        propagate(x.X, x.cx);
+                        propagate(x.Y, x.cy);
+                        SBN4_INVARIANT(x.nn < x.c && norm(x.X, x.c) <= x.nn && norm(x.Y, x.c) <= x.nn,
+                                       "gcd: an applied pair within its bound");
+                    }
+                    team_barrier(x.tv, r);
+                    const size_t n0 = sbn4::algo::min(x.nn, r * x.nn_part), n1 = sbn4::algo::min(x.nn, n0 + x.nn_part);
+                    if (n0 < n1) {
+                        std::memcpy(x.a + n0, x.X + n0, (n1 - n0) * sizeof(limb));
+                        std::memcpy(x.b + n0, x.Y + n0, (n1 - n0) * sizeof(limb));
+                    }
+                }, &ctx);
+                while (nn && !(a[nn - 1] | b[nn - 1])) --nn;
+                SBN4_INVARIANT(nn, "gcd: an applied pair nonzero");
+                return nn;
+            }
+        }
         if (c >= 1024 && c < exec_copy_min && e.team.t && rule.threads >= 2 && e.team.width >= 2) {
             const team_view tv = team_part(e.team, 0, 2);
             struct ctx_t {

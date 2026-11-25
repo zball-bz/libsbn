@@ -295,10 +295,11 @@ status ntt48_query_middle(size_t an, size_t bn, unsigned np, ntt48_plan &out, un
     return s;
 }
 
-status ntt48_query_mac(size_t an, size_t bn, unsigned np, ntt48_plan &out, unsigned width) noexcept {
-    SBN4_COUNT_QUERY_KEY(ntt48, 6, an, bn, np, width);
+status ntt48_query_mac(size_t an, size_t bn, unsigned np, ntt48_plan &out, unsigned width, bool bailey) noexcept {
+    SBN4_COUNT_QUERY_KEY(ntt48, 6, an, bn, np, width, bailey);
     uint32_t limit = ntt48_limit_root_order;
-    if (np >= 4 && np <= 10 && an >= 1 && bn >= 1 && of(np).query(an, bn, false, out, &limit, 34, width ? width : 1))
+    if (np >= 4 && np <= 10 && an >= 1 && bn >= 1 &&
+        of(np).query(an, bn, false, out, &limit, bailey ? 35 : 34, width ? width : 1))
         return ok_status();
     status s;
     s.c = code::unsupported;
@@ -307,15 +308,16 @@ status ntt48_query_mac(size_t an, size_t bn, unsigned np, ntt48_plan &out, unsig
     return s;
 }
 
-status ntt48_query_mac_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt48_plan &out, unsigned width) noexcept {
-    SBN4_COUNT_QUERY_KEY(ntt48, 7, an, bn, min_ring, np, width);
+status ntt48_query_mac_ring(size_t an, size_t bn, size_t min_ring, unsigned np, ntt48_plan &out, unsigned width,
+                            bool bailey) noexcept {
+    SBN4_COUNT_QUERY_KEY(ntt48, 7, an, bn, min_ring, np, width, bailey);
     uint32_t limit = ntt48_limit_root_order;
     if (np >= 4 && np <= 10 && an >= 1 && bn >= 1 && min_ring >= an && min_ring >= bn) {
         int l = 4;   // T <= 232 bits: a ring of 2^l slots holds at most 29 * 2^l limbs
         while (l < 26 && (size_t(29) << l) < min_ring) ++l;
         for (; l <= 26; ++l) {
             ntt48_plan p;
-            if (!of(np).query(an, bn, false, p, &limit, 96 + l, width ? width : 1)) {
+            if (!of(np).query(an, bn, false, p, &limit, (bailey ? 160 : 96) + l, width ? width : 1)) {
                 if (limit == ntt48_limit_crt) break;
                 continue;   // the ring is below an operand (the next one doubles), or beyond the Flat length
             }

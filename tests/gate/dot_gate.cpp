@@ -391,6 +391,133 @@ static void run_mac_ring(const ntt48_plan &p, bool ones) {
     ++mac_rings;
 }
 
+// Bailey MAC2 (ARM_LIN & ARM_CYC) test: forward, forward_n, mac, forward_mac, forward_mac2, mac_mat, and ring fold.
+static void run_bailey_mac(const ntt48_plan &p, bool ones, team_view tv = {}) {
+    const size_t an = p.an, bn = p.bn, c = p.ring ? ntt48_ring_limbs(p) : an + bn;
+    vec a0(an), a1(an), b0(bn), b1(bn);
+    for (vec *v : {&a0, &a1, &b0, &b1})
+        for (auto &x : *v) x = ones ? ~limb(0) : R();
+    if (!p.ring) b0[bn - 1] = b1[bn - 1] = 0;
+    frame f(scratch.data(), scratch.size());
+    frame tf(f.take(p.table_bytes), p.table_bytes);
+    const void *tables = ntt48_prepare(p, tf, tv);
+    const uint64_t align = std::max<uint64_t>(p.work_alignment, 64);
+    const uint64_t sb = ntt48_spectrum_bytes(p);
+    CHECK(sb > align);
+    void *work = f.take(std::max<uint64_t>(p.work_bytes, ntt48_mac_mat_work_bytes(p)), align);
+    auto alloc_sp = [&](unsigned count) {
+        std::vector<uint8_t *> ptrs(count);
+        for (unsigned k = 0; k < count; ++k) {
+            ptrs[k] = static_cast<uint8_t *>(f.take(sb, align));
+            std::memset(ptrs[k], 0, sb);
+        }
+        return ptrs;
+    };
+    const size_t cmp_bytes = sb - align;
+    auto st = alloc_sp(2), one = alloc_sp(2);
+    const limb *const fwd_in[2] = {b0.data(), b1.data()};
+    ntt48_forward_n(p, tables, reinterpret_cast<void *const *>(st.data()), fwd_in, 2, work, tv);
+    ntt48_forward(p, tables, one[0], b0.data(), work, tv);
+    ntt48_forward(p, tables, one[1], b1.data(), work, tv);
+    CHECK_MSG(std::memcmp(st[0], one[0], cmp_bytes) == 0 && std::memcmp(st[1], one[1], cmp_bytes) == 0,
+              "bailey forward_n np %u: %zu x %zu", p.np, an, bn);
+    limb *out = static_cast<limb *>(f.take((c + 1) * sizeof(limb), 64));
+    out[c] = 0x5a5a5a5a5a5a5a5aull;
+    ntt48_mac(p, tables, out, a0.data(), st[0], a1.data(), st[1], work, tv);
+    CHECK(std::memcmp(st[0], one[0], cmp_bytes) == 0 && std::memcmp(st[1], one[1], cmp_bytes) == 0);
+    const vec r_raw(out, out + c + 1);
+    limb *r0 = static_cast<limb *>(f.take((c + 1) * sizeof(limb), 64));
+    limb *r1 = static_cast<limb *>(f.take((c + 1) * sizeof(limb), 64));
+    r0[c] = r1[c] = 0x5a5a5a5a5a5a5a5aull;
+    const limb *const in2[2] = {b0.data(), b1.data()};
+    ntt48_forward_mac2(p, tables, reinterpret_cast<void *const *>(st.data()), in2, r0, a0.data(), 0, a1.data(), 1, r1,
+                       a1.data(), 0, a0.data(), 1, work, tv);
+    CHECK_MSG(r0[c] == 0x5a5a5a5a5a5a5a5aull && r1[c] == 0x5a5a5a5a5a5a5a5aull &&
+                  std::equal(r0, r0 + c, r_raw.begin()),
+              "bailey forward_mac2 np %u: %zu x %zu", p.np, an, bn);
+    const vec r0_got(r0, r0 + c), r1_got(r1, r1 + c);
+    vec a2, a3, b2, b3, mat_got[4];
+    const bool do_mat = !p.ring && an <= 50000;
+    if (do_mat) {
+        a2.resize(an), a3.resize(an), b2.resize(bn), b3.resize(bn);
+        for (vec *v : {&a2, &a3, &b2, &b3})
+            for (auto &x : *v) x = ones ? ~limb(0) : R();
+        b2[bn - 1] = b3[bn - 1] = 0;
+        auto s4 = alloc_sp(4);
+        const limb *const in_b[4] = {b0.data(), b1.data(), b2.data(), b3.data()};
+        const limb *const in_a[4] = {a0.data(), a1.data(), a2.data(), a3.data()};
+        limb *mr[4];
+        for (unsigned d = 0; d < 4; ++d) {
+            mr[d] = static_cast<limb *>(f.take((c + 1) * sizeof(limb), 64));
+            mr[d][c] = 0x5a5a5a5a5a5a5a5aull;
+        }
+        ntt48_mac_mat(p, tables, reinterpret_cast<void *const *>(s4.data()), in_b, in_a, mr, work, tv);
+        for (unsigned d = 0; d < 4; ++d) {
+            CHECK(mr[d][c] == 0x5a5a5a5a5a5a5a5aull);
+            mat_got[d].assign(mr[d], mr[d] + c);
+        }
+    }
+    vec r = r_raw;
+    auto canonical = [&](vec &w) {
+        if (p.ring && std::all_of(w.begin(), w.begin() + long(c), [](limb q) { return q == ~limb(0); }))
+            std::fill(w.begin(), w.begin() + long(c), 0);
+    };
+    canonical(r);
+    auto fold_dot = [&](const vec &x0, const vec &y0, const vec &x1, const vec &y1) {
+        vec x = product(x0, y0), y = product(x1, y1), z(c, 0);
+        x.push_back(0), y.push_back(0);
+        limb carry = 0;
+        for (size_t i = 0; i < x.size(); ++i) {
+            const limb t = x[i] + carry;
+            carry = t < carry;
+            x[i] = t + y[i];
+            carry += x[i] < t;
+        }
+        for (size_t i = 0; i < x.size(); ++i) {
+            size_t j = i % c;
+            limb v = x[i];
+            while (v) {
+                const limb t = z[j] + v;
+                v = t < v;
+                z[j] = t;
+                if (++j == c) j = 0;
+            }
+        }
+        canonical(z);
+        return z;
+    };
+    if (p.ring) {
+        const vec z = fold_dot(a0, b0, a1, b1), z_swap = fold_dot(a1, b0, a0, b1);
+        vec r1_canon = r1_got;
+        canonical(r1_canon);
+        CHECK_MSG(std::equal(z.begin(), z.end(), r.begin()) && r[c] == 0x5a5a5a5a5a5a5a5aull && z_swap == r1_canon,
+                  "bailey ring mac np %u c %zu: %zu x %zu %s", p.np, c, an, bn, ones ? "ones" : "random");
+    } else {
+        vec ref = product(a0, b0), t = product(a1, b1);
+        limb cy = 0;
+        for (size_t i = 0; i < ref.size(); ++i) {
+            const limb x = ref[i] + cy;
+            cy = x < cy;
+            ref[i] = x + t[i];
+            cy += ref[i] < x;
+        }
+        const vec ref_swap = dot_of(a1, b0, a0, b1);
+        CHECK_MSG(!cy && std::equal(ref.begin(), ref.end(), r.begin()) && r[c] == 0x5a5a5a5a5a5a5a5aull &&
+                      std::equal(ref_swap.begin(), ref_swap.begin() + long(c), r1_got.begin()),
+                  "bailey mac np %u: %zu x %zu %s", p.np, an, bn, ones ? "ones" : "random");
+    }
+    if (do_mat) {
+        const vec *av[4] = {&a0, &a1, &a2, &a3}, *bv[4] = {&b0, &b1, &b2, &b3};
+        for (unsigned row = 0; row < 2; ++row)
+            for (unsigned col = 0; col < 2; ++col) {
+                const vec mref = dot_of(*av[2 * row], *bv[col], *av[2 * row + 1], *bv[2 + col]);
+                CHECK_MSG(std::equal(mref.begin(), mref.begin() + long(c), mat_got[2 * row + col].begin()),
+                          "bailey mac_mat np %u: %zu x %zu", p.np, an, bn);
+            }
+    }
+    ++(p.ring ? mac_rings : macs);
+}
+
 // The longest n <= cap the shape runs as a dot of n x m (m = n or n / 2).
 static size_t longest(core::pq16_shape s, size_t ring, bool half) {
     size_t n = half ? (2 * (ring - 1)) / 3 : (ring - 1) / 2;
@@ -539,6 +666,54 @@ int main() {
         }
     }
     CHECK(mac_ring_plans >= (slow ? 2u : 4u));   // slow: n = 40000 alone (three prime counts)
+    // Bailey MAC2 (linear and ring, single thread and team across np = 4..10).
+    unsigned bailey_lin = 0, bailey_ring = 0;
+    for (unsigned np = 4; np <= 10; ++np) {
+        if (slow && np != 4 && np != 5 && np != 8) continue;
+        ntt48_plan p{};
+        const size_t m = 49153;
+        if (ntt48_query_mac(m, m + 1, np, p, 1, true).ok()) {
+            CHECK(p.mac && !p.flat && p.streamed && p.fused);
+            run_bailey_mac(p, (np & 1) != 0);
+            ++bailey_lin;
+        }
+        ntt48_plan pr{};
+        const size_t rn = 98305;
+        if (ntt48_query_mac_ring(rn / 4 + 3, rn, rn + 1, np, pr, 1, true).ok()) {
+            CHECK(pr.mac && pr.ring && !pr.flat && ntt48_ring_limbs(pr) >= rn + 1);
+            run_bailey_mac(pr, (np & 1) == 0);
+            ++bailey_ring;
+        }
+    }
+    CHECK(bailey_lin >= 3 && bailey_ring >= 3);
+    {
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        std::vector<int> cpus;
+        if (sched_getaffinity(0, sizeof set, &set) == 0)
+            for (int c = 0; c < CPU_SETSIZE && (!slow || cpus.size() < 4); ++c)
+                if (CPU_ISSET(c, &set)) cpus.push_back(c);
+        if (cpus.size() >= 2) {
+            cpu_set_t self;
+            CPU_ZERO(&self);
+            CPU_SET(cpus[0], &self);
+            CHECK(sched_setaffinity(0, sizeof self, &self) == 0);
+            team_options to;
+            to.cpus = cpus.data();
+            to.width = unsigned(cpus.size());
+            std::vector<uint8_t> store(team_storage_bytes(to));
+            team *t = nullptr;
+            CHECK(team_prepare(&t, to, store.data(), store.size()).ok());
+            for (unsigned np : {5u, 8u}) {
+                ntt48_plan p{}, pr{};
+                if (ntt48_query_mac(49153, 49154, np, p, to.width, true).ok()) run_bailey_mac(p, false, team_all(t));
+                if (!slow && ntt48_query_mac_ring(40000, 98305, 98306, np, pr, to.width, true).ok())
+                    run_bailey_mac(pr, false, team_all(t));
+            }
+            team_destroy(t);
+            CHECK(sched_setaffinity(0, sizeof set, &set) == 0);
+        }
+    }
     std::printf("dot_gate: %u shapes, %u dots, %u rows, %u queried sizes; ring %u shapes, %u dots, %u queried; ntt48 %u "
                 "plans, %u dots, rings %u plans, %u dots; %.2f s\n", shapes, sums, row_runs, found, ring_shapes, rings,
                 ring_found, mac_plans, macs, mac_ring_plans, mac_rings, gate::seconds() - t0);

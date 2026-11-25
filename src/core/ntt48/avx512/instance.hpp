@@ -110,7 +110,7 @@ XposeCtx transpose_shape(const Plan &g, size_t limbs) {
 }
 
 // v3 worker_bytes for LEAF 8 linear products (no MAC2).
-size_t worker_bytes(const Plan &g, bool fused, const XposeCtx &x, unsigned codec_mode, bool streamed) {
+size_t worker_bytes(const Plan &g, bool fused, const XposeCtx &x, unsigned codec_mode, bool streamed, bool mac = false) {
     size_t largest = 0;
     auto finish = [&](const sizer &s) { SBN4_INVARIANT(s.ok, "ntt48 scratch sizer"); largest = sbn4::algo::max(largest, s.at); };
     {
@@ -137,6 +137,7 @@ size_t worker_bytes(const Plan &g, bool fused, const XposeCtx &x, unsigned codec
         sizer s;
         if (fused) s.line_assembler(g.nrows);
         s.words(2 * (g.C + 8), 64); s.words(2 * (g.C + 8), 64);
+        if (mac) { s.words(2 * (g.C + 8), 64); s.words(2 * (g.C + 8), 64); }
         s.take(g.nrows * TB * SLOT + 128);
         s.words(4 * g.C);
         finish(s);
@@ -227,6 +228,19 @@ bool geometry(const ntt48_plan &p, Plan &g) {
         return g.lgC == p.column_log && g.M2 == (size_t(1) << p.row_log);
     }
     const size_t bn = p.square ? p.an : p.bn;
+    if (!p.flat && p.mac) {
+        const size_t terms = mac_terms(p.an, bn, p.trunk_bits);
+        if (p.ring) {
+            if (!plan_make(g, ARM_CYC, p.an, bn, p.trunk_bits, 8, p.column_log + p.row_log, p.row_log, 8,
+                           plan::ntt48_ring_limbs(p), 0, 0, 1, terms))
+                return false;
+        } else {
+            if (!plan_make(g, ARM_LIN, p.an, bn, p.trunk_bits, 8, p.column_log + p.row_log, p.row_log, 8,
+                           0, 0, 0, 1, terms))
+                return false;
+        }
+        return g.lgC == p.column_log && g.M2 == (size_t(1) << p.row_log);
+    }
     if (p.flat && p.ring)
         return plan_flat(g, ARM_CYC, p.an, bn, p.trunk_bits, p.mac ? mac_terms(p.an, bn, p.trunk_bits) : 0, 0,
                          (size_t(1) << p.row_log) * p.trunk_bits / 8);
@@ -256,12 +270,15 @@ layout work_layout(const ntt48_plan &p, const Plan &g) {
     l.alignment = p.flat ? 64 : need >= huge_alignment ? huge_alignment : 4096;
     l.plane_pitch = up(need + 128, 64);
     if (!p.flat && !(l.plane_pitch & 64)) l.plane_pitch += 64;
-    const size_t slots = p.flat ? PN : p.lean ? PN + p.lean : PN * (p.square ? 1 : 2) + (row_major ? l.prime_batch : 0);
+    const size_t slots = p.flat ? PN
+                       : p.mac ? 2 * PN + (row_major ? l.prime_batch : 0)
+                       : p.lean ? PN + p.lean
+                       : PN * (p.square ? 1 : 2) + (row_major ? l.prime_batch : 0);
     l.pool = l.plane_pitch * slots;
     // A two-term dot (flat_product_fn<3>): both b slots' transform buffers, the a slots stored.
     const size_t transform = p.mac ? 2 * (g.M2 + 16) * 64 : flat_transform_bytes(g, p.square, p.width > 1, p.middle, p.width);
     if (p.flat) l.per_worker = up(sbn4::algo::max(transform, size_t(PN) * (OCH / 8 + 3) * 64), 64);
-    else l.per_worker = worker_bytes(g, p.fused, xl, p.codec_mode, p.streamed);
+    else l.per_worker = worker_bytes(g, p.fused, xl, p.codec_mode, p.streamed, p.mac);
     // A team plan: one span per rank (page-aligned, so no two ranks share a page) and one journal row per item.
     const size_t width = p.width > 1 ? p.width : 1;
     if (width > 1) l.per_worker = up(l.per_worker, 4096);
@@ -642,12 +659,16 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
     if (square) bn = an;
     p.an = an; p.bn = bn; p.np = uint8_t(PN); p.square = square;
     // 128 + g: the lean step's linear Bailey product in prime groups of g (1 .. PN - 1; not a square)
-    const unsigned lean = forced >= 128 ? unsigned(forced - 128) : 0;
+    const unsigned lean = (forced >= 128 && forced < 160) ? unsigned(forced - 128) : 0;
     SBN4_INVARIANT(!lean || (!square && lean < PN), "ntt48 lean: a product's prime groups");
     if (lean) forced = 0;
-    const bool mac = (forced == 34 || forced >= 96) && !square;
-    const int ring_log = forced >= 96 ? forced - 96 : forced >= 64 ? forced - 64 : -1;
-    p.flat = forced < 0 ? sbn4::algo::max(an, bn) <= (size_t(1) << 19) : forced == 1 || mac || forced >= 64;
+    const bool bailey_mac = (forced == 35 || forced >= 160) && !square;
+    const bool mac = (forced == 34 || forced == 35 || (forced >= 96 && forced < 128) || forced >= 160) && !square;
+    const int ring_log = forced >= 160 ? forced - 160
+                       : (forced >= 96 && forced < 128) ? forced - 96
+                       : (forced >= 64 && forced < 96) ? forced - 64 : -1;
+    p.flat = bailey_mac ? 0
+           : (forced < 0 ? sbn4::algo::max(an, bn) <= (size_t(1) << 19) : forced == 1 || mac || forced >= 64);
     p.mac = mac;
     int T = mac ? mac_T(an, bn) : plan_T_auto(an, bn);
     if (T < 0) { *limit = ntt48_limit_crt; return false; }
@@ -658,7 +679,14 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
     Plan g{};
     if (ring_log >= 0) {
         const size_t rn = (size_t(1) << ring_log) * size_t(T) / 8;
-        if (an > rn || bn > rn || !plan_flat(g, ARM_CYC, an, bn, T, mac ? mac_terms(an, bn, T) : 0, 0, rn)) {
+        if (bailey_mac) {
+            const int row_log = sbn4::algo::min(ring_log - ring_log / 2, 13);
+            if (ring_log - row_log < 4 || an > rn || bn > rn ||
+                !plan_make(g, ARM_CYC, an, bn, T, 8, ring_log, row_log, 8, rn, 0, 0, 1, mac_terms(an, bn, T))) {
+                *limit = ntt48_limit_root_order;
+                return false;
+            }
+        } else if (an > rn || bn > rn || !plan_flat(g, ARM_CYC, an, bn, T, mac ? mac_terms(an, bn, T) : 0, 0, rn)) {
             *limit = ntt48_limit_root_order;
             return false;
         }
@@ -674,16 +702,22 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
     // slots, measured on one thread, put 8-12 % of the slots live at 131072 limbs; on a team the balanced shape was the
     // fastest forced geometry at every probed size, 65536 .. 8388608 limbs: W8 0.53-0.92, W16 0.95 of the W1 rule's).
     int row_log = 0;   // 0: the geometry rule's rows
-    if (!p.flat && width > 1) {
+    if (!p.flat && (width > 1 || bailey_mac) && !p.ring) {
         const size_t need = (an * 64 + size_t(T) - 1) / size_t(T) + (bn * 64 + size_t(T) - 1) / size_t(T) - 1;
         int log_m = 0;
         while ((size_t(8) << log_m) < need) ++log_m;
-        row_log = log_m - log_m / 2;
+        row_log = bailey_mac ? sbn4::algo::min(log_m - log_m / 2, 13) : (log_m - log_m / 2);
     }
 #ifdef SBN4_NTT48_TEAM_TRACE
     if (!p.flat && width > 1 && sbn4_ntt48_knob[3]) row_log = sbn4_ntt48_knob[3];
 #endif
-    if (!p.flat && !plan_make(g, ARM_LIN, an, bn, T, 8, 0, row_log, 8, 0, 0, 0, 0, 0)) { *limit = ntt48_limit_root_order; return false; }
+    if (!p.flat && !p.ring) {
+        const size_t cterms = bailey_mac ? mac_terms(an, bn, T) : 0;
+        if (!plan_make(g, ARM_LIN, an, bn, T, 8, 0, row_log, 8, 0, 0, 0, bailey_mac ? 1 : 0, cterms)) {
+            *limit = ntt48_limit_root_order;
+            return false;
+        }
+    }
     p.trunk_bits = uint16_t(g.T);
     p.column_log = uint8_t(g.lgC);
     p.row_log = uint8_t(clog2(g.M2));
@@ -698,12 +732,13 @@ bool query(size_t an, size_t bn, bool square, ntt48_plan &p, uint32_t *limit, in
         // transposed operand no longer makes a DRAM round trip (A/B 2026-10-23, bench/runs/2026-10-23_ntt48audit:
         // forced Bailey 3M-8.4M mul 0.960, sqr 0.969; strips of 8 and 32 rows the same). Patch by Antigravity.
         if (g.C % stream_row_grain == 0) p.streamed = 1;
-        else {
+        else if (!p.ring) {
             const XposeCtx xa = transpose_shape(g, g.an), xb = transpose_shape(g, g.yn);
             const size_t transpose = g.C * sbn4::algo::max(xa.xrs, xb.xrs) + 4096;
             if (transpose <= g.outcap * 8) p.borrow_output = 1;
         }
     }
+    if (bailey_mac && (!p.streamed || !p.fused)) { *limit = ntt48_limit_root_order; return false; }
     // A team runs streamed fused Bailey plans (row strips, fused row ranges) and Flat plans (whole primes per rank,
     // then the emit chunks: the small-size candidate, owner 2026-10-24 "Both"), rings too (the middle product's,
     // 2026-10-25: the ring's wrapped carry after the team's emit; the fold-back's team rings were measured without a
@@ -1500,7 +1535,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
 // borrows its output for the transpose has no room for the forward's: not storable).
 bool storable(const ntt48_plan &p) {
     return p.middle || (p.flat && !p.square && (!p.ring || p.mac)) ||
-           (!p.flat && !p.square && !p.ring && !p.mac && !p.lean && (p.streamed || !p.borrow_output));   // (lean: none)
+           (!p.flat && !p.square && (!p.ring || p.mac) && !p.lean && (p.streamed || !p.borrow_output));   // (lean: none)
 }
 
 size_t middle_spectrum_bytes(const ntt48_plan &p) {
@@ -1810,8 +1845,105 @@ void forward_mac_rank(void *ptr, unsigned w, unsigned) {
 }
 }  // namespace
 
+void bailey_mac(const ntt48_plan &p, const Plan &g, const Tables &t, core::limb *r, const core::limb *a0,
+                const void *s0, const core::limb *a1, const void *s1, void *work, team_view team) {
+    SBN4_INVARIANT(p.mac && !p.flat && !p.middle && p.streamed && p.fused,
+                   "ntt48 bailey_mac: a streamed fused Bailey MAC2 plan");
+    const layout l = work_layout(p, g);
+    auto *base = static_cast<uint8_t *>(work);
+    uint8_t *pool = base + l.pool_at;
+    auto *tail = reinterpret_cast<uint64_t *>(base + l.tail_at);
+    uint8_t *journal = base + l.journal_at;
+    std::memset(tail, 0, l.tail);
+    if (journal) std::memset(journal, 0, l.journal);
+    uint8_t *fp[PN], *fp1[PN], *spares[PN]{};
+    for (unsigned k = 0; k < PN; ++k) {
+        fp[k] = pool + k * l.plane_pitch;
+        fp1[k] = pool + (PN + k) * l.plane_pitch;
+    }
+    for (unsigned k = 0; k < l.prime_batch; ++k) spares[k] = pool + (2 * PN + k) * l.plane_pitch;
+    const uint8_t *sp0 = bailey_planes(s0, l), *sp1 = bailey_planes(s1, l);
+    CcxGate gates[4]{};
+    Ctx c{};
+    c.codec_mode = p.codec_mode; c.pl = &g; c.PS = t.primes; c.gates = gates; c.smalltw = 1;
+    c.hbs = g.bstride; c.obs = g.bstride_o; c.rpf = 4; c.ipf = 2; c.tpf = 2;
+    c.nts = g.plane_bytes >= (size_t(1) << 20);
+    c.prm = 1; c.rms = padded_row_stride(g.lbw * SLOT, 1);
+    c.frontier[0] = 1; c.frontier[1] = 1;
+    for (unsigned term = 0; term < 2; ++term) { c.leaf_k[term] = t.k[term]; c.leaf_rec[term] = t.kr[term]; }
+    const unsigned width = sbn4::algo::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
+    if (width > 1) {
+        const size_t threshold = width > 8 ? 0 : width > 4 ? size_t(2) << 20 : size_t(1) << 20;
+        c.nts = g.plane_bytes >= threshold;
+    }
+    c.dsc = nullptr; c.reversed = 0; c.Zv = g.Zv;
+    for (unsigned k = 0; k < PN; ++k) {
+        c.hp[k] = sp0 + k * l.plane_pitch;
+        c.hp1[k] = sp1 + k * l.plane_pitch;
+        c.fp[k] = fp[k];
+        c.fp1[k] = fp1[k];
+        c.op[k] = nullptr;
+    }
+    auto tile = t.scaled ? block_fn4<8, 0, 0, 2, true> : block_fn4<8, 0, 0, 2, false>;
+    FuseCtx f{};
+    f.c = &c; f.EK = &t.emit.EK; f.rp = r; f.tail = tail; f.nts = g.outcap * 8 >= (size_t(1) << 20);
+    f.prefix = 0; f.jrn = journal;
+    if (width > 1) {
+        for (unsigned k = 0; k < PN; ++k) c.op[k] = k >= 2 ? fp[k - 2] : spares[k];
+        TeamRun s{};
+        s.view = team_part(team, 0, width);
+        s.spans = base + l.worker_at;
+        s.span = l.per_worker;
+        s.operands = 2;
+        s.rows[0] = StreamRows{c, transpose_shape(g, p.an)};
+        s.rows[0].shape.a = a0;
+        Ctx c1 = c;
+        for (unsigned k = 0; k < PN; ++k) c1.fp[k] = fp1[k];
+        s.rows[1] = StreamRows{c1, transpose_shape(g, p.an)};
+        s.rows[1].shape.a = a1;
+        s.strips = g.C / stream_row_grain;
+        s.c = &c;
+        s.tile = tile;
+        s.nbi = (g.nblk + 7) & ~size_t(7);
+        s.tile_grain = 8;
+        s.core_ranks = width;
+        f.W = int(sbn4::algo::min<size_t>(width, g.C / fuse_row_grain(g.T)));
+        s.f = &f;
+        team_run(s.view, team_rank, &s);
+    } else {
+        frame worker(base + l.worker_at, l.per_worker);
+        StreamRows r0{c, transpose_shape(g, p.an)};
+        r0.shape.a = a0;
+        run(0, g.C, stream_row_grain, false, stream_rows, &r0, worker);
+        Ctx c1 = c;
+        for (unsigned k = 0; k < PN; ++k) c1.fp[k] = fp1[k];
+        StreamRows r1{c1, transpose_shape(g, p.an)};
+        r1.shape.a = a1;
+        run(0, g.C, stream_row_grain, false, stream_rows, &r1, worker);
+        uint8_t *spare[PN]{};
+        for (unsigned k = 0; k < l.prime_batch; ++k) spare[k] = spares[k];
+        const size_t nbi = (g.nblk + 7) & ~size_t(7);
+        for (unsigned first = 0; first < PN; first += unsigned(l.prime_batch)) {
+            const unsigned count = first + l.prime_batch <= PN ? unsigned(l.prime_batch) : PN - first;
+            for (unsigned k = 0; k < count; ++k) c.op[first + k] = spare[k];
+            run(first * nbi, (first + count) * nbi, 8, true, tile, &c, worker);
+            for (unsigned k = 0; k < count; ++k) spare[k] = fp[first + k];
+        }
+        f.W = 1;
+        run(0, 1, 1, false, irowemit_fn<8>, &f, worker);
+    }
+    fuse_join(f, g);
+    if (g.ring_rn) fold_cyc(r, g.ring_rn, tail, g.nl - g.outcap);
+}
+
 void mac(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a0, const void *s0,
          const core::limb *a1, const void *s1, void *work, team_view team) {
+    if (!p.flat) {
+        Plan g{};
+        SBN4_INVARIANT(geometry(p, g), "ntt48 bailey_mac: geometry replay");
+        bailey_mac(p, g, *static_cast<const Tables *>(tables), r, a0, s0, a1, s1, work, team);
+        return;
+    }
     const unsigned fw = mac_width(p, team);
     MacRun m;
     mac_setup(m, p, *static_cast<const Tables *>(tables), r, a0, s0, a1, s1, work, fw > 1);
@@ -1833,6 +1965,12 @@ void mac(const ntt48_plan &p, const void *tables, core::limb *r, const core::lim
 void forward_mac(const ntt48_plan &p, const void *tables, void *const *storage, const core::limb *const *b,
                  unsigned count, core::limb *r, const core::limb *a0, unsigned j0, const core::limb *a1, unsigned j1,
                  void *work, team_view team) {
+    if (!p.flat) {
+        SBN4_INVARIANT(j0 < count && j1 < count, "ntt48 forward_mac: the dot's sides among the forwarded");
+        middle_forward(p, tables, storage, b, count, work, team);
+        mac(p, tables, r, a0, storage[j0], a1, storage[j1], work, team);
+        return;
+    }
     const unsigned fw = mac_width(p, team);
     SBN4_INVARIANT(j0 < count && j1 < count, "ntt48 forward_mac: the dot's sides among the forwarded");
     if (fw <= 1) {
@@ -1873,7 +2011,8 @@ void forward_mac(const ntt48_plan &p, const void *tables, void *const *storage, 
 // mac_mat (ndots=4 on team / 2 on 1 rank, extra_bufs=1).
 size_t mac_batch_work_bytes(const ntt48_plan &p, unsigned ndots, unsigned extra_bufs) {
     Plan g{};
-    if (!p.mac || !p.flat || p.middle || !geometry(p, g)) return 0;
+    if (!p.mac || p.middle || !geometry(p, g)) return 0;
+    if (!p.flat) return p.work_bytes;
     if (p.width <= 1 && extra_bufs == 0) return p.work_bytes;
     const unsigned slots = p.width > 1 ? ndots : sbn4::algo::min(ndots, 2u);
     return mac_batch_layout(p, g, slots, extra_bufs).total;
@@ -2006,8 +2145,17 @@ void forward_mac2(const ntt48_plan &p, const void *tables, void *const storage[2
                   core::limb *r0, const core::limb *x00, unsigned j00, const core::limb *x01, unsigned j01,
                   core::limb *r1, const core::limb *x10, unsigned j10, const core::limb *x11, unsigned j11,
                   void *work, team_view team) {
-    const unsigned fw = mac_width(p, team);
     SBN4_INVARIANT(j00 < 2 && j01 < 2 && j10 < 2 && j11 < 2, "ntt48 forward_mac2: side indices in [0, 2)");
+    if (!p.flat) {
+        Plan g{};
+        SBN4_INVARIANT(geometry(p, g), "ntt48 bailey_forward_mac2: geometry replay");
+        const auto &t = *static_cast<const Tables *>(tables);
+        middle_forward(p, tables, storage, b, 2, work, team);
+        bailey_mac(p, g, t, r0, x00, storage[j00], x01, storage[j01], work, team);
+        bailey_mac(p, g, t, r1, x10, storage[j10], x11, storage[j11], work, team);
+        return;
+    }
+    const unsigned fw = mac_width(p, team);
     if (fw <= 1) {
         middle_forward(p, tables, storage, b, 2, work, team);
         mac(p, tables, r0, x00, storage[j00], x01, storage[j01], work, team);
@@ -2051,6 +2199,16 @@ void forward_mac2(const ntt48_plan &p, const void *tables, void *const storage[2
 
 void mac_mat(const ntt48_plan &p, const void *tables, void *const s1[4], const core::limb *const b[4],
              const core::limb *const a[4], core::limb *const r[4], void *work, team_view team) {
+    if (!p.flat) {
+        Plan g{};
+        SBN4_INVARIANT(geometry(p, g), "ntt48 bailey_mac_mat: geometry replay");
+        const auto &t = *static_cast<const Tables *>(tables);
+        middle_forward(p, tables, s1, b, 4, work, team);
+        for (unsigned row = 0; row < 2; ++row)
+            for (unsigned col = 0; col < 2; ++col)
+                bailey_mac(p, g, t, r[2 * row + col], a[2 * row], s1[col], a[2 * row + 1], s1[2 + col], work, team);
+        return;
+    }
     const unsigned fw = mac_width(p, team);
     const auto &t = *static_cast<const Tables *>(tables);
     Plan g{};

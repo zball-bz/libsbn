@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 318，precondition 350，trap 10，124 个文件。
+合计：invariant 325，precondition 350，trap 10，124 个文件。
 
 ## src/api/fp.hpp
 
@@ -189,9 +189,13 @@
 ## src/core/ntt48/avx512/instance.hpp
 
 - invariant: dual flat span base
+- invariant: ntt48 bailey_forward_mac2: geometry replay
+- invariant: ntt48 bailey_mac: a streamed fused Bailey MAC2 plan
+- invariant: ntt48 bailey_mac: geometry replay
+- invariant: ntt48 bailey_mac_mat: geometry replay
 - invariant: ntt48 forward_mac2: a Flat MAC2 plan
 - invariant: ntt48 forward_mac2: side indices in [0, 2)
-- invariant: ntt48 forward_mac: the dot's sides among the forwarded
+- invariant: ntt48 forward_mac: the dot's sides among the forwarded (×2)
 - invariant: ntt48 lean: a product's prime groups
 - invariant: ntt48 mac: a Flat plan of two terms (×2)
 - invariant: ntt48 mac_mat: a Flat MAC2 plan
@@ -665,8 +669,8 @@
 - invariant: gcd: an application by pieces within its level's room
 - invariant: gcd: an application within its level's room
 - invariant: gcd: an application's entries within its plan
-- invariant: gcd: an applied pair nonzero (×3)
-- invariant: gcd: an applied pair within its bound (×3)
+- invariant: gcd: an applied pair nonzero (×4)
+- invariant: gcd: an applied pair within its bound (×4)
 - invariant: gcd: an entry's zero limb above its length
 - invariant: gcd: an outer step within the pair's level
 - invariant: gcd: the larger minus the smaller

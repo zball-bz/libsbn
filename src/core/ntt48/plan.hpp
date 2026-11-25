@@ -56,7 +56,9 @@ enum : uint32_t {
 static_assert(ntt48_limit_root_order == spec::limit_ntt48_root_order.id && ntt48_limit_crt == spec::limit_ntt48_crt.id &&
               ntt48_limit_threads == spec::limit_ntt48_threads.id);
 
-inline size_t ntt48_ring_limbs(const ntt48_plan &p) noexcept { return (size_t(1) << p.row_log) * p.trunk_bits / 8; }
+inline size_t ntt48_ring_limbs(const ntt48_plan &p) noexcept {
+    return (size_t(1) << (p.column_log + p.row_log)) * p.trunk_bits / 8;
+}
 
 // The short sides one ntt48_forward_n call transforms at most.
 inline constexpr unsigned ntt48_forward_max = 4;
