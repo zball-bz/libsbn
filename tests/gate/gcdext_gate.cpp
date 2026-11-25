@@ -237,7 +237,7 @@ static void team_checks() {
     team *t = make_team(w, to, store, cpus, set);
     if (!t) return;
     const bool slow = gate::asan || gate::tsan;
-    for (size_t n : {4000, 16000}) {
+    for (size_t n : {4000, 8192, 16000}) {
         vec a, b;
         make(n == 4000 ? 1 : 0, n, n - 5, a, b);
         gcd_plan pw{};
@@ -246,6 +246,25 @@ static void team_checks() {
         CHECK_MSG(rw.g == r1.g && rw.x == r1.x && rw.y == r1.y && rw.xneg == r1.xneg && rw.yneg == r1.yneg,
                   "team of %u: %zu limbs", w, n);
         if (slow) break;
+    }
+    // Stripe-parallel leaf carry-chain & top-limb drop regression on W4 vs W1 (forced leaf=320 and default).
+    for (size_t n : {size_t(400), size_t(800)}) {
+        vec a(n), b(n);
+        for (size_t i = 0; i < n; ++i) a[i] = (i & 1) ? ~limb(0) : limb(0), b[i] = (i & 1) ? limb(0) : ~limb(0);
+        a[n - 1] = 1, b[n - 1] = 2;
+        gcd_plan pw{}, p1{};
+        if (n < 768) {
+            CHECK(gcdext_query_forced(n, n, 3, gcd_method::hgcd, 320, 64, mul_limits{0, w}, pw).ok());
+            CHECK(gcdext_query_forced(n, n, 3, gcd_method::hgcd, 320, 64, mul_limits{}, p1).ok());
+        } else {
+            CHECK(gcdext_query(n, n, 3, mul_limits{0, w}, pw).ok());
+            CHECK(gcdext_query(n, n, 3, mul_limits{}, p1).ok());
+        }
+        const result r1 = run(p1, a, b), rw = run(pw, a, b, team_view{t, 0, w});
+        const vec ref = reference(a, b);
+        check(a, b, r1, &ref, "stripe-w1");
+        CHECK_MSG(rw.g == r1.g && rw.x == r1.x && rw.y == r1.y && rw.xneg == r1.xneg && rw.yneg == r1.yneg,
+                  "stripe team %u gcdext n=%zu", w, n);
     }
     if (!slow) {   // NTT48 tier + deferred-column forward_mac2: Bezout identity and W1 == team
         const size_t n = 140000;
@@ -300,10 +319,22 @@ int main() {
             }
         }
     const double t1 = gate::seconds();
-    // The default plan above the Lehmer method; unbalanced either way.
-    for (size_t n : {800, 1500, 3000})
+    // The default plan above the Lehmer method; unbalanced either way, plus subdiv (s > 0, b == 2a) and 4096 exact-quote.
+    for (unsigned sw = 0; sw < 2; ++sw) {
+        vec a = random_vec(16), b = random_vec(16), u = random_vec(4);
+        u[3] = 1, u[2] >>= 2;
+        vec v = addv(u, u);
+        for (size_t i = 0; i < 4; ++i) a[12 + i] = u[i], b[12 + i] = v[i];
+        if (sw) std::swap(a, b);
+        dots = 16, reduces = 12;
+        case_of(a, b, 1, 4, 8, true);
+        reduces = 0;
+        case_of(a, b, 1, 4, 8, true);
+        dots = gcd_dot_min, reduces = gcd_reduce_min;
+    }
+    for (size_t n : {800, 1500, 3000, 4096})
         for (unsigned kind : {0u, 1u, 3u, 5u, 7u}) {
-            if (gate::tsan && (n == 3000 || (n == 1500 && kind))) continue;   // ThreadSanitizer: the budget
+            if (gate::tsan && (n >= 3000 || (n == 1500 && kind))) continue;   // ThreadSanitizer: the budget
             vec a, b;
             make(kind, n, kind == 0 ? n - 100 : n, a, b);
             case_of(a, b, -1, 0, 0, n <= 1500);

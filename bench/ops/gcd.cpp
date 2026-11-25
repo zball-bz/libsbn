@@ -136,7 +136,7 @@ struct Gcd : Case {
                 a.recipe = 32;
                 gcd_plan p{};
                 sbn4::status st = sbn4::ok_status();
-                const bool frameless = op != Op::exgcd && (std::max(n, nn) <= gcd_small_max || std::min(n, nn) <= 2);
+                const bool frameless = op != Op::exgcd && (std::max(n, nn) < gcd_hgcd_min || std::min(n, nn) <= 2);
                 if (!frameless) {
                     const mul_limits lim{region_bytes, r.workers};
                     st = op == Op::gcd      ? gcd_query(n, nn, lim, p)

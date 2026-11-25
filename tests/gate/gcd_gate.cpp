@@ -328,14 +328,62 @@ static void team_checks() {
     team *t = nullptr;
     CHECK(team_prepare(&t, to, store.data(), store.size()).ok());
     const bool slow = gate::asan || gate::tsan;
-    for (size_t n : {5000, 24000, 50000}) {
+    for (size_t n : {4096, 5000, 8192, 24000, 50000}) {
         const vec g = random_vec(1 + R.below(9)), a = mulv(random_vec(n), g), b = mulv(random_vec(n - 3), g);
         gcd_plan pw{};
         CHECK(gcd_query(a.size(), b.size(), mul_limits{0, w}, pw).ok() && pw.threads == w);
         CHECK(pw.worker_stack_bytes <= to.stack_bytes);
         const vec g1 = run(plan_default(a.size(), b.size()), a, b), gw = run(pw, a, b, team_view{t, 0, w});
         CHECK_MSG(gw == g1 && !g1.empty() && modv(g1, g).empty(), "team of %u: %zu limbs", w, n);
-        if (slow) break;
+        if (slow && n >= 5000) break;
+    }
+    // Stripe-parallel leaf regressions (long 0/~0 carry chains and transient top-limb drops) + W1 == team.
+    for (size_t n : {size_t(400), size_t(480), size_t(800), size_t(1280)}) {
+        for (unsigned variant = 0; variant < 3; ++variant) {
+            vec a(n), b(n);
+            for (size_t i = 0; i < n; ++i) {
+                a[i] = (i & 1) ? ~limb(0) : limb(0);
+                b[i] = (i & 1) ? limb(0) : ~limb(0);
+            }
+            if (variant == 1) {
+                std::fill(a.begin(), a.begin() + long(n - 36), ~limb(0));
+                std::fill(b.begin(), b.begin() + long(n - 36), limb(0));
+                b[0] = 1;
+            } else if (variant == 2) {
+                for (size_t i = n - 40; i < n - 1; ++i) a[i] = R(), b[i] = R();
+            }
+            a[n - 1] = (variant == 1) ? 1 : (limb(1) << 63) | variant;
+            b[n - 1] = (variant == 1) ? 2 : ((limb(1) << 63) + 1);
+            gcd_plan pw{};
+            if (n <= 480) {
+                CHECK(gcd_query_forced(a.size(), b.size(), gcd_method::hgcd, 320, 40, mul_limits{0, w}, pw).ok());
+                const vec gw = run(pw, a, b, team_view{t, 0, w});
+                CHECK_MSG(gw == reference(a, b), "stripe team %u forced n=%zu var=%u", w, n, variant);
+            } else {
+                CHECK(gcd_query(a.size(), b.size(), mul_limits{0, w}, pw).ok());
+                const vec gw = run(pw, a, b, team_view{t, 0, w});
+                const vec g1 = run(plan_default(a.size(), b.size()), a, b);
+                CHECK_MSG(gw == g1, "stripe team %u default n=%zu var=%u", w, n, variant);
+            }
+        }
+    }
+    // Large common factor near n/2 triggers hgcd() reduction into [gcd_leaf_stripe_min, leaf] before stripe-leaf fallthrough.
+    if (w >= 4) {
+        for (size_t n : {size_t(2000), size_t(4000), size_t(4096)}) {
+            const size_t k = n / 2 + 6;
+            const vec gg = random_vec(k), a = mulv(random_vec(n - k), gg), b = mulv(random_vec(n - 5 - k), gg);
+            const vec g1 = run(plan_default(a.size(), b.size()), a, b);
+            gcd_plan pw{};
+            CHECK(gcd_query(a.size(), b.size(), mul_limits{0, w}, pw).ok());
+            CHECK_MSG(run(pw, a, b, team_view{t, 0, w}) == g1, "hgcd fallthrough default n=%zu", n);
+            for (size_t red : {gcd_reduce_min, size_t(0)}) {
+                CHECK(gcd_query_forced(a.size(), b.size(), gcd_method::hgcd, 192, gcd_finish, mul_limits{0, w}, pw,
+                                       default_tuning(), gcd_dot_min, red)
+                          .ok());
+                CHECK_MSG(run(pw, a, b, team_view{t, 0, w}) == g1, "hgcd fallthrough leaf=192 red=%zu n=%zu", red, n);
+            }
+            if (slow && n > 4000) break;
+        }
     }
     if (!slow) {   // the NTT48 levels' application by pieces on the team
         vec a, b, g;
@@ -348,6 +396,26 @@ static void team_checks() {
     CHECK(sched_setaffinity(0, sizeof set, &set) == 0);
 }
 
+// Regressions for subdiv (s > 0, b == 2a, mask < 4) and apply_two_win exact-quote W1 execution.
+static void regression_checks() {
+    for (unsigned sw = 0; sw < 2; ++sw) {
+        vec a = random_vec(16), b = random_vec(16);
+        vec u = random_vec(4);
+        u[3] = 1, u[2] >>= 2;
+        vec v = addv(u, u);
+        for (size_t i = 0; i < 4; ++i) a[12 + i] = u[i], b[12 + i] = v[i];
+        if (sw) std::swap(a, b);
+        const vec ref = reference(a, b);
+        CHECK(run(plan_forced(a.size(), b.size(), 4, 8, 16, 12), a, b) == ref);
+        CHECK(run(plan_forced(a.size(), b.size(), 4, 8, 16, 0), a, b) == ref);
+    }
+    for (size_t n : {size_t(4096), size_t(8192)}) {
+        const vec a = random_vec(n), b = random_vec(n - 3);
+        const vec r = run(plan_default(a.size(), b.size()), a, b);
+        CHECK(run(plan_forced(a.size(), b.size(), 96, 768, gcd_dot_min, 0), a, b) == r);
+    }
+}
+
 int main() {
     guard = static_cast<uint8_t *>(mmap(nullptr, guard_room + 4096, PROT_READ | PROT_WRITE,
                                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
@@ -358,6 +426,7 @@ int main() {
     known_checks();
     const double t2 = gate::seconds();
     one_call_checks();
+    regression_checks();
     const double t3 = gate::seconds();
     team_checks();
     std::printf("gcd_gate: forced %.2f s, known %.2f s, one call %.2f s, team %.2f s\n", t1 - t0, t2 - t1, t3 - t2,

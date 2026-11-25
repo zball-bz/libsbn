@@ -258,7 +258,7 @@ struct engine {
             return take_bytes(p.table_bytes, 128) + 8 * take_bytes(p.spectrum_bytes) + 4 * limbs_bytes(p.ring) +
                    2 * limbs_bytes(m) + tails_bytes(p);
         return take_bytes(p.table_bytes, 128) + 6 * take_bytes(p.spectrum_bytes) + 4 * limbs_bytes(p.ring) +
-               limbs_bytes(m) + sbn4::algo::max(spectrum_dot_bytes(p, true), take_bytes(p.forward_bytes));
+               limbs_bytes(m) + sbn4::algo::max(spectrum_dot_bytes(p, false), take_bytes(p.forward_bytes));
     }
     // The application's ring dot: a ring of at least min_ring limbs for the pair of n limbs (folded) by m.
     bool apply_plan(size_t min_ring, size_t n, size_t m, spectrum_plan &p) const noexcept {
@@ -763,8 +763,11 @@ struct engine {
         if (an == bn) {
             const int c = compare(ap, bp, an);
             if (!c) {
-                if (s) hook.quotient(&one, 1, swapped);
-                else hook.found(bp, bn, int(swapped), nullptr, 0);
+                if (s) {
+                    hook.quotient(&one, 1, swapped);
+                    return an;
+                }
+                hook.found(bp, bn, int(swapped), nullptr, 0);
                 return 0;
             }
             hook.quotient(&one, 1, swapped);
@@ -964,7 +967,7 @@ struct engine {
                     if (nc > 2 && 64 * (nc + 1) + 2 * extra_bits <= 128 * sc) {
                         const size_t p_drop = (64 * (2 * sc - nc) - 2 * extra_bits) / 64;
                         if (!extra_bits) {
-                            if (sc + 1 == nc || zero(ap + sc + 1, nc - sc - 1) || zero(bp + sc + 1, nc - sc - 1))
+                            if (nc <= sc + 1 || zero(ap + sc + 1, nc - sc - 1) || zero(bp + sc + 1, nc - sc - 1))
                                 return;
                             extra_bits = 63;
                             ++sc;
@@ -980,12 +983,9 @@ struct engine {
                 const size_t n_before = nc;
                 size_t m_cur = n_before - p;
                 word_matrix H0;
-                bool h0_ok = ((ap[p + m_cur - 4] + 1) > 1 && (bp[p + m_cur - 4] + 1) > 1);
-                if (h0_ok) {
-                    limb ah, al, bh, bl;
-                    extract_head(ap + p, bp + p, m_cur, ah, al, bh, bl);
-                    h0_ok = core::gcd::head_matrix<33>(ah, al, bh, bl, &H0, c.obs);
-                }
+                limb ah, al, bh, bl;
+                extract_head(ap + p, bp + p, m_cur, ah, al, bh, bl);
+                const bool h0_ok = core::gcd::head_matrix<33>(ah, al, bh, bl, &H0, c.obs);
                 if (!h0_ok) {
                     const size_t nn = c.E->step(nc, ap, bp, sc, *c.M, c.k, c.obs);
                     if (!nn) {
@@ -1015,8 +1015,18 @@ struct engine {
                 *c.success = true;
                 bool early = false;
                 for (unsigned r = 1; r < leaf_stripe_batch::batch_cap; ++r) {
-                    if (nc <= sc + 1 || m_cur < size_t(r) + 4 || (ahi[m_cur - 4] + 1) <= 1 ||
-                        (bhi[m_cur - 4] + 1) <= 1) {
+                    if (nc <= sc + 1 || m_cur < size_t(r) + 5) {
+                        early = true;
+                        break;
+                    }
+                    bool guard_ok = false;
+                    for (size_t g = r; g + 5 <= m_cur; ++g) {
+                        if ((ahi[g] + 1) > 1 && (bhi[g] + 1) > 1) {
+                            guard_ok = true;
+                            break;
+                        }
+                    }
+                    if (!guard_ok) {
                         early = true;
                         break;
                     }
@@ -1045,6 +1055,7 @@ struct engine {
                     }
                 }
                 SBN4_INVARIANT(cy_a == 0 && cy_b == 0, "gcd leaf stripe: zero carry overflow");
+                nc = n_before;
                 while (nc && !(ap[nc - 1] | bp[nc - 1])) --nc;
                 maybe_drop();
                 if (early && (!Appr || nc > 2)) {
@@ -1163,7 +1174,7 @@ struct engine {
         }
         if (n <= leaf) {   // a leaf (its matrix on the team's second rank, with stripe workers from gcd_leaf_stripe_min)
             if (!ring && rule.threads >= 4 && e.team.t && e.team.width >= 4 && n >= gcd_leaf_stripe_min)
-                return with_stripe_leaf<false>(a, b, n, s, M, k, obs) ? n : 0;
+                return (with_stripe_leaf<false>(a, b, n, s, M, k, obs) || success) ? n : 0;
             with_leaf_rank(M, [&] {
                 for (;;) {
                     nn = step(n, a, b, s, M, k, obs);
@@ -1386,10 +1397,11 @@ struct engine {
             return false;
         }
         const uint64_t need_room =
-            2 * limbs_bytes(W) + sbn4::algo::max(apply_two_win_bytes(q, m) + 256, lv[k + 1].appr) + 512;
-        if (need_room > e.stack.room(64)) return false;
+            2 * limbs_bytes(W + 2) + sbn4::algo::max(apply_two_win_bytes(q, m) + 256, lv[k + 1].appr) + 512;
+        if (need_room > e.stack.room(128)) return false;
         const size_t c = q.ring, g0 = p0 - L0 - 1, g1 = mid - L1 - 1;
-        limb *A2 = e.stack.take<limb>(W), *B2 = e.stack.take<limb>(W);
+        limb *A2 = e.stack.take<limb>(W + 2), *B2 = e.stack.take<limb>(W + 2);
+        A2[W] = A2[W + 1] = B2[W] = B2[W + 1] = 0;
         {
             frame_scope scope_dot(e.stack);
             const void *tables = spectrum_tables(q, e.stack);

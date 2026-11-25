@@ -421,8 +421,8 @@ void column_update(const engine &E, row &v, const history::entry &m, const slot 
             }
         }
     }
-    if (E.rule.threads >= 2 && E.e.team.t && E.e.team.width >= 2 && sbn4::algo::min(v.xn, v.yn) > 0 &&
-        sbn4::algo::min(vn, mn) >= 24 && sbn4::algo::max(vn, mn) <= 768) {
+    if (E.rule.threads >= 2 && E.e.team.t && E.e.team.width >= 2 &&
+        sbn4::algo::min({v.xn, v.yn, mn}) >= 24 && sbn4::algo::max(vn, mn) <= 768) {
         const size_t stride = (k + 7) & ~size_t(7);
         if (4 * limbs_bytes(stride) + 2 * limbs_bytes(k + 1) <= E.e.stack.room(64)) {
             frame_scope scope(E.e.stack);

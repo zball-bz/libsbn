@@ -139,13 +139,47 @@ static void team_checks() {
     team *t = make_team(w, to, store, cpus, set);
     if (!t) return;
     const bool slow = gate::asan || gate::tsan;
-    for (size_t n : {5000, 20000}) {
+    for (size_t n : {4096, 5000, 8192, 20000}) {
         const vec m = odd(random_vec(n)), a = random_vec(n + 40);
         gcd_plan pw{};
         CHECK(jacobi_query(a.size(), m.size(), mul_limits{0, w}, pw).ok() && pw.worker_stack_bytes <= to.stack_bytes);
         const int j1 = run(plan_of(a.size(), m.size(), -1, 0, 0), a, m), jw = run(pw, a, m, team_view{t, 0, w});
         CHECK_MSG(jw == j1, "team of %u: %zu limbs", w, n);
-        if (slow) break;
+        if (slow && n >= 5000) break;
+    }
+    // Stripe-parallel leaf carry-chain & top-limb drop regression for jacobi on W4 vs W1.
+    for (size_t n : {size_t(400), size_t(800)}) {
+        vec a(n), m(n);
+        for (size_t i = 0; i < n; ++i) a[i] = (i & 1) ? ~limb(0) : limb(0), m[i] = (i & 1) ? limb(0) : ~limb(0);
+        m[0] |= 1, a[n - 1] = 1, m[n - 1] = 2;
+        gcd_plan pw{};
+        if (n < 768) {
+            CHECK(jacobi_query_forced(n, n, gcd_method::hgcd, 320, 40, mul_limits{0, w}, pw).ok());
+            CHECK_MSG(run(pw, a, m, team_view{t, 0, w}) == oracle::jacobi(a.data(), a.size(), m.data(), m.size()),
+                      "stripe team %u forced jacobi n=%zu", w, n);
+        } else {
+            CHECK(jacobi_query(n, n, mul_limits{0, w}, pw).ok());
+            CHECK_MSG(run(pw, a, m, team_view{t, 0, w}) == run(plan_of(n, n, -1, 0, 0), a, m),
+                      "stripe team %u default jacobi n=%zu", w, n);
+        }
+    }
+    // Large common odd factor near n/2 triggers hgcd() reduction into [gcd_leaf_stripe_min, leaf] before stripe-leaf fallthrough.
+    if (w >= 4) {
+        for (size_t n : {size_t(2000), size_t(4000), size_t(4096)}) {
+            const size_t k = n / 2 + 6;
+            const vec gg = odd(random_vec(k)), a = mulv(random_vec(n - k), gg), m = mulv(odd(random_vec(n - 5 - k)), gg);
+            gcd_plan pw{};
+            CHECK(jacobi_query(a.size(), m.size(), mul_limits{0, w}, pw).ok());
+            CHECK_MSG(run(pw, a, m, team_view{t, 0, w}) == 0, "hgcd fallthrough jacobi default n=%zu", n);
+            for (size_t red : {gcd_reduce_min, size_t(0)}) {
+                CHECK(jacobi_query_forced(a.size(), m.size(), gcd_method::hgcd, 192, gcd_finish, mul_limits{0, w}, pw,
+                                          default_tuning(), gcd_dot_min, red)
+                          .ok());
+                CHECK_MSG(run(pw, a, m, team_view{t, 0, w}) == 0, "hgcd fallthrough jacobi leaf=192 red=%zu n=%zu", red,
+                          n);
+            }
+            if (slow && n > 4000) break;
+        }
     }
     team_destroy(t);
     CHECK(sched_setaffinity(0, sizeof set, &set) == 0);
@@ -195,7 +229,20 @@ int main() {
         return gn == 1 && g[0] == 1;
     };
     unsigned nonzero = 0;
-    for (size_t n : {1100, 1100, 1100, 3000, 3000, 12000, 12000}) {
+    for (unsigned sw = 0; sw < 2; ++sw) {   // subdiv (s > 0, b == 2a, mask < 4) observer regression
+        vec a = random_vec(16), m = odd(random_vec(16)), u = random_vec(4);
+        u[3] = 1, u[2] >>= 2;
+        vec v(4);
+        oracle::add_n(v.data(), u.data(), u.data(), 4, 0);
+        for (size_t i = 0; i < 4; ++i) a[12 + i] = sw ? v[i] : u[i], m[12 + i] = sw ? u[i] : v[i];
+        const int ref = oracle::jacobi(a.data(), a.size(), m.data(), m.size());
+        dots = 16, reduces = 12;
+        CHECK_MSG(run(plan_of(a.size(), m.size(), 1, 4, 8), a, m) == ref, "subdiv appr jacobi sw=%u", sw);
+        reduces = 0;
+        CHECK_MSG(run(plan_of(a.size(), m.size(), 1, 4, 8), a, m) == ref, "subdiv hgcd jacobi sw=%u", sw);
+        dots = gcd_dot_min, reduces = gcd_reduce_min;
+    }
+    for (size_t n : {1100, 1100, 1100, 3000, 3000, 4096, 12000, 12000}) {
         const vec m = odd(random_vec(n)), a = random_vec(n - 7), b = random_vec(n / 2 + 3), ab = mulv(a, b);
         const int ja = run(plan_of(a.size(), m.size(), -1, 0, 0), a, m);
         const int jb = run(plan_of(b.size(), m.size(), -1, 0, 0), b, m);
