@@ -77,6 +77,8 @@ status spectrum_query_ntt48_middle(uint64_t an, uint64_t bn, unsigned np, unsign
                                    spectrum_plan &) noexcept;
 // Wrap an already-queried NTT48 middle plan into a stored-spectrum plan (no extra ntt48_query_middle).
 bool spectrum_from_ntt48_middle(const ntt48_plan &, spectrum_plan &) noexcept;
+// Wrap a linear NTT48 plan into a stored-spectrum plan (its b operand stored, r of plan.an + plan.bn limbs).
+bool spectrum_from_ntt48_linear(const ntt48_plan &, spectrum_plan &) noexcept;
 
 // The dot of two products on stored spectra (2026-10-31, docs/design/gcd.md: the HGCD's matrix products): r[0 .. rn) =
 // a0 b0 + a1 b1, a0 and a1 of at most the queried an limbs, b0 and b1 of at most bn, each stored by spectrum_forward;
@@ -126,7 +128,8 @@ void spectrum_forward(const spectrum_plan &, const void *tables, const exec &e, 
 // use's ring result or fold assembly in it where it holds them (spectrum_use_bytes with the same room).
 void spectrum_apply(const spectrum_plan &, const void *tables, const exec &e, core::limb *r, const core::limb *a,
                     size_t an, const void *spec, const core::limb *b, size_t bn, spectrum_mode mode,
-                    const tuning &tu = default_tuning(), core::limb *spare = nullptr, size_t spare_room = 0) noexcept;
+                    const tuning &tu = default_tuning(), core::limb *spare = nullptr, size_t spare_room = 0,
+                    size_t actual_an = 0) noexcept;
 // What one application of a use takes with a's spare of spare_room limbs (apply_bytes is the plan's largest without).
 uint64_t spectrum_use_bytes(const spectrum_plan &, const spectrum_use &, size_t spare_room,
                             const tuning &tu = default_tuning()) noexcept;

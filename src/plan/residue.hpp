@@ -44,7 +44,8 @@ struct residue_plan {
     uint64_t ring;            // L: the modulus' limbs (low: B^L; a ring: the shape's ring)
     uint8_t kind;             // residue_kind
     uint8_t square;           // the rings: u is v (un = vn), the product a square
-    uint8_t reserved[2];
+    uint8_t stored;           // ntt48_ring (not a square): v's spectrum stored once in prepare
+    uint8_t reserved;
     uint32_t low;             // a ring shorter than v: the residue mod B^low (B^ring - 1) (residue_split); else 0
     spectrum_plan sp;         // ring: the spectrum plan
     ntt48_plan nt;            // ntt48_ring: the Flat ring

@@ -222,6 +222,10 @@ static void xpose_rev_fn(const Ctx &c, uint8_t *xp, size_t xrs, size_t xs, size_
         if(g0 + tr <= Zv){
             const size_t u_lo = Zv - 1 - (g0 + tr - 1);
             const size_t b_lo = u_lo * PB;
+            if(b_lo >= end8){
+                for(size_t r = 0; r < tr; ++r) memset(dst_c + r * xrs, 0, xs);
+                continue;
+            }
             if(b_lo >= lead8 && b_lo + tr * PB <= end8){
                 const uint8_t *src_lo = in + (b_lo - lead8);
                 for(size_t r = 0; r < tr; ++r)

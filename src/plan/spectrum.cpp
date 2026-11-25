@@ -343,6 +343,21 @@ bool spectrum_from_ntt48_middle(const ntt48_plan &n, spectrum_plan &p) noexcept 
     return true;
 }
 
+bool spectrum_from_ntt48_linear(const ntt48_plan &n, spectrum_plan &p) noexcept {
+    if (n.middle || n.square || n.ring || n.lean || !n.an || !n.bn) return false;
+    const uint64_t sb = ntt48_spectrum_bytes(n);
+    if (!sb) return false;
+    spectrum_plan q{};
+    q.kind = uint8_t(spectrum_kind::ntt48);
+    q.width = uint8_t(n.width > 1 ? n.width : 1);
+    q.spectrum_bytes = sb;
+    q.table_bytes = take_bytes(n.table_bytes);
+    q.apply_bytes = q.forward_bytes = n.work_bytes + (n.work_alignment > 64 ? n.work_alignment : 64) - 1;
+    q.ntt = n;
+    p = q;
+    return true;
+}
+
 status spectrum_query_ntt48_middle(uint64_t an, uint64_t bn, unsigned np, unsigned width, bool bailey,
                                    spectrum_plan &p) noexcept {
     status u;
@@ -419,11 +434,21 @@ void spectrum_forward(const spectrum_plan &p, const void *tables, const exec &e,
 
 void spectrum_apply(const spectrum_plan &p, const void *tables, const exec &e, limb *r, const limb *a, size_t an,
                     const void *spec, const limb *b, size_t bn, spectrum_mode mode, const tuning &tu, limb *spare,
-                    size_t spare_room) noexcept {
+                    size_t spare_room, size_t actual_an) noexcept {
+    const size_t eff_an = actual_an ? actual_an : an;
+    SBN4_REQUIRE(eff_an >= 1 && eff_an <= an, "spectrum_apply: actual_an within an");
     if (p.kind == uint8_t(spectrum_kind::ntt48)) {
-        SBN4_REQUIRE(mode == spectrum_mode::middle && an == p.ntt.an && bn == p.ntt.bn, "ntt48 stored spectrum: its middle product");
+        if (p.ntt.middle) {
+            SBN4_REQUIRE(mode == spectrum_mode::middle && an == p.ntt.an && bn == p.ntt.bn,
+                         "ntt48 stored spectrum: its middle product");
+        } else {
+            SBN4_REQUIRE(mode == spectrum_mode::linear && an <= p.ntt.an && bn == p.ntt.bn &&
+                             (!p.ntt.flat || (uintptr_t(r) & 63) == 0),
+                         "ntt48 stored spectrum: its linear product");
+        }
         frame_scope scope(e.stack);
-        ntt48_apply(p.ntt, tables, r, a, spec, ntt48_work(p, e.stack), p.width > 1 ? team_part(e.team, 0, p.width) : team_view{});
+        ntt48_apply(p.ntt, tables, r, a, spec, ntt48_work(p, e.stack),
+                    p.width > 1 ? team_part(e.team, 0, p.width) : team_view{}, eff_an);
         return;
     }
     const auto *t = static_cast<const core::pq16::Tables *>(tables);
@@ -432,6 +457,7 @@ void spectrum_apply(const spectrum_plan &p, const void *tables, const exec &e, l
     frame_scope scope(e.stack);
     switch (mode) {
     case spectrum_mode::linear: {
+        SBN4_REQUIRE(eff_an == an, "pq16 spectrum_apply linear: full operand");
         if (an + bn <= c) return apply_into(p, t, e, r, a, an, spec, bn, false);
         const size_t k = an + bn - c;   // P mod B^k into r's top, R into r[0 .. c), then P (plan/fold.hpp)
         mullo(e, r + c, a, an, b, bn, k, false, rule);
@@ -440,15 +466,17 @@ void spectrum_apply(const spectrum_plan &p, const void *tables, const exec &e, l
         return;
     }
     case spectrum_mode::ring:
+        SBN4_REQUIRE(eff_an == an, "pq16 spectrum_apply ring: full operand");
         apply_into(p, t, e, r, a, an, spec, bn, true);
         return;
     case spectrum_mode::middle: {
         if (an + 1 <= c) {   // the window of the ring's result (its wrap below the window: c in {0, 1})
             limb *R = spare && spare_room >= c ? spare : e.stack.take<limb>(c);   // a's spare: read before written
-            apply_into(p, t, e, R, a, an, spec, bn, true);
+            apply_into(p, t, e, R, a, eff_an, spec, bn, true);
             std::memcpy(r, R + (bn - 1), (an - bn + 1) * sizeof(limb));
             return;
         }
+        SBN4_REQUIRE(eff_an == an, "pq16 spectrum_apply middle fold: full operand");
         fold_ring q{&p, t, spec, bn};
         mulmid_fold_window(e, r, a, an, b, bn, c, fold_ring_product, &q, rule, spare && spare_room >= an + 2 ? spare : nullptr);
         return;

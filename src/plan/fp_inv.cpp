@@ -106,9 +106,10 @@ bool inv_spec(int64_t n, int64_t np, int64_t nb, unsigned width, spectrum_plan &
         spectrum_query_on(rt.shape, uses, 2, sp, tu, pq16_ranks(rt.width), spares).ok())
         return true;
     const bool bailey = rt.tier == mulmid_tier::ntt48_middle_bailey;
-    if ((bailey || rt.tier == mulmid_tier::ntt48_middle) && (!bailey || (rt.width >= 2 && rt.width <= 8)) &&
-        spectrum_query_ntt48_middle(uint64_t(K + 1), uint64_t(n), rt.np, rt.width, bailey, sp).ok())
+    if ((bailey || rt.tier == mulmid_tier::ntt48_middle) && spectrum_from_ntt48_middle(rt.ntt, sp)) {
+        if (bailey) sp.ntt.rows_stored = 1;
         return true;
+    }
     return width <= 1 && spectrum_query(0, uses, 2, sp, tu, 1, spares).ok();   // a team: only where its route runs PQ16
 }
 
@@ -255,21 +256,25 @@ status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, fp_meth
             void *spec = e.stack.take(size_t(sp.spectrum_bytes), 64);
             limb *R = spec_product_in_a(sp) ? A : e.stack.take<limb>(size_t(K));   // A: spent when R is written
             spectrum_forward(sp, tab, e, spec, xn, size_t(n));
-            if (nb >= K) {   // [b_K, 0] (b_K the top K limbs, zero-padded below a shorter b)
-                exec_copy(e, A, bd + (nb - K), size_t(K));
+            if (nb >= K && (sp.kind == uint8_t(spectrum_kind::ntt48) || !sp.folds)) {
+                spectrum_apply(sp, tab, e, F, bd + (nb - K), size_t(K + 1), spec, xn, size_t(n),
+                               spectrum_mode::middle, tu, A, size_t(K + 3), size_t(K));
             } else {
-                exec_zero(e, A, size_t(K - nb));
-                exec_copy(e, A + (K - nb), bd, size_t(nb));
+                if (nb >= K) {   // [b_K, 0] (b_K the top K limbs, zero-padded below a shorter b)
+                    exec_copy(e, A, bd + (nb - K), size_t(K));
+                } else {
+                    exec_zero(e, A, size_t(K - nb));
+                    exec_copy(e, A + (K - nb), bd, size_t(nb));
+                }
+                A[K] = 0;
+                spectrum_apply(sp, tab, e, F, A, size_t(K + 1), spec, xn, size_t(n), spectrum_mode::middle, tu, A,
+                               size_t(K + 3));   // the window (A: its spare)
             }
-            A[K] = 0;
-            spectrum_apply(sp, tab, e, F, A, size_t(K + 1), spec, xn, size_t(n), spectrum_mode::middle, tu, A,
-                           size_t(K + 3));   // the window (A: its spare)
             const bool pos = residual_window(e, F, w + 4);
             const limb *Hk = R + n;   // H: the top kt limbs of X_n F_w
             if (sp.kind == uint8_t(spectrum_kind::ntt48)) {   // the same middle product: [F_w, 0^(K + 1 - kt)] X_n
-                exec_copy(e, A, F + 2, size_t(kt));
-                exec_zero(e, A + kt, size_t(K + 1 - kt));
-                spectrum_apply(sp, tab, e, R, A, size_t(K + 1), spec, xn, size_t(n), spectrum_mode::middle, tu);
+                spectrum_apply(sp, tab, e, R, F + 2, size_t(K + 1), spec, xn, size_t(n), spectrum_mode::middle, tu,
+                               nullptr, 0, size_t(kt));
                 window_floor(R, w + 4);   // floor(X_n F_w / B^(n-1)) + c: H its limbs [1, kt + 1)
                 Hk = R + 1;
             } else {
@@ -288,13 +293,13 @@ status inv_run(const exec &e, fxr &out, limb *z, const fx &b, int64_t k, fp_meth
             pos = residual_exact(F, A, nb, w);
         } else {         // the window of [b_K, 0] X (b_K the top K limbs, zero-padded below a shorter b)
             if (nb >= K) {
-                exec_copy(e, A, bd + (nb - K), size_t(K));
+                st = mulmid_fresh(e, F, bd + (nb - K), size_t(K + 1), xn, size_t(n), tu, A, size_t(K + 3), size_t(K));
             } else {
                 exec_zero(e, A, size_t(K - nb));
                 exec_copy(e, A + (K - nb), bd, size_t(nb));
+                A[K] = 0;
+                st = mulmid_fresh(e, F, A, size_t(K + 1), xn, size_t(n), tu, A, size_t(K + 3));   // A: its spare
             }
-            A[K] = 0;
-            st = mulmid_fresh(e, F, A, size_t(K + 1), xn, size_t(n), tu, A, size_t(K + 3));   // A: its spare
             if (!st.ok()) return st;
             pos = residual_window(e, F, w + 4);
         }

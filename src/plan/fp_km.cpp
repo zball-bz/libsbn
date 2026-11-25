@@ -93,14 +93,14 @@ namespace fp_parts {
 
 // km_spec (docs/proofs/fp-large.md §4.1, §5.1): y's (h limbs) stored spectrum for the two linear products y A (A: h limbs)
 // and y R (R: kt limbs, each of kts), on the h x h product's route's shape (directly or folded) and ranks, else (the
-// caller alone) the query's; false where none runs them (on a team: where the route is not PQ16).
+// caller alone) the query's; false where none runs them (on a team: where the route is neither PQ16 nor middle NTT48).
 bool km_spec_plan(int64_t h, const int64_t *kts, unsigned nkt, unsigned width, spectrum_plan &sp, const tuning &tu) noexcept {
     spectrum_use uses[3] = {{uint64_t(h), uint64_t(h), spectrum_mode::linear}, {}, {}};
     for (unsigned i = 0; i < nkt; ++i) uses[1 + i] = {uint64_t(kts[i]), uint64_t(h), spectrum_mode::linear};
     core::pq16_shape s{};   // the h x h product's route's shape (and its ranks) first
     unsigned w = 1;
     if (mul_route_shape(h, h, width, tu, s, w) && spectrum_query_on(s, uses, 1 + nkt, sp, tu, w).ok()) return true;
-    // NTT48: both products as the middle product of a (2h + 1 limbs: the h-limb factor, zero above) by y
+    // NTT48: both products as the middle product of a (2h + 1 limbs: the fn-limb factor, zero above via actual_an) by y
     if (mulmid_route_ntt48(2 * h + 1, h, width, tu, sp)) return true;
     return width <= 1 && spectrum_query(0, uses, 1 + nkt, sp, tu).ok();   // a team: only where its route runs PQ16
 }
@@ -109,17 +109,15 @@ bool km_spec_plan(int64_t h, const int64_t *kts, unsigned nkt, unsigned width, s
 
 namespace {
 
-// y times f (fn <= h limbs): the top limbs from h of the product (PQ16: the linear product's, RP + h; NTT48: the middle
-// product of [f, 0^(2h + 1 - fn)] by y, its window's limbs from 1, the window floored). Returns them.
+// y times f (fn <= h limbs): the top limbs from h of the product (PQ16/linear NTT48: RP + h; middle NTT48: the middle
+// product of [f, 0^(2h + 1 - fn)] by y via virtual high zeros, its window's limbs from 1, the window floored). Returns them.
 const limb *km_spec_top(const spectrum_plan &sp, const void *tab, const exec &e, limb *RP, const limb *f, int64_t fn,
                         const void *ys, const limb *Y, int64_t h, const tuning &tu) noexcept {
-    if (sp.kind == uint8_t(spectrum_kind::ntt48)) {
-        limb *Ap = RP, *Wn = RP + (2 * h + 1);
-        exec_copy(e, Ap, f, size_t(fn));
-        exec_zero(e, Ap + fn, size_t(2 * h + 1 - fn));
-        spectrum_apply(sp, tab, e, Wn, Ap, size_t(2 * h + 1), ys, Y, size_t(h), spectrum_mode::middle, tu);
-        window_floor(Wn, h + 2);
-        return Wn + 1;
+    if (sp.kind == uint8_t(spectrum_kind::ntt48) && sp.ntt.middle) {
+        spectrum_apply(sp, tab, e, RP, f, size_t(2 * h + 1), ys, Y, size_t(h), spectrum_mode::middle, tu, nullptr, 0,
+                       size_t(fn));
+        window_floor(RP, h + 2);
+        return RP + 1;
     }
     spectrum_apply(sp, tab, e, RP, f, size_t(fn), ys, Y, size_t(h), spectrum_mode::linear, tu);
     return RP + h;
@@ -214,13 +212,13 @@ status div_run(const exec &e, fxr &out, limb *z, const fx &a, const fx &b, int64
         }
     } else {         // the window of [b_K, 0] q0
         if (nb >= K) {
-            exec_copy(e, A, bd + (nb - K), size_t(K));
+            st = mulmid_fresh(e, W, bd + (nb - K), size_t(K + 1), Q0, size_t(h), tu, A, size_t(sz.a), size_t(K));
         } else {
             exec_zero(e, A, size_t(K - nb));
             exec_copy(e, A + (K - nb), bd, size_t(nb));
+            A[K] = 0;
+            st = mulmid_fresh(e, W, A, size_t(K + 1), Q0, size_t(h), tu, A, size_t(sz.a));   // A: its spare (then Q)
         }
-        A[K] = 0;
-        st = mulmid_fresh(e, W, A, size_t(K + 1), Q0, size_t(h), tu, A, size_t(sz.a));   // A: its spare (then Q)
         if (!st.ok()) return st;
     }
     // the residual r = a - b q0 at the window (a's limbs from na - K), signed; its top kt limbs times y

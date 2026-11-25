@@ -59,7 +59,8 @@ void mulmid_execute(const mulmid_plan &, const exec &e, core::limb *r, const cor
 // the limits, then its execution; the S tier and a ring that fits the room run without a plan value. Fails only as
 // the query does; r is then untouched. spare, spare_room: as mulmid_query's and mulmid_execute's (a == spare).
 status mulmid_fresh(const exec &e, core::limb *r, const core::limb *a, size_t an, const core::limb *b, size_t bn,
-                    const tuning &tu = default_tuning(), core::limb *spare = nullptr, size_t spare_room = 0) noexcept;
+                    const tuning &tu = default_tuning(), core::limb *spare = nullptr, size_t spare_room = 0,
+                    size_t actual_an = 0) noexcept;
 
 // One method, forced (offline: gates, the tuner, the bench driver; contract 05): the tier, for pq16_ring the shape (its
 // ring at least an + 1 limbs, an + bn within its fold range), for ntt48_ring and ntt48_middle the primes, at most
@@ -83,6 +84,7 @@ struct mulmid_spec_route {
     core::pq16_shape shape;
     unsigned np;
     unsigned width;
+    ntt48_plan ntt{};
 };
 mulmid_spec_route mulmid_route_spec(size_t an, size_t bn, unsigned threads, const tuning &tu = default_tuning()) noexcept;
 

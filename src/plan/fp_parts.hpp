@@ -193,8 +193,9 @@ bool mulmid_route_ntt48(int64_t an, int64_t bn, unsigned threads, const tuning &
     const mulmid_spec_route rt = mulmid_route_spec(size_t(an), size_t(bn), threads, tu);
     const bool bailey = rt.tier == mulmid_tier::ntt48_middle_bailey;
     if (!bailey && rt.tier != mulmid_tier::ntt48_middle) return false;
-    if (bailey && (rt.width < 2 || rt.width > 8)) return false;
-    return spectrum_query_ntt48_middle(uint64_t(an), uint64_t(bn), rt.np, rt.width, bailey, sp).ok();
+    if (!spectrum_from_ntt48_middle(rt.ntt, sp)) return false;
+    if (bailey) sp.ntt.rows_stored = 1;
+    return true;
 }
 
 // A middle product's window r (len limbs) of a value below B^(len - 1), c in [-1, 1]: all ones (the value 0 with c =
@@ -274,9 +275,9 @@ uint64_t div_later_bytes(const div_bufs &s) noexcept {
     return opt_take(s.q0) + opt_take(s.a) + opt_take(s.w) + opt_take(s.hh) + opt_take(s.q);
 }
 uint64_t div_own_bytes(const div_bufs &s) noexcept { return div_first_bytes(s) + div_later_bytes(s); }
-// The products' buffer: PQ16 the linear product (2h limbs); NTT48 the zero-extended factor (2h + 1) and the window (h + 2).
+// The products' buffer: PQ16 or linear NTT48 the full product (2h limbs); middle NTT48 the window (h + 2 limbs).
 int64_t km_spec_limbs(const spectrum_plan &sp, int64_t h) noexcept {
-    return sp.kind == uint8_t(spectrum_kind::ntt48) ? 3 * h + 3 : 2 * h;
+    return (sp.kind == uint8_t(spectrum_kind::ntt48) && sp.ntt.middle) ? h + 2 : 2 * h;
 }
 // What the spectrum holds through the level (the tables and the spectrum, each one take), and the products' buffer,
 // taken around each application (the residual's product runs in its place).

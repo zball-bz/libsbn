@@ -3,6 +3,7 @@
 #include "plan/residue.hpp"
 #include "core/pq16/pq16.hpp"
 #include "plan/fold.hpp"
+#include "plan/linear.hpp"
 #include "common/algo.hpp"
 #include <cstring>
 
@@ -21,7 +22,7 @@ void fold_ring(const exec &e, limb *x, const limb *w, size_t wn, size_t L) noexc
     if (first < L) exec_zero(e, x + first, L - first);
     for (size_t at = L; at < wn; at += L) {
         const size_t len = sbn4::algo::min(L, wn - at);
-        limb c = core::add_n(x, x, w + at, len);
+        limb c = exec_add_on(e, x, len, w + at, len);
         if (c && len < L) c = core::add_1(x + len, L - len, c);
         while (c) c = core::add_1(x, L, c);   // B^L = 1 (mod B^L - 1)
     }
@@ -77,7 +78,7 @@ bool residue_ring(residue_plan &p, size_t un, size_t vn, const tuning &tu, bool 
     SBN4_REQUIRE(!square || un == vn, "residue_ring: a square of un = vn limbs");
     const spectrum_use use{uint64_t(un), uint64_t(vn), spectrum_mode::ring};
     // on a team: a shape that splits there
-    const unsigned width = square || uint64_t(un) + vn < residue_team_min ? 1 : team_width_for(uint64_t(un) + vn, threads);
+    const unsigned width = uint64_t(un) + vn < residue_team_min ? 1 : team_width_for(uint64_t(un) + vn, threads);
     spectrum_plan sp{};
     if (!spectrum_query(sbn4::algo::max<uint64_t>(vn, un), &use, 1, sp, tu, width).ok()) return false;
     p = residue_plan{};
@@ -181,20 +182,23 @@ bool residue_split(residue_plan &p, size_t un, size_t vn, unsigned threads, bool
 
 uint64_t residue_hold_bytes(const residue_plan &p) noexcept {
     const uint64_t vf = p.low ? limbs_bytes(p.ring) : 0;   // a split ring: v mod (B^c - 1)
-    if (residue_kind(p.kind) == residue_kind::ntt48_ring) return take_bytes(p.nt.table_bytes) + vf;
+    if (residue_kind(p.kind) == residue_kind::ntt48_ring)
+        return take_bytes(p.nt.table_bytes) + (p.stored ? take_bytes(ntt48_spectrum_bytes(p.nt)) : 0) + vf;
     if (residue_kind(p.kind) != residue_kind::ring) return 0;
     return p.sp.table_bytes + (p.square ? 0 : take_bytes(p.sp.spectrum_bytes)) + vf;
 }
 
 uint64_t residue_prepare_bytes(const residue_plan &p) noexcept {
+    if (residue_kind(p.kind) == residue_kind::ntt48_ring && p.stored)
+        return p.nt.work_bytes + (p.nt.work_alignment > 64 ? p.nt.work_alignment : 64) - 1;
     return residue_kind(p.kind) == residue_kind::ring && !p.square ? p.sp.forward_bytes : 0;
 }
 
 uint64_t residue_step_bytes(const residue_plan &p, size_t un, size_t vn, const mul_rule &rule, bool square) noexcept {
     const size_t L = size_t(p.ring);
-    if (p.low) {   // the low limbs held, the mullo (rewound), then the ring's product
+    if (p.low) {   // X + c holds Xl: the mullo (rewound), then the ring's product
         const uint64_t ring = limbs_bytes(L) + p.nt.work_bytes + (p.nt.work_alignment > 64 ? p.nt.work_alignment : 64) - 1;
-        return limbs_bytes(p.low) + sbn4::algo::max<uint64_t>(mullo_need(un, vn, p.low, false, rule).frame, ring);
+        return sbn4::algo::max<uint64_t>(mullo_need(un, vn, p.low, false, rule).frame, ring);
     }
     if (residue_kind(p.kind) == residue_kind::low) return limbs_bytes(L) + mullo_need(un, vn, L, square, rule).frame;
     if (residue_kind(p.kind) == residue_kind::ntt48_ring)
@@ -215,6 +219,13 @@ residue_engine residue_prepare(const residue_plan &p, const exec &e, const limb 
         R.nt = &p.nt;
         frame tables(e.stack.take(size_t(p.nt.table_bytes), 64), size_t(p.nt.table_bytes));
         R.tab = ntt48_prepare(p.nt, tables, e.team);
+        if (p.stored) {
+            SBN4_REQUIRE(!p.square && ntt48_spectrum_bytes(p.nt), "residue_prepare: stored NTT48 ring");
+            R.vs = e.stack.take(ntt48_spectrum_bytes(p.nt), 64);
+            frame_scope fwd(e.stack);
+            void *work = e.stack.take(p.nt.work_bytes, p.nt.work_alignment < 64 ? 64 : p.nt.work_alignment);
+            ntt48_forward(p.nt, R.tab, R.vs, v, work, e.team);
+        }
         return R;
     }
     if (R.kind != residue_kind::ring) return R;
@@ -230,22 +241,26 @@ void residue_of(const residue_engine &R, const exec &e, limb *X, const limb *W, 
                 const limb *v, size_t vn, const mul_rule &rule, const tuning &tu) noexcept {
     const size_t L = R.L;
     frame_scope scope(e.stack);
-    if (R.k) {   // a split ring: the low k limbs, the ring's c, joined (fold_bnm1: either zero of the ring)
+    if (R.k) {   // a split ring: the low k limbs in X + c, the ring's c, joined (fold_bnm1_team: either zero of the ring)
         const size_t c = R.c, k = R.k;
         SBN4_REQUIRE(wn >= k && un <= c, "residue_of: a split ring's W holds its low limbs, u fits its ring");
-        limb *Xl = e.stack.take<limb>(k);
+        limb *Xl = X + c;
         {
             frame_scope low(e.stack);
             mullo(e, Xl, u, un, v, vn, k, false, rule);
         }
-        (void)core::sub_n(Xl, W, Xl, k);
+        (void)exec_rsub_on(e, Xl, W, k);
         SBN4_REQUIRE(R.kind == residue_kind::ntt48_ring, "residue_of: a split ring is an NTT48 one");
         limb *P = e.stack.take<limb>(c);
         fold_ring(e, X, W, wn, c);
         void *work = e.stack.take(R.nt->work_bytes, R.nt->work_alignment < 64 ? 64 : R.nt->work_alignment);
-        ntt48_execute(*R.nt, R.tab, P, u, R.vf, work, e.team);
-        if (core::sub_n(X, X, P, c)) (void)core::sub_1(X, c, 1);
-        fold_bnm1(X, X, c, Xl, k);
+        if (R.vs) ntt48_apply(*R.nt, R.tab, P, u, R.vs, work, e.team, un);
+        else ntt48_execute(*R.nt, R.tab, P, u, R.vf, work, e.team, un);
+        if (exec_sub_on(e, X, c, P, c)) (void)core::sub_1(X, c, 1);
+        if (e.team.t && rule.threads > 1 && k >= exec_copy_min)
+            fold_bnm1_team(X, c, k, team_part(e.team, 0, sbn4::algo::min<unsigned>(e.team.width, exec_copy_width)));
+        else
+            fold_bnm1(X, X, c, Xl, k);
         return;
     }
     limb *P = e.stack.take<limb>(L);
@@ -254,13 +269,14 @@ void residue_of(const residue_engine &R, const exec &e, limb *X, const limb *W, 
         const size_t w = sbn4::algo::min(wn, L);
         exec_copy(e, X, W, w);
         if (w < L) exec_zero(e, X + w, L - w);
-        (void)core::sub_n(X, X, P, L);
+        (void)exec_sub_on(e, X, L, P, L);
         return;
     }
     fold_ring(e, X, W, wn, L);
     if (R.kind == residue_kind::ntt48_ring) {
         void *work = e.stack.take(R.nt->work_bytes, R.nt->work_alignment < 64 ? 64 : R.nt->work_alignment);
-        ntt48_execute(*R.nt, R.tab, P, u, v, work, e.team);
+        if (R.vs) ntt48_apply(*R.nt, R.tab, P, u, R.vs, work, e.team, un);
+        else ntt48_execute(*R.nt, R.tab, P, u, v, work, e.team, un);
     } else if (R.square) {
         SBN4_REQUIRE(u == v && un == vn, "residue_of: a square plan's u is v");
         const unsigned w = team_width_for(uint64_t(un) + vn, rule.threads);
@@ -272,7 +288,7 @@ void residue_of(const residue_engine &R, const exec &e, limb *X, const limb *W, 
     } else {
         spectrum_apply(*R.sp, R.tab, e, P, u, un, R.vs, v, vn, spectrum_mode::ring, tu);
     }
-    if (core::sub_n(X, X, P, L)) (void)core::sub_1(X, L, 1);   // + B^L - 1: P < B^L - 1, so no second borrow
+    if (exec_sub_on(e, X, L, P, L)) (void)core::sub_1(X, L, 1);   // + B^L - 1: P < B^L - 1, so no second borrow
     size_t i = 0;
     while (i < L && X[i] == ~limb(0)) ++i;
     if (i == L) exec_zero(e, X, L);

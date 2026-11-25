@@ -110,7 +110,7 @@ void residue_plan_for(sqrt_plan &p, const tuning &tu, int force) noexcept {
     const size_t sn = (size_t(p.na) + 1) / 2 + 1;
     residue_low(p.res, sn);
     if (force == 0 || (force < 0 && sn < sqrt_ring_min)) return;
-    if (residue_ring(p.res, sn, sn, tu, true)) return;
+    if (residue_ring(p.res, sn, sn, tu, true, p.threads)) return;
     if (sn < sqrt_ntt48_ring_min) return;
     (void)residue_ntt48_ring(p.res, sn, sn, true, p.threads);
 }

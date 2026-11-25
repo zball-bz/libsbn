@@ -95,7 +95,7 @@ const void *ntt48_prepare(const ntt48_plan &, frame &tables, team_view team = {}
 // bytes at plan.work_alignment. No failure. A middle plan writes r[0 .. an-bn+1) (its window). A plan of width > 1
 // runs on the first plan.width ranks of `team` (called by its leader; the view holds at least that many).
 void ntt48_execute(const ntt48_plan &, const void *tables, core::limb *r, const core::limb *a,
-                   const core::limb *b, void *work, team_view team = {}) noexcept;
+                   const core::limb *b, void *work, team_view team = {}, size_t actual_an = 0) noexcept;
 
 // Stored spectra (docs/design/spectrum.md): a middle plan's short side b (plan.bn limbs) transformed once into storage
 // of ntt48_spectrum_bytes (0: none; Flat: its packed spectrum per prime, Bailey: its A planes after the rows and the
@@ -109,7 +109,7 @@ uint64_t ntt48_spectrum_bytes(const ntt48_plan &) noexcept;
 void ntt48_forward(const ntt48_plan &, const void *tables, void *storage, const core::limb *b, void *work,
                    team_view team = {}) noexcept;
 void ntt48_apply(const ntt48_plan &, const void *tables, core::limb *r, const core::limb *a, const void *storage,
-                 void *work, team_view team = {}) noexcept;
+                 void *work, team_view team = {}, size_t actual_an = 0) noexcept;
 // count (1 .. ntt48_forward_max) short sides at once, b[j] into storage[j], each bit-identical to ntt48_forward's; a
 // Flat plan on a team: its ranks claim the count x np (prime, side) forwards (no idle ranks between one side's rounds of
 // primes and the next's). Work as one forward's.

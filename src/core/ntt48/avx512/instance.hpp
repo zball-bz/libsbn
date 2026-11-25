@@ -937,7 +937,7 @@ void lean_team_rank(void *ptr, unsigned w, unsigned) {
 }
 
 void execute_lean(const ntt48_plan &p, const Plan &g, const Tables &t, const layout &l, uint8_t *base, core::limb *r,
-                  const core::limb *a, const core::limb *y, size_t bn, frame &worker, team_view team) {
+                  const core::limb *a, size_t an, const core::limb *y, size_t bn, frame &worker, team_view team) {
     uint8_t *pool = base + l.pool_at;
     auto *tail = reinterpret_cast<uint64_t *>(base + l.tail_at);
     auto *spill = l.spill ? reinterpret_cast<uint64_t (*)[8]>(base + l.spill_at) : nullptr;
@@ -977,7 +977,7 @@ void execute_lean(const ntt48_plan &p, const Plan &g, const Tables &t, const lay
             s.view = team_part(team, 0, width);
             s.spans = base + l.worker_at;
             s.span = l.per_worker;
-            s.rows[0] = StreamRows{rows_ctx(q0, q1, true), transpose_shape(g, p.an)};
+            s.rows[0] = StreamRows{rows_ctx(q0, q1, true), transpose_shape(g, an)};
             s.rows[0].shape.a = a;
             s.rows[1] = StreamRows{rows_ctx(q0, q1, false), transpose_shape(g, bn)};
             s.rows[1].shape.a = y;
@@ -997,7 +997,7 @@ void execute_lean(const ntt48_plan &p, const Plan &g, const Tables &t, const lay
         }
         for (int side = 0; side < 2; ++side) {
             Ctx x = rows_ctx(q0, q1, side == 0);
-            XposeCtx xs = transpose_shape(g, side == 0 ? p.an : bn);
+            XposeCtx xs = transpose_shape(g, side == 0 ? an : bn);
             xs.a = side == 0 ? a : y;
             if (p.streamed) {
                 StreamRows call{x, xs};
@@ -1022,10 +1022,12 @@ void execute_lean(const ntt48_plan &p, const Plan &g, const Tables &t, const lay
 }
 
 void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core::limb *a, const core::limb *b, void *work,
-             team_view team, const void *cached) {
+             team_view team, const void *cached, size_t actual_an = 0) {
     NTT48_STAMP(63, 0);
     Plan g{};
     SBN4_INVARIANT(geometry(p, g), "ntt48 plan geometry replay");
+    const size_t an = actual_an ? actual_an : p.an;
+    SBN4_INVARIANT(an <= p.an && (!p.square || an == p.an), "ntt48: actual_an within plan.an");
     const auto &t = *static_cast<const Tables *>(tables);
     const layout l = work_layout(p, g);
     auto *base = static_cast<uint8_t *>(work);
@@ -1037,7 +1039,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
     std::memset(tail, 0, l.tail);
     if (journal) std::memset(journal, 0, l.journal);
     uint8_t *a_planes[PN], *b_planes[PN], *spares[PN]{};
-    const size_t bn = p.square ? p.an : p.bn;
+    const size_t bn = p.square ? an : p.bn;
     const core::limb *y = p.square ? a : b;
 
     if (p.flat && p.middle) {
@@ -1047,7 +1049,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         for (unsigned k = 0; k < PN; ++k) b_planes[k] = pool + k * l.plane_pitch;
         FlatCtx c{};
         c.pl = &g; c.primes = t.primes; c.constants = t.flat;
-        c.a[0] = b; c.an[0] = p.bn; c.b[0] = a; c.bn[0] = p.an;
+        c.a[0] = b; c.an[0] = p.bn; c.b[0] = a; c.bn[0] = an;
         c.lead_b = p.lead; c.total_b = size_t(p.lead) + p.an + p.top;
         for (unsigned term = 0; term < 2; ++term) { c.k[term] = t.k[term]; c.rec[term] = t.kr[term]; }
         for (unsigned k = 0; k < PN; ++k) c.output[k] = b_planes[k];
@@ -1062,7 +1064,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
             c.bslot = (g.natv_a + 3) & ~size_t(3);
             const bool stream = size_t(PN) * (c.bslot + g.natv_y) * 48 >= flat_stream_plane_bytes;
             if (!cached) flat_decode_all(b_planes, 0, b, p.bn, t.flat->a, g, stream);
-            flat_decode_all(b_planes, c.bslot, a, p.an, t.flat->b, g, stream, p.lead, c.total_b);
+            flat_decode_all(b_planes, c.bslot, a, an, t.flat->b, g, stream, p.lead, c.total_b);
         }
         auto fn = t.scaled ? flat_product_fn<2, true> : flat_product_fn<2, false>;
         auto *window = reinterpret_cast<uint64_t *>(base + l.window_at);
@@ -1086,7 +1088,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         e.map = &map;
         const int tasks = emit_tasks(map, g, e.nch, 1);
         if (const unsigned fw = sbn4::algo::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1); fw > 1) {
-            if (fw >= 2 * PN && g.M2 > CR_BLK_MIN && !cached && !c.decoded && (g.full || g.lbv > g.M2 / 2)) {
+            if (fw >= 2 * PN && g.M2 > CR_BLK_MIN && (!cached || g.M2 >= 32768) && !c.decoded && (g.full || g.lbv > g.M2 / 2)) {
                 DualFlatTeamRun s{};
                 s.view = team_part(team, 0, fw);
                 s.spans = base + l.worker_at;
@@ -1134,13 +1136,13 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         for (unsigned k = 0; k < PN; ++k) b_planes[k] = pool + k * l.plane_pitch;
         FlatCtx c{};
         c.pl = &g; c.primes = t.primes; c.constants = t.flat;
-        c.a[0] = a; c.an[0] = p.an; c.b[0] = y; c.bn[0] = bn;
+        c.a[0] = a; c.an[0] = an; c.b[0] = y; c.bn[0] = bn;
         if (cached) {   // b's stored spectrum (middle_forward: the a slot's decode and forward, packed); a in the b slot
             const uint8_t *planes = middle_planes(cached);
             for (unsigned k = 0; k < PN; ++k)
                 c.cached[0][k] = reinterpret_cast<const V *>(planes + k * middle_spectrum_plane(g));
             c.packed_cache[0] = true;
-            c.a[0] = nullptr; c.an[0] = p.bn; c.b[0] = a; c.bn[0] = p.an;
+            c.a[0] = nullptr; c.an[0] = p.bn; c.b[0] = a; c.bn[0] = an;
         }
         for (unsigned term = 0; term < 2; ++term) { c.k[term] = t.k[term]; c.rec[term] = t.kr[term]; }
         for (unsigned k = 0; k < PN; ++k) c.output[k] = b_planes[k];
@@ -1148,11 +1150,11 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
             c.decoded = true;
             if (cached) {   // a alone, in the a slot's room (natv_a vectors), decoded as the b slot's
                 c.bslot = 0;
-                flat_decode_all(b_planes, 0, a, p.an, t.flat->b, g, size_t(PN) * g.natv_a * 48 >= flat_stream_plane_bytes);
+                flat_decode_all(b_planes, 0, a, an, t.flat->b, g, size_t(PN) * g.natv_a * 48 >= flat_stream_plane_bytes);
             } else {
                 c.bslot = (g.natv_a + 3) & ~size_t(3);
                 const bool stream = size_t(PN) * (c.bslot + (p.square ? 0 : g.natv_y)) * 48 >= flat_stream_plane_bytes;
-                flat_decode_all(b_planes, 0, a, p.an, t.flat->a, g, stream);
+                flat_decode_all(b_planes, 0, a, an, t.flat->a, g, stream);
                 if (!p.square) flat_decode_all(b_planes, c.bslot, y, bn, t.flat->b, g, stream);
             }
         }
@@ -1166,7 +1168,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
             for (unsigned k = 0; k < PN; ++k) e.plane[k] = b_planes[k];
             EmitMap map;
             e.map = &map;
-            if (fw >= 2 * PN && g.M2 > CR_BLK_MIN && !cached && !c.decoded && (g.full || g.lbv > g.M2 / 2)) {
+            if (fw >= 2 * PN && g.M2 > CR_BLK_MIN && (!cached || g.M2 >= 16384) && !c.decoded && (g.full || g.lbv > g.M2 / 2)) {
                 DualFlatTeamRun s{};
                 s.view = team_part(team, 0, fw);
                 s.spans = base + l.worker_at;
@@ -1248,7 +1250,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         c.codec_mode = p.codec_mode; c.pl = &g; c.PS = t.primes; c.gates = gates; c.smalltw = 1;
         c.hbs = g.bstride; c.obs = g.bstride_o; c.rpf = 4; c.ipf = 2; c.tpf = 2;
         c.nts = g.plane_bytes >= (size_t(1) << 20); c.prm = p.fused; c.rms = padded_row_stride(g.lbw * SLOT, 1);
-        c.frontier[0] = cached != nullptr;
+        c.frontier[0] = cached != nullptr && !p.rows_stored;
         for (unsigned term = 0; term < 2; ++term) { c.leaf_k[term] = t.k[term]; c.leaf_rec[term] = t.kr[term]; }
         const unsigned width = sbn4::algo::min<unsigned>(p.width > 1 ? p.width : 1, team.t ? team.width : 1);
         if (width > 1) {   // the product's team rows' store policy (NT across CCDs, cached up to 2 MiB / 1 MiB planes)
@@ -1263,7 +1265,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         xs.a = b;
         // the long side a: transposed inverse rows, reversed
         for (unsigned k = 0; k < PN; ++k) c.fp[k] = b_planes[k];
-        c.dsc = nullptr; c.reversed = 1; c.Zv = g.Zv; c.a = a; c.an = p.an; c.lead = p.lead; c.xp = nullptr;
+        c.dsc = nullptr; c.reversed = 1; c.Zv = g.Zv; c.a = a; c.an = an; c.lead = p.lead; c.xp = nullptr;
         auto *window = reinterpret_cast<uint64_t *>(base + l.window_at);
         const size_t len = p.an - p.bn + 1, s0 = 64 * (p.bn - 1 + p.lead) - size_t(g.T) * g.t0, w0 = s0 / 64;
         const bool direct = s0 % 64 == 0;
@@ -1366,7 +1368,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         return;
     }
     if (p.lean) {
-        execute_lean(p, g, t, l, base, r, a, y, bn, worker, team);
+        execute_lean(p, g, t, l, base, r, a, an, y, bn, worker, team);
         return;
     }
     for (unsigned k = 0; k < PN; ++k) {
@@ -1393,14 +1395,14 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
         s.span = l.per_worker;
         c.dsc = t.scale_a; c.reversed = 0; c.Zv = g.Zv;
         for (unsigned k = 0; k < PN; ++k) c.fp[k] = a_planes[k];
-        s.rows[0] = StreamRows{c, transpose_shape(g, p.an)};
+        s.rows[0] = StreamRows{c, transpose_shape(g, an)};
         s.rows[0].shape.a = a;
         s.operands = 1;
         if (cached) {   // b's stored spectrum (rows and columns) in the A planes: a's rows into the y planes alone
             for (unsigned k = 0; k < PN; ++k) a_planes[k] = const_cast<uint8_t *>(bailey_planes(cached, l)) + k * l.plane_pitch;
             c.dsc = nullptr;
             for (unsigned k = 0; k < PN; ++k) c.fp[k] = b_planes[k];
-            s.rows[0] = StreamRows{c, transpose_shape(g, p.an)};
+            s.rows[0] = StreamRows{c, transpose_shape(g, an)};
             s.rows[0].shape.a = a;
             c.frontier[0] = !p.rows_stored;   // rows alone: the tile transforms A's columns
         } else if (!p.square) {
@@ -1483,10 +1485,10 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
     };
     if (cached) {   // b's stored spectrum (rows and columns) in the A planes: a's rows into the y planes, the tile skips A's
         for (unsigned k = 0; k < PN; ++k) a_planes[k] = const_cast<uint8_t *>(bailey_planes(cached, l)) + k * l.plane_pitch;
-        rows(a, p.an, b_planes, nullptr);
+        rows(a, an, b_planes, nullptr);
         c.frontier[0] = !p.rows_stored;   // rows alone: the tile transforms A's columns
     } else {
-        rows(a, p.an, a_planes, t.scale_a);
+        rows(a, an, a_planes, t.scale_a);
         if (!p.square) rows(y, bn, b_planes, nullptr);
     }
     for (unsigned k = 0; k < PN; ++k) { c.hp[k] = a_planes[k]; c.fp[k] = b_planes[k]; c.op[k] = nullptr; }
@@ -1534,7 +1536,7 @@ void execute(const ntt48_plan &p, const void *tables, core::limb *r, const core:
 // series merges' shared operands): b's rows and columns in the A planes, as a middle plan's short side (a plan that
 // borrows its output for the transpose has no room for the forward's: not storable).
 bool storable(const ntt48_plan &p) {
-    return p.middle || (p.flat && !p.square && (!p.ring || p.mac)) ||
+    return p.middle || (p.flat && !p.square) ||
            (!p.flat && !p.square && (!p.ring || p.mac) && !p.lean && (p.streamed || !p.borrow_output));   // (lean: none)
 }
 

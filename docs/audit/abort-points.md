@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 327，precondition 351，trap 10，124 个文件。
+合计：invariant 328，precondition 360，trap 10，124 个文件。
 
 ## src/api/fp.hpp
 
@@ -205,6 +205,7 @@
 - invariant: ntt48 stored spectra: 1 .. ntt48_forward_max sides (×2)
 - invariant: ntt48 stored spectrum: a linear Flat product
 - invariant: ntt48 stored spectrum: a middle plan or a linear Flat product
+- invariant: ntt48: actual_an within plan.an
 - invariant: streamed E1 whole-line row unit
 
 ## src/core/ntt48/avx512/rows.hpp
@@ -731,6 +732,7 @@
 - precondition: mulmid operands an >= bn >= 1 (×3)
 - precondition: mulmid: a spare for a plan quoted with one
 - precondition: mulmid_execute: r overlaps neither operand
+- precondition: mulmid_fresh actual_an: spare holds padded operand
 - precondition: the exec's team holds the plan's width
 - precondition: the frame holds the plan's quote
 
@@ -741,8 +743,9 @@
 ## src/plan/ntt48.cpp
 
 - precondition: ntt48 output limb aligned
-- precondition: ntt48 stored rows: a linear Bailey product (×3)
+- precondition: ntt48 stored rows: a Bailey plan (×3)
 - precondition: ntt48 stored spectrum: a middle plan, a linear Bailey product, or a linear Flat product into 64-byte aligned r
+- precondition: ntt48: actual_an within plan.an (×2)
 - precondition: ntt48_forward_mac2: a two-term plan, r0/r1 64-byte aligned
 - precondition: ntt48_forward_mac: 1 .. ntt48_forward_max sides, the dot's among them
 - precondition: ntt48_forward_mac: a two-term plan, r 64-byte aligned
@@ -816,6 +819,7 @@
 - precondition: residue_of: a split ring is an NTT48 one
 - precondition: residue_of: a split ring's W holds its low limbs, u fits its ring
 - precondition: residue_of: a square plan's u is v
+- precondition: residue_prepare: stored NTT48 ring
 - precondition: residue_ring: a square of un = vn limbs
 
 ## src/plan/slot.cpp
@@ -826,8 +830,13 @@
 
 ## src/plan/spectrum.cpp
 
+- precondition: ntt48 stored spectrum: its linear product
 - precondition: ntt48 stored spectrum: its middle product
 - precondition: ntt48 stored spectrum: the plan's short side
+- precondition: pq16 spectrum_apply linear: full operand
+- precondition: pq16 spectrum_apply middle fold: full operand
+- precondition: pq16 spectrum_apply ring: full operand
+- precondition: spectrum_apply: actual_an within an
 - precondition: spectrum_dot: a PQ16 plan, r within its ring
 - precondition: spectrum_dot_rows: a PQ16 plan, r within its ring, a 2 x 2 matrix's rows
 - precondition: spectrum_dot_rows_pointwise: a PQ16 plan
