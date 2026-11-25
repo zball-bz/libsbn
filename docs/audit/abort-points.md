@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 317，precondition 350，trap 10，124 个文件。
+合计：invariant 318，precondition 350，trap 10，124 个文件。
 
 ## src/api/fp.hpp
 
@@ -672,6 +672,7 @@
 - invariant: gcd: the larger minus the smaller
 - invariant: gcd: the pieces' sums within the pair's
 - invariant: gcd: the recursion's depth
+- invariant: gcd: two-window slice within bounds
 
 ## src/plan/gcd_ext.inc
 

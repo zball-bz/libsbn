@@ -242,6 +242,13 @@ struct engine {
         return take_bytes(p.table_bytes, 128) + 4 * take_bytes(p.spectrum_bytes) + 2 * limbs_bytes(p.ring) +
                limbs_bytes(m) + sbn4::algo::max(spectrum_dot_bytes(p, true), take_bytes(p.forward_bytes));
     }
+    uint64_t apply_two_win_bytes(const spectrum_plan &p, size_t m) const noexcept {
+        if (team_dot(p))
+            return take_bytes(p.table_bytes, 128) + 8 * take_bytes(p.spectrum_bytes) + 4 * limbs_bytes(p.ring) +
+                   2 * limbs_bytes(m) + tails_bytes(p);
+        return take_bytes(p.table_bytes, 128) + 6 * take_bytes(p.spectrum_bytes) + 4 * limbs_bytes(p.ring) +
+               limbs_bytes(m) + sbn4::algo::max(spectrum_dot_bytes(p, true), take_bytes(p.forward_bytes));
+    }
     // The application's ring dot: a ring of at least min_ring limbs for the pair of n limbs (folded) by m.
     bool apply_plan(size_t min_ring, size_t n, size_t m, spectrum_plan &p) const noexcept {
         return spec_memo.get(2, min_ring, n, m, p,
@@ -995,8 +1002,45 @@ struct engine {
             return success;
         }
         const size_t n2 = (3 * n) / 4 + 1;
-        size_t nn = reduce(a, b, n, n / 2, M, k, obs);
-        if (nn) n = nn, success = true;
+        size_t nn = 0;
+        if (lv[k].apply && n >= reduce_min && n >= 2048) {
+            const size_t p1 = n / 2;
+            bool top_ok = false;
+            {
+                frame_scope scope_top(e.stack);
+                const size_t c = n - p1;
+                limb *A = e.stack.take<limb>(c + 1), *B = e.stack.take<limb>(c + 1);
+                exec_copy(e, A, a + p1, c);
+                exec_copy(e, B, b + p1, c);
+                A[c] = B[c] = 0;
+                top_ok = appr(A, B, c, M, k + 1, obs);
+            }
+            if (top_ok) {
+                {
+                    frame_scope scope_m1(e.stack);
+                    matrix M1 = new_matrix(e, matrix_limbs(lv[k + 1].n));
+                    limb *A2 = nullptr, *B2 = nullptr;
+                    size_t W = 0, nn_ex = 0, p2 = 0, d = 0;
+                    bool win_ok = false;
+                    {
+                        frame_scope scope_w(e.stack);
+                        if (apply_two_win(M, a, b, n, s, n2, k, A2, B2, W, nn_ex, p2, d)) {
+                            if (appr(A2 + d, B2 + d, nn_ex - p2, M1, k + 1, obs)) win_ok = true;
+                        }
+                    }
+                    if (win_ok) {
+                        if (!mul_dot(M, M1, lv[k].mul.dot) && !mul_mac(M, M1, lv[k].mul.dot)) mul(M, M1, lv[k].mul);
+                        return true;
+                    }
+                }
+                nn = apply(M, a, b, n, k);
+                n = nn;
+                success = true;
+            }
+        } else {
+            nn = reduce(a, b, n, n / 2, M, k, obs);
+            if (nn) n = nn, success = true;
+        }
         while (n > n2 && 2 * n - 2 * s - 1 > lv[k + 1].n) {   // as hgcd's: the second half absorbs the rest
             nn = step(n, a, b, s, M, k, obs);
             if (!nn) return success;
@@ -1026,7 +1070,7 @@ struct engine {
     // the ring with the complements u01' = B^m - 1 - u01, u10' (m = M.n): alpha = u11 a + u01' b - b (B^m - 1),
     // beta = u00 b + u10' a - a (B^m - 1), the last terms a rotation by m and an addition. The ring of the actual nn
     // where its bytes fit the level's room, else the room's (the node's worst, nn <= n).
-    size_t apply(const matrix &M, limb *a, limb *b, size_t n, unsigned k) const noexcept {
+    static size_t applied_bound(const matrix &M, const limb *a, const limb *b, size_t n) noexcept {
         const size_t m = M.n, an = norm(a, n), bn = norm(b, n);
         size_t un = SIZE_MAX, vn = SIZE_MAX;
         auto bound = [&](size_t &x, unsigned i, unsigned j) {
@@ -1034,7 +1078,135 @@ struct engine {
             if (l) x = sbn4::algo::min(x, (v >= l ? v - l : 0) + 1);
         };
         bound(un, 0, 0), bound(un, 1, 0), bound(vn, 0, 1), bound(vn, 1, 1);
-        size_t nn = sbn4::algo::min(sbn4::algo::max(un, vn), n);
+        return sbn4::algo::min(sbn4::algo::max(un, vn), n);
+    }
+
+    // dst <- (dst + v - v B^m) mod (B^c - 1) and canonicalize all-ones to 0.
+    static void ring_corr(limb *dst, const limb *v, size_t l, size_t c, size_t m) noexcept {
+        limb cy = l ? core::add_n(dst, dst, v, l) : 0;
+        if (cy && c > l) cy = core::add_1(dst + l, c - l, cy);
+        while (cy) cy = core::add_1(dst, c, cy);
+        const size_t rot = m % c, h = sbn4::algo::min(l, c - rot);
+        auto sub_rot = [&](size_t off, const limb *src, size_t sn) {
+            if (!sn) return;
+            limb bw = core::sub_n(dst + off, dst + off, src, sn);
+            if (bw && c - off > sn) bw = core::sub_1(dst + off + sn, c - off - sn, bw);
+            while (bw) bw = core::sub_1(dst, c, bw);
+        };
+        sub_rot(rot, v, h);
+        sub_rot(0, v + h, l - h);
+        if (sbn4::algo::all_of(dst, dst + c, [](limb w) { return w == ~limb(0); })) std::memset(dst, 0, c * sizeof(limb));
+    }
+
+    // 2-window cyclic middle-product application for appr(): leaves (a, b) intact and computes exact reduced slice
+    // alpha[p2 .. nn_ex), beta[p2 .. nn_ex) needed by appr()'s second half on a half-size PQ16 ring.
+    bool apply_two_win(const matrix &M, const limb *a, const limb *b, size_t n, size_t s, size_t n2, unsigned k,
+                       limb *&A2_out, limb *&B2_out, size_t &W_out, size_t &nn_ex, size_t &p2_out,
+                       size_t &d_out) const noexcept {
+        const size_t m = M.n, nn = applied_bound(M, a, b, n);
+        if (nn <= s + 2 || (nn > n2 && 2 * nn - 2 * s - 1 > lv[k + 1].n) || 2 * s + 1 < nn) return false;
+        const size_t p0 = 2 * s - nn + 1;
+        if (p0 < 2 || nn < p0 + 64) return false;
+        const size_t W = nn - p0, mid = p0 + W / 2, w0 = mid - p0, w1 = nn - mid;
+        const size_t L0 = p0 > m + 2 ? p0 - m - 2 : 0, l0 = mid - L0;
+        const size_t L1 = mid > m + 2 ? mid - m - 2 : 0, l1 = nn - L1;
+        const size_t lmax = sbn4::algo::max(l0, l1);
+        const size_t min_ring = sbn4::algo::max({lmax, w0 + m + 2, w1 + m + 2, m + 1});
+        spectrum_plan q{};
+        if (!apply_plan(min_ring, lmax, m, q)) return false;
+        if (!lv[k].apply48) {
+            spectrum_plan q_std{};
+            if (!apply_plan(nn + 1, n, m, q_std)) return false;
+            const bool benefit = team_dot(q) ? (q.ring < q_std.ring) : (uint64_t(q.ring) * 10 <= uint64_t(q_std.ring) * 6);
+            if (!benefit) return false;
+        } else if (apply_two_win_bytes(q, m) > lv[k].apply) {
+            return false;
+        }
+        const uint64_t need_room =
+            2 * limbs_bytes(W) + sbn4::algo::max(apply_two_win_bytes(q, m) + 256, lv[k + 1].appr) + 512;
+        if (need_room > e.stack.room(64)) return false;
+        const size_t c = q.ring, g0 = p0 - L0 - 1, g1 = mid - L1 - 1;
+        limb *A2 = e.stack.take<limb>(W), *B2 = e.stack.take<limb>(W);
+        {
+            frame_scope scope_dot(e.stack);
+            const void *tables = spectrum_tables(q, e.stack);
+            void *s0 = e.stack.take(q.spectrum_bytes, 64), *s1 = e.stack.take(q.spectrum_bytes, 64);
+            void *sa0 = e.stack.take(q.spectrum_bytes, 64), *sb0 = e.stack.take(q.spectrum_bytes, 64);
+            void *sa1 = e.stack.take(q.spectrum_bytes, 64), *sb1 = e.stack.take(q.spectrum_bytes, 64);
+            limb *X0 = e.stack.take<limb>(c), *X1 = e.stack.take<limb>(c);
+            limb *Y0 = e.stack.take<limb>(c), *Y1 = e.stack.take<limb>(c);
+            limb *t0 = e.stack.take<limb>(m);
+            const size_t terms = sbn4::algo::min(lmax, m);
+            if (team_dot(q)) {
+                void *s2 = e.stack.take(q.spectrum_bytes, 64), *s3 = e.stack.take(q.spectrum_bytes, 64);
+                limb *t1 = e.stack.take<limb>(m);
+                dot_tasks j;
+                j.p = &q, j.tables = tables, j.nf = 8, j.nr = 2, j.cols = 2, j.nt = 4;
+                void *const sp[8] = {sa0, sb0, sa1, sb1, s0, s1, s2, s3};
+                const limb *const src[8] = {a + L0, b + L0, a + L1, b + L1, M.u[1][1], M.u[0][1], M.u[1][0], M.u[0][0]};
+                const size_t sn[8] = {l0, l0, l1, l1, m, m, m, m};
+                for (unsigned i = 0; i < 8; ++i) j.spec[i] = sp[i], j.src[i] = src[i], j.srcn[i] = sn[i];
+                j.comp[5] = t0, j.comp[6] = t1;
+                j.a[0][0] = s0, j.a[0][1] = s1, j.a[1][0] = s2, j.a[1][1] = s3;
+                j.b[0][0] = sa0, j.b[1][0] = sb0, j.b[0][1] = sa1, j.b[1][1] = sb1;
+                j.r[0] = X0, j.r[1] = X1, j.r[2] = Y0, j.r[3] = Y1;
+                j.ta[0] = s0, j.ta[1] = s1, j.ta[2] = s2, j.ta[3] = s3;
+                j.rn = c, j.terms = terms, j.ring = true;
+                j.scratch_bytes = spectrum_dot_tail_bytes(q);
+                j.scratch = static_cast<uint8_t *>(e.stack.take(dot_ranks() * j.scratch_bytes, 64));
+                run_tasks(j);
+            } else {
+                spectrum_forward(q, tables, e, sa0, a + L0, l0);
+                spectrum_forward(q, tables, e, sb0, b + L0, l0);
+                spectrum_forward(q, tables, e, sa1, a + L1, l1);
+                spectrum_forward(q, tables, e, sb1, b + L1, l1);
+                spectrum_forward(q, tables, e, s0, M.u[1][1], m);
+                for (size_t i = 0; i < m; ++i) t0[i] = ~M.u[0][1][i];
+                spectrum_forward(q, tables, e, s1, t0, m);
+                spectrum_dot(q, tables, e, X0, c, s0, sa0, s1, sb0, terms, false, true);
+                spectrum_dot(q, tables, e, X1, c, s0, sa1, s1, sb1, terms, true, true);
+                spectrum_forward(q, tables, e, s1, M.u[0][0], m);
+                for (size_t i = 0; i < m; ++i) t0[i] = ~M.u[1][0][i];
+                spectrum_forward(q, tables, e, s0, t0, m);
+                spectrum_dot(q, tables, e, Y0, c, s0, sa0, s1, sb0, terms, false, true);
+                spectrum_dot(q, tables, e, Y1, c, s0, sa1, s1, sb1, terms, true, true);
+            }
+            if (team_dot(q) && c >= 512 && e.team.t && rule.threads >= 2 && e.team.width >= 2) {
+                const unsigned w = sbn4::algo::min(4u, sbn4::algo::min(rule.threads, e.team.width));
+                struct corr_ctx {
+                    limb *dst[4];
+                    const limb *src[4];
+                    size_t len[4], c, m;
+                } ctx{{X0, X1, Y0, Y1}, {b + L0, b + L1, a + L0, a + L1}, {l0, l1, l0, l1}, c, m};
+                team_run(team_part(e.team, 0, w), [](void *p, unsigned r, unsigned width) {
+                    const auto &x = *static_cast<const corr_ctx *>(p);
+                    for (unsigned idx = r; idx < 4; idx += width) ring_corr(x.dst[idx], x.src[idx], x.len[idx], x.c, x.m);
+                }, &ctx);
+            } else {
+                ring_corr(X0, b + L0, l0, c, m);
+                ring_corr(X1, b + L1, l1, c, m);
+                ring_corr(Y0, a + L0, l0, c, m);
+                ring_corr(Y1, a + L1, l1, c, m);
+            }
+            auto guard_ok = [](limb g) { return g != 0 && g != ~limb(0); };
+            if (!guard_ok(X0[g0]) || !guard_ok(Y0[g0]) || !guard_ok(X1[g1]) || !guard_ok(Y1[g1])) return false;
+            std::memcpy(A2, X0 + (p0 - L0), w0 * sizeof(limb));
+            std::memcpy(A2 + w0, X1 + (mid - L1), w1 * sizeof(limb));
+            std::memcpy(B2, Y0 + (p0 - L0), w0 * sizeof(limb));
+            std::memcpy(B2 + w0, Y1 + (mid - L1), w1 * sizeof(limb));
+        }
+        size_t d = 0;
+        while (d < W && !(A2[W - 1 - d] | B2[W - 1 - d])) ++d;
+        const size_t nx = nn - d;
+        if (nx <= s + 2) return false;
+        A2_out = A2, B2_out = B2, W_out = W, nn_ex = nx, p2_out = p0 + d, d_out = d;
+        SBN4_INVARIANT(nx - (p0 + d) == W - 2 * d && (A2[W - 1 - d] | B2[W - 1 - d]),
+                       "gcd: two-window slice within bounds");
+        return true;
+    }
+
+    size_t apply(const matrix &M, limb *a, limb *b, size_t n, unsigned k) const noexcept {
+        const size_t m = M.n, nn = applied_bound(M, a, b, n);
         if (lv[k].apply48) return apply_mac(M, a, b, n, k, nn);
         spectrum_plan q{};
         if (!apply_plan(nn + 1, n, m, q) || apply_bytes(q, m) > lv[k].apply) {
@@ -1054,7 +1226,6 @@ struct engine {
             limb *t2 = e.stack.take<limb>(m);
             dot_tasks j;
             j.p = &q, j.tables = tables, j.nf = 6, j.nr = 2, j.cols = 1, j.nt = 2;
-            j.fused_tail = q.nfull <= 2048;
             j.fused_tail = q.nfull <= 2048;
             void *const sp[6] = {sa, sb, s0, s1, s2, s3};
             const limb *const src[6] = {a, b, M.u[1][1], M.u[0][1], M.u[1][0], M.u[0][0]};
@@ -1094,24 +1265,8 @@ struct engine {
             } ctx{tv, X, Y, a, b, la, lb, c, m, nn};
             team_run(tv, [](void *p, unsigned r, unsigned) {
                 const auto &x = *static_cast<const ctx_t *>(p);
-                auto corr = [&](limb *dst, const limb *v, size_t l) {
-                    limb cy = l ? core::add_n(dst, dst, v, l) : 0;
-                    if (cy && x.c > l) cy = core::add_1(dst + l, x.c - l, cy);
-                    while (cy) cy = core::add_1(dst, x.c, cy);
-                    const size_t rot = x.m % x.c, h = sbn4::algo::min(l, x.c - rot);
-                    auto sub_rot = [&](size_t off, const limb *src, size_t sn) {
-                        if (!sn) return;
-                        limb bw = core::sub_n(dst + off, dst + off, src, sn);
-                        if (bw && x.c - off > sn) bw = core::sub_1(dst + off + sn, x.c - off - sn, bw);
-                        while (bw) bw = core::sub_1(dst, x.c, bw);
-                    };
-                    sub_rot(rot, v, h);
-                    sub_rot(0, v + h, l - h);
-                    if (sbn4::algo::all_of(dst, dst + x.c, [](limb w) { return w == ~limb(0); }))
-                        std::memset(dst, 0, x.c * sizeof(limb));
-                };
-                if (r == 0) corr(x.X, x.b, x.lb);
-                else corr(x.Y, x.a, x.la);
+                if (r == 0) ring_corr(x.X, x.b, x.lb, x.c, x.m);
+                else ring_corr(x.Y, x.a, x.la, x.c, x.m);
                 team_barrier(x.tv, r);
                 SBN4_INVARIANT(x.nn < x.c && norm(r == 0 ? x.X : x.Y, x.c) <= x.nn,
                                "gcd: an applied pair within its bound");

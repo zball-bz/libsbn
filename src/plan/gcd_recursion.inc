@@ -239,7 +239,7 @@ struct leaf_ring {
 // The dots' plans by shape (contract 05 "一次规划": the recursion meets the same shapes at every visit of a level; each
 // distinct plan is queried once a call): a small table, the oldest entry replaced past its size.
 template <class P> struct plan_memo {
-    static constexpr unsigned size = 32;
+    static constexpr unsigned size = 64;
     struct entry {
         size_t a, b, c;
         uint8_t kind;
