@@ -54,10 +54,10 @@ struct matrix {
     size_t n, cap;
 };
 
-matrix new_matrix(frame &f, size_t cap) noexcept {
+matrix new_matrix(const exec &e, size_t cap) noexcept {
     matrix M;
-    limb *p = f.take<limb>(4 * cap);
-    std::memset(p, 0, 4 * cap * sizeof(limb));
+    limb *p = e.stack.take<limb>(4 * cap);
+    exec_zero(e, p, 4 * cap);
     M.u[0][0] = p, M.u[0][1] = p + cap, M.u[1][0] = p + 2 * cap, M.u[1][1] = p + 3 * cap;
     M.u[0][0][0] = M.u[1][1][0] = 1;
     M.n = 1, M.cap = cap;
@@ -173,6 +173,7 @@ struct dot_tasks {
     void *ta[4]{};
     size_t rn = 0, terms = 0;
     bool ring = false;
+    bool fused_tail = false;   // small cols==1 dots: skip second barrier & run fused spectrum_dot on ranks 0..nr-1
     uint8_t *scratch = nullptr;   // scratch_bytes per rank
     size_t scratch_bytes = 0;
 };
@@ -190,6 +191,14 @@ void dot_tasks_run(void *ctx, unsigned rank, unsigned width) {
         spectrum_forward(*j.p, j.tables, alone, j.spec[i], x, j.srcn[i]);
     }
     team_barrier(j.v, rank);
+    if (j.fused_tail && j.cols == 1) {
+        frame f(j.scratch + size_t(rank) * j.scratch_bytes, j.scratch_bytes);
+        const exec own{f};
+        for (unsigned i = rank; i < j.nr; i += width)
+            spectrum_dot(*j.p, j.tables, own, j.r[i], j.rn, j.a[i][0], j.b[0][0], j.a[i][1], j.b[1][0], j.terms, true,
+                         j.ring);
+        return;
+    }
     spectrum_dot_rows_pointwise(*j.p, j.tables, j.a, j.b, j.nr, j.cols, rank, width);   // every rank its frequencies
     team_barrier(j.v, rank);
     frame f(j.scratch + size_t(rank) * j.scratch_bytes, j.scratch_bytes);
@@ -205,20 +214,25 @@ void dot_tasks_run(void *ctx, unsigned rank, unsigned width) {
 struct matrix;
 struct leaf_ring {
     static constexpr unsigned cap = 64;
-    alignas(64) std::atomic<uint64_t> head{0};   // pushed (the caller)
+    struct alignas(64) slot {
+        word_matrix H;
+        std::atomic<uint64_t> seq{0};
+    };
+    alignas(64) uint64_t produced{0};            // caller-owned cursor (no atomic RFO on push)
     alignas(64) std::atomic<uint64_t> tail{0};   // composed (the second rank)
     alignas(64) std::atomic<uint32_t> stop{0};
-    alignas(64) word_matrix rec[cap];
+    slot slots[cap];
     matrix *M = nullptr;
     void push(const word_matrix &H) noexcept {
-        const uint64_t h = head.load(std::memory_order_relaxed);
+        const uint64_t h = produced;
         while (h - tail.load(std::memory_order_acquire) >= cap) machine::pause();
-        rec[h % cap] = H;
-        head.store(h + 1, std::memory_order_release);
+        slot &s = slots[h % cap];
+        s.H = H;
+        s.seq.store(h + 1, std::memory_order_release);
+        produced = h + 1;
     }
     void drain() const noexcept {
-        const uint64_t h = head.load(std::memory_order_relaxed);
-        while (tail.load(std::memory_order_acquire) != h) machine::pause();
+        while (tail.load(std::memory_order_acquire) != produced) machine::pause();
     }
 };
 

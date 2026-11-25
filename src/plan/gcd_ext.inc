@@ -370,6 +370,7 @@ void column_update(const engine &E, row &v, const history::entry &m, const slot 
                         void *s2 = E.e.stack.take(q.spectrum_bytes, 64), *s3 = E.e.stack.take(q.spectrum_bytes, 64);
                         dot_tasks j;
                         j.p = &q, j.tables = tables, j.nf = 6, j.nr = 2, j.cols = 1, j.nt = 2;
+                        j.fused_tail = q.nfull <= 2048;
                         void *const sp[6] = {sa, sb, s0, s1, s2, s3};
                         const limb *const src[6] = {v.X, v.Y, m.u[1][1], m.u[1][0], m.u[0][1], m.u[0][0]};
                         for (unsigned i = 0; i < 6; ++i) j.spec[i] = sp[i], j.src[i] = src[i], j.srcn[i] = i < 2 ? vn : mn;
@@ -418,6 +419,39 @@ void column_update(const engine &E, row &v, const history::entry &m, const slot 
                     return;
                 }
             }
+        }
+    }
+    if (E.rule.threads >= 2 && E.e.team.t && E.e.team.width >= 2 && sbn4::algo::min(v.xn, v.yn) > 0 &&
+        sbn4::algo::min(vn, mn) >= 24 && sbn4::algo::max(vn, mn) <= 768) {
+        const size_t stride = (k + 7) & ~size_t(7);
+        if (4 * limbs_bytes(stride) + 2 * limbs_bytes(k + 1) <= E.e.stack.room(64)) {
+            frame_scope scope(E.e.stack);
+            limb *t = E.e.stack.take<limb>(4 * stride);
+            struct job {
+                limb *out;
+                const limb *z[2], *u[4];
+                size_t zn[2], mn, stride;
+            } j{t, {v.X, v.Y}, {m.u[1][1], m.u[1][0], m.u[0][1], m.u[0][0]}, {v.xn, v.yn}, mn, stride};
+            const unsigned w = sbn4::algo::min(4u, sbn4::algo::min(E.rule.threads, E.e.team.width));
+            team_run(team_part(E.e.team, 0, w), [](void *p, unsigned r, unsigned width) {
+                const auto &jb = *static_cast<const job *>(p);
+                for (unsigned idx = r; idx < 4; idx += width)
+                    core::mul_u52(jb.out + size_t(idx) * jb.stride, jb.z[idx & 1], jb.zn[idx & 1], jb.u[idx], jb.mn);
+            }, &j);
+            auto combine = [&](limb *dst, size_t off0, size_t off1) {
+                const size_t l0 = v.xn + mn, l1 = v.yn + mn;
+                limb *p0 = t + off0 * stride, *p1 = t + off1 * stride;
+                if (l0 < k) std::memset(p0 + l0, 0, (k - l0) * sizeof(limb));
+                if (l1 < k) std::memset(p1 + l1, 0, (k - l1) * sizeof(limb));
+                dst[k] = core::add_n(dst, p0, p1, k);
+            };
+            limb *out0 = E.e.stack.take<limb>(k + 1), *out2 = E.e.stack.take<limb>(k + 1);
+            combine(out0, 0, 1);
+            combine(out2, 2, 3);
+            v.xn = norm(out0, k + 1), v.yn = norm(out2, k + 1);
+            std::memcpy(v.X, out0, v.xn * sizeof(limb));
+            std::memcpy(v.Y, out2, v.yn * sizeof(limb));
+            return;
         }
     }
     frame_scope scope(E.e.stack);
@@ -488,7 +522,7 @@ size_t gcdext_pair(const engine &E, const ext_slots &S, size_t finish, limb *gp,
         first = false;
         const unsigned k = E.outer_depth(n, pl);
         const frame::mark mark = f.save();
-        matrix M = new_matrix(f, matrix_limbs(E.lv[k + 1].n));
+        matrix M = new_matrix(E.e, matrix_limbs(E.lv[k + 1].n));
         size_t nn = E.reduce(A, B, n, pl, M, k, no_observer{});
         if (nn) {
             n = nn;
@@ -496,7 +530,7 @@ size_t gcdext_pair(const engine &E, const ext_slots &S, size_t finish, limb *gp,
             continue;
         }
         f.rewind(mark);
-        M = new_matrix(f, N + 4);
+        M = new_matrix(E.e, N + 4);
         record_hook hook{E, M, S.outer_q};
         nn = E.subdiv(A, B, n, 0, hook);
         if (!nn) {   // the GCD found: the step's quotients so far are in M

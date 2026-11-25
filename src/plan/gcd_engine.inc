@@ -119,14 +119,25 @@ struct engine {
         const uint64_t update = result_bytes(lv[k].upd) + slot_bytes(lv[k].upd);
         return sbn4::algo::max(divide_bytes(n), limbs_bytes(n + 2) + update);
     }
-    static uint64_t adjust_bytes(const slot &s) noexcept { return sbn4::algo::max(2 * result_bytes(s) + slot_bytes(s), s.dot); }
-    static uint64_t mul_bytes(const slot &s) noexcept { return sbn4::algo::max(3 * result_bytes(s) + slot_bytes(s), s.dot); }
+    static uint64_t u52_batch_bytes(const slot &s, unsigned ways) noexcept {
+        if (sbn4::algo::min(s.an, s.bn) < 24 || sbn4::algo::max(s.an, s.bn) > 768) return 0;
+        return uint64_t(ways) * limbs_bytes((s.an + s.bn + 7) & ~size_t(7));
+    }
+    uint64_t adjust_bytes(const slot &s) const noexcept {
+        const uint64_t par = rule.threads > 1 ? u52_batch_bytes(s, 4) : 0;
+        return sbn4::algo::max({2 * result_bytes(s) + slot_bytes(s), s.dot, par});
+    }
+    uint64_t mul_bytes(const slot &s) const noexcept {
+        const uint64_t par = rule.threads > 1 ? u52_batch_bytes(s, 8) : 0;
+        return sbn4::algo::max({3 * result_bytes(s) + slot_bytes(s), s.dot, par});
+    }
     // The ranks a dot's tasks take (1: the caller alone), whether a dot of p runs as tasks, their scratch.
     unsigned dot_ranks() const noexcept { return rule.threads > 1 ? sbn4::algo::min(rule.threads, gcd_team_ranks) : 1u; }
     bool team_dot(const spectrum_plan &p) const noexcept { return dot_ranks() > 1 && p.nfull >= gcd_team_dot_nfull; }
     uint64_t tails_bytes(const spectrum_plan &p) const noexcept { return limbs_bytes(1) + dot_ranks() * spectrum_dot_tail_bytes(p); }
     void run_tasks(dot_tasks &j) const noexcept {
-        j.v = team_part(e.team, 0, sbn4::algo::min(dot_ranks(), e.team.t ? e.team.width : 1u));
+        const unsigned cap = (j.fused_tail && j.cols == 1 && j.nf == 6) ? sbn4::algo::min(dot_ranks(), 6u) : dot_ranks();
+        j.v = team_part(e.team, 0, sbn4::algo::min(cap, e.team.t ? e.team.width : 1u));
         team_run(j.v, dot_tasks_run, &j);
     }
     // The composition by dots: the tables, M1's four spectra and a row's two, then a dot's scratch (the first copies);
@@ -384,6 +395,37 @@ struct engine {
         const size_t k = M.n + M1.n;
         SBN4_INVARIANT(k + 1 < M.cap, "gcd: a composed matrix within its room");
         frame_scope scope(e.stack);
+        if (rule.threads >= 2 && e.team.t && e.team.width >= 2 && sbn4::algo::min(M.n, M1.n) >= 24 &&
+            sbn4::algo::max(M.n, M1.n) <= 768) {
+            const size_t stride = (k + 7) & ~size_t(7);
+            if (8 * limbs_bytes(stride) <= e.stack.room(64)) {
+                limb *t = e.stack.take<limb>(8 * stride);
+                struct job {
+                    limb *out;
+                    const matrix *M, *M1;
+                    size_t stride;
+                } j{t, &M, &M1, stride};
+                const unsigned w = sbn4::algo::min(8u, sbn4::algo::min(rule.threads, e.team.width));
+                team_run(team_part(e.team, 0, w), [](void *p, unsigned r, unsigned width) {
+                    const auto &jb = *static_cast<const job *>(p);
+                    const size_t an = jb.M->n, bn = jb.M1->n;
+                    for (unsigned idx = r; idx < 8; idx += width) {
+                        const unsigned i = idx >> 2, c = (idx >> 1) & 1u, t_idx = idx & 1u;
+                        core::mul_u52(jb.out + size_t(idx) * jb.stride, jb.M->u[i][t_idx], an, jb.M1->u[t_idx][c], bn);
+                    }
+                }, &j);
+                for (unsigned i = 0; i < 2; ++i)
+                    for (unsigned c = 0; c < 2; ++c) {
+                        const size_t base = (4 * i + 2 * c) * stride;
+                        M.u[i][c][k] = core::add_n(M.u[i][c], t + base, t + base + stride, k);
+                    }
+                size_t n = k;
+                for (unsigned i = 0; i < 3 && n; ++i)
+                    if (!(M.u[0][0][n] | M.u[0][1][n] | M.u[1][0][n] | M.u[1][1][n])) --n;
+                M.n = n + 1;
+                return;
+            }
+        }
         const size_t room = s.an + s.bn + 1;
         limb *t0 = e.stack.take<limb>(room), *t1 = e.stack.take<limb>(room), *t2 = e.stack.take<limb>(room);
         for (unsigned i = 0; i < 2; ++i) {
@@ -503,6 +545,7 @@ struct engine {
             limb *c2 = e.stack.take<limb>(m);
             dot_tasks j;
             j.p = &q, j.tables = tables, j.nf = 6, j.nr = 2, j.cols = 1, j.nt = 2;
+            j.fused_tail = q.nfull <= 2048;
             void *const sp[6] = {sa, sb, s0, s1, s2, s3};
             const limb *const src[6] = {a, b, M.u[1][1], M.u[0][1], M.u[1][0], M.u[0][0]};
             for (unsigned t = 0; t < 6; ++t) j.spec[t] = sp[t], j.src[t] = src[t], j.srcn[t] = t < 2 ? p : m;
@@ -580,22 +623,51 @@ struct engine {
         limb ah, bh;
         if (!adjust_dot(M, n, a, b, p, s.dot, ah, bh) && !adjust_mac(M, n, a, b, p, s.dot, ah, bh)) {
             frame_scope scope(e.stack);
-            const size_t room = s.an + s.bn + 1;
-            limb *t0 = e.stack.take<limb>(room), *t1 = e.stack.take<limb>(room);
-            slot_product(e, t0, a, p, M.u[1][1], M.n, s, rule);
-            slot_product(e, t1, a, p, M.u[1][0], M.n, s, rule);
-            std::memcpy(a, t0, p * sizeof(limb));
-            ah = add(a + p, a + p, n - p, t0 + p, M.n);
-            slot_product(e, t0, b, p, M.u[0][1], M.n, s, rule);
-            limb cy = sub(a, a, n, t0, p + M.n);
-            SBN4_INVARIANT(cy <= ah, "gcd: an adjusted a stays nonnegative");
-            ah -= cy;
-            slot_product(e, t0, b, p, M.u[0][0], M.n, s, rule);
-            std::memcpy(b, t0, p * sizeof(limb));
-            bh = add(b + p, b + p, n - p, t0 + p, M.n);
-            cy = sub(b, b, n, t1, p + M.n);
-            SBN4_INVARIANT(cy <= bh, "gcd: an adjusted b stays nonnegative");
-            bh -= cy;
+            const size_t k = p + M.n;
+            const size_t stride = (k + 7) & ~size_t(7);
+            if (rule.threads >= 2 && e.team.t && e.team.width >= 2 && sbn4::algo::min(p, M.n) >= 24 &&
+                sbn4::algo::max(p, M.n) <= 768 && 4 * limbs_bytes(stride) <= e.stack.room(64)) {
+                limb *t = e.stack.take<limb>(4 * stride);
+                struct job {
+                    limb *out;
+                    const limb *in[2], *u[4];
+                    size_t p, m, stride;
+                } j{t, {a, b}, {M.u[1][1], M.u[1][0], M.u[0][1], M.u[0][0]}, p, M.n, stride};
+                const unsigned w = sbn4::algo::min(4u, sbn4::algo::min(rule.threads, e.team.width));
+                team_run(team_part(e.team, 0, w), [](void *ptr, unsigned r, unsigned width) {
+                    const auto &jb = *static_cast<const job *>(ptr);
+                    for (unsigned idx = r; idx < 4; idx += width)
+                        core::mul_u52(jb.out + size_t(idx) * jb.stride, jb.in[idx >> 1], jb.p, jb.u[idx], jb.m);
+                }, &j);
+                const limb *t0 = t, *t1 = t + stride, *t2 = t + 2 * stride, *t3 = t + 3 * stride;
+                std::memcpy(a, t0, p * sizeof(limb));
+                ah = add(a + p, a + p, n - p, t0 + p, M.n);
+                limb cy = sub(a, a, n, t2, k);
+                SBN4_INVARIANT(cy <= ah, "gcd: an adjusted a stays nonnegative");
+                ah -= cy;
+                std::memcpy(b, t3, p * sizeof(limb));
+                bh = add(b + p, b + p, n - p, t3 + p, M.n);
+                cy = sub(b, b, n, t1, k);
+                SBN4_INVARIANT(cy <= bh, "gcd: an adjusted b stays nonnegative");
+                bh -= cy;
+            } else {
+                const size_t room = s.an + s.bn + 1;
+                limb *t0 = e.stack.take<limb>(room), *t1 = e.stack.take<limb>(room);
+                slot_product(e, t0, a, p, M.u[1][1], M.n, s, rule);
+                slot_product(e, t1, a, p, M.u[1][0], M.n, s, rule);
+                std::memcpy(a, t0, p * sizeof(limb));
+                ah = add(a + p, a + p, n - p, t0 + p, M.n);
+                slot_product(e, t0, b, p, M.u[0][1], M.n, s, rule);
+                limb cy = sub(a, a, n, t0, p + M.n);
+                SBN4_INVARIANT(cy <= ah, "gcd: an adjusted a stays nonnegative");
+                ah -= cy;
+                slot_product(e, t0, b, p, M.u[0][0], M.n, s, rule);
+                std::memcpy(b, t0, p * sizeof(limb));
+                bh = add(b + p, b + p, n - p, t0 + p, M.n);
+                cy = sub(b, b, n, t1, p + M.n);
+                SBN4_INVARIANT(cy <= bh, "gcd: an adjusted b stays nonnegative");
+                bh -= cy;
+            }
         }
         if (ah | bh) {
             a[n] = ah;
@@ -739,13 +811,16 @@ struct engine {
             }
             uint64_t t = 0;
             for (;;) {
-                const uint64_t h = x.r->head.load(std::memory_order_acquire);
-                if (t == h) {
-                    if (x.r->stop.load(std::memory_order_acquire) && t == x.r->head.load(std::memory_order_acquire)) break;
+                auto &s = x.r->slots[t % leaf_ring::cap];
+                if (s.seq.load(std::memory_order_acquire) != t + 1) {
+                    if (x.r->stop.load(std::memory_order_acquire) &&
+                        x.r->slots[t % leaf_ring::cap].seq.load(std::memory_order_acquire) != t + 1)
+                        break;
                     machine::pause();
                     continue;
                 }
-                for (; t < h; ++t) mul_1_now(*x.r->M, x.r->rec[t % leaf_ring::cap]);
+                mul_1_now(*x.r->M, s.H);
+                ++t;
                 x.r->tail.store(t, std::memory_order_release);
             }
         }, &c);
@@ -811,7 +886,7 @@ struct engine {
             if (n > s + 2) {
                 const size_t p2 = 2 * s - n + 1;
                 frame_scope scope(e.stack);
-                matrix M1 = new_matrix(e.stack, matrix_limbs(lv[k + 1].n));
+                matrix M1 = new_matrix(e, matrix_limbs(lv[k + 1].n));
                 nn = hgcd(a + p2, b + p2, n - p2, M1, k + 1, obs);
                 if (nn) {
                     n = adjust(M1, p2 + nn, a, b, p2, lv[k].adj2);
@@ -856,8 +931,8 @@ struct engine {
             frame_scope scope(e.stack);
             const size_t c = n - p;
             limb *A = e.stack.take<limb>(c + 1), *B = e.stack.take<limb>(c + 1);
-            std::memcpy(A, a + p, c * sizeof(limb));
-            std::memcpy(B, b + p, c * sizeof(limb));
+            exec_copy(e, A, a + p, c);
+            exec_copy(e, B, b + p, c);
             A[c] = B[c] = 0;
             if (!appr(A, B, c, M, k + 1, obs)) return 0;
         }
@@ -931,7 +1006,7 @@ struct engine {
         if (n > s + 2) {
             const size_t p = 2 * s - n + 1;
             frame_scope scope(e.stack);
-            matrix M1 = new_matrix(e.stack, matrix_limbs(lv[k + 1].n));
+            matrix M1 = new_matrix(e, matrix_limbs(lv[k + 1].n));
             if (appr(a + p, b + p, n - p, M1, k + 1, obs)) {
                 if (!mul_dot(M, M1, lv[k].mul.dot) && !mul_mac(M, M1, lv[k].mul.dot)) mul(M, M1, lv[k].mul);
                 return true;
@@ -979,6 +1054,8 @@ struct engine {
             limb *t2 = e.stack.take<limb>(m);
             dot_tasks j;
             j.p = &q, j.tables = tables, j.nf = 6, j.nr = 2, j.cols = 1, j.nt = 2;
+            j.fused_tail = q.nfull <= 2048;
+            j.fused_tail = q.nfull <= 2048;
             void *const sp[6] = {sa, sb, s0, s1, s2, s3};
             const limb *const src[6] = {a, b, M.u[1][1], M.u[0][1], M.u[1][0], M.u[0][0]};
             const size_t sn[6] = {la, lb, m, m, m, m};
@@ -1008,6 +1085,43 @@ struct engine {
     // alpha = X - b (B^m - 1), beta = Y - a (B^m - 1), canonical, written over a, b (nn limbs); the new length.
     size_t apply_finish(limb *X, limb *Y, limb *a, limb *b, size_t la, size_t lb, size_t c, size_t m,
                         size_t nn) const noexcept {
+        if (c >= 1024 && c < exec_copy_min && e.team.t && rule.threads >= 2 && e.team.width >= 2) {
+            const team_view tv = team_part(e.team, 0, 2);
+            struct ctx_t {
+                team_view tv;
+                limb *X, *Y, *a, *b;
+                size_t la, lb, c, m, nn;
+            } ctx{tv, X, Y, a, b, la, lb, c, m, nn};
+            team_run(tv, [](void *p, unsigned r, unsigned) {
+                const auto &x = *static_cast<const ctx_t *>(p);
+                auto corr = [&](limb *dst, const limb *v, size_t l) {
+                    limb cy = l ? core::add_n(dst, dst, v, l) : 0;
+                    if (cy && x.c > l) cy = core::add_1(dst + l, x.c - l, cy);
+                    while (cy) cy = core::add_1(dst, x.c, cy);
+                    const size_t rot = x.m % x.c, h = sbn4::algo::min(l, x.c - rot);
+                    auto sub_rot = [&](size_t off, const limb *src, size_t sn) {
+                        if (!sn) return;
+                        limb bw = core::sub_n(dst + off, dst + off, src, sn);
+                        if (bw && x.c - off > sn) bw = core::sub_1(dst + off + sn, x.c - off - sn, bw);
+                        while (bw) bw = core::sub_1(dst, x.c, bw);
+                    };
+                    sub_rot(rot, v, h);
+                    sub_rot(0, v + h, l - h);
+                    if (sbn4::algo::all_of(dst, dst + x.c, [](limb w) { return w == ~limb(0); }))
+                        std::memset(dst, 0, x.c * sizeof(limb));
+                };
+                if (r == 0) corr(x.X, x.b, x.lb);
+                else corr(x.Y, x.a, x.la);
+                team_barrier(x.tv, r);
+                SBN4_INVARIANT(x.nn < x.c && norm(r == 0 ? x.X : x.Y, x.c) <= x.nn,
+                               "gcd: an applied pair within its bound");
+                if (r == 0) std::memcpy(x.a, x.X, x.nn * sizeof(limb));
+                else std::memcpy(x.b, x.Y, x.nn * sizeof(limb));
+            }, &ctx);
+            while (nn && !(a[nn - 1] | b[nn - 1])) --nn;
+            SBN4_INVARIANT(nn, "gcd: an applied pair nonzero");
+            return nn;
+        }
         // x <- x + v - v B^m (mod B^c - 1), v of l limbs: v B^m is v rotated by m, v[0 .. h) at r, the rest at 0.
         auto correct = [&](limb *x, const limb *v, size_t l) {
             ring_add(e, x, v, l, c);

@@ -270,7 +270,7 @@ size_t gcd_execute(const gcd_plan &p, const exec &e, limb *g, const limb *a, con
         size_t nn;
         {
             frame_scope body(e.stack);
-            matrix M = new_matrix(e.stack, matrix_limbs(eng.lv[k + 1].n));
+            matrix M = new_matrix(e, matrix_limbs(eng.lv[k + 1].n));
             nn = eng.reduce(A, B, n, pl, M, k, no_observer{});
             if (nn) n = nn;
         }

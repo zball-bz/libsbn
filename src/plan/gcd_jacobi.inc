@@ -139,7 +139,7 @@ int jacobi_execute(const gcd_plan &p, const exec &e, const limb *a, const limb *
         size_t nn2;
         {
             frame_scope body(e.stack);
-            matrix M = new_matrix(e.stack, matrix_limbs(eng.lv[k + 1].n));
+            matrix M = new_matrix(e, matrix_limbs(eng.lv[k + 1].n));
             nn2 = eng.reduce(A, B, m, pl, M, k, jacobi_observer{&state});
             if (nn2) m = nn2;
         }

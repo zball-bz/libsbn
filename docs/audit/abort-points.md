@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 313，precondition 350，trap 10，124 个文件。
+合计：invariant 317，precondition 350，trap 10，124 个文件。
 
 ## src/api/fp.hpp
 
@@ -658,15 +658,15 @@
 - invariant: gcd: a piece's sums within its ring
 - invariant: gcd: a quotient's update within the matrix
 - invariant: gcd: a step's top limb
-- invariant: gcd: an adjusted a stays nonnegative (×2)
-- invariant: gcd: an adjusted b stays nonnegative (×2)
+- invariant: gcd: an adjusted a stays nonnegative (×3)
+- invariant: gcd: an adjusted b stays nonnegative (×3)
 - invariant: gcd: an adjustment loses at most one limb
 - invariant: gcd: an adjustment's low part below the reduced top
 - invariant: gcd: an application by pieces within its level's room
 - invariant: gcd: an application within its level's room
 - invariant: gcd: an application's entries within its plan
-- invariant: gcd: an applied pair nonzero (×2)
-- invariant: gcd: an applied pair within its bound (×2)
+- invariant: gcd: an applied pair nonzero (×3)
+- invariant: gcd: an applied pair within its bound (×3)
 - invariant: gcd: an entry's zero limb above its length
 - invariant: gcd: an outer step within the pair's level
 - invariant: gcd: the larger minus the smaller
