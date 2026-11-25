@@ -1,0 +1,158 @@
+{
+ "div-v4-1126opt-w1": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "div-v4-1126opt-w1",
+    "spent_s": 126.23,
+    "t": 1795633005.4837897
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "div-v4-1126opt-w16": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "div-v4-1126opt-w16",
+    "spent_s": 51.99,
+    "t": 1795633261.6095707
+   },
+   {
+    "done": true,
+    "spec": "div-v4-1126opt-w16",
+    "spent_s": 51.9,
+    "t": 1795633404.3644626
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "div-v4-1126opt-w8": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "div-v4-1126opt-w8",
+    "spent_s": 53.26,
+    "t": 1795633147.826897
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "divexact-v4-1126opt-w1": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "divexact-v4-1126opt-w1",
+    "spent_s": 124.43,
+    "t": 1795633476.7859788
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "divexact-v4-1126opt-w16": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "divexact-v4-1126opt-w16",
+    "spent_s": 52.14,
+    "t": 1795633730.5318081
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "divexact-v4-1126opt-w8": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "divexact-v4-1126opt-w8",
+    "spent_s": 53.04,
+    "t": 1795633616.944669
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "divrem-v4-1126opt-w1": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "divrem-v4-1126opt-w1",
+    "spent_s": 133.57,
+    "t": 1795632516.973994
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "divrem-v4-1126opt-w16": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "divrem-v4-1126opt-w16",
+    "spent_s": 57.2,
+    "t": 1795632784.7040586
+   },
+   {
+    "done": true,
+    "spec": "divrem-v4-1126opt-w16",
+    "spent_s": 57.18,
+    "t": 1795632932.654866
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "divrem-v4-1126opt-w8": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "divrem-v4-1126opt-w8",
+    "spent_s": 58.0,
+    "t": 1795632666.1835303
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mul-v4-1126opt-w1": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-1126opt-w1",
+    "spent_s": 267.8,
+    "t": 1795631295.9789436
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mul-v4-1126opt-w16": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-1126opt-w16",
+    "spent_s": 160.5,
+    "t": 1795631810.7666974
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-1126opt-w16",
+    "spent_s": 160.65,
+    "t": 1795632062.2272866
+   },
+   {
+    "done": true,
+    "spec": "mul-v4-1126opt-w16",
+    "spent_s": 160.45,
+    "t": 1795632313.7132645
+   }
+  ],
+  "total_s": 3600.0
+ },
+ "mul-v4-1126opt-w8": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "mul-v4-1126opt-w8",
+    "spent_s": 170.32,
+    "t": 1795631579.4377728
+   }
+  ],
+  "total_s": 3600.0
+ }
+}

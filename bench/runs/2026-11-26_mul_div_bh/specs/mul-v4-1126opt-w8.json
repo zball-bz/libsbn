@@ -1,0 +1,62 @@
+{
+ "name": "mul-v4-1126opt-w8",
+ "operations": [
+  "mul",
+  "sqr"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mul_v4",
+ "impls": {
+  "v4.mul": {
+   "lib": "libsbn",
+   "ver": "v4-1126opt",
+   "code": "a153f8204ca19ffe",
+   "desc": "libsbn v4, branch main 08ff241c (code a153f8204ca19ffe): sbn4::mul / sbn4::sqr with ntt48_mt/dflat_nonpo2, pq16-opt (5a8a51fd: zero-skip forward & linear fold penalty scaling), and div-opt (08ff241c: cached DualFlatTeamRun M2 thresholds, flat storable rings); one persistent team per process; algorithm per point in facts",
+   "arena": false,
+   "min": 724,
+   "max": 8388608,
+   "model": [
+    [724, 6.3e-06],
+    [1024, 6.8e-06],
+    [4096, 1.34e-05],
+    [16384, 4.5e-05],
+    [65536, 0.00019],
+    [131072, 0.00036],
+    [262144, 0.001],
+    [1048576, 0.0054],
+    [2097152, 0.0114],
+    [8388608, 0.05]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh-w8",
+   "protocol": "fresh_operation",
+   "workers": 8,
+   "cpuset": "w8",
+   "impls": [
+    "v4.mul"
+   ]
+  }
+ ],
+ "driver_cpus_env": true,
+ "grid": {
+  "min": 724,
+  "max": 8388608,
+  "octave_steps": 16
+ },
+ "facts_tool": "/home/dev/bigint/libsbn_v4/bench/runs/2026-11-26_mul_div_bh/facts.sh",
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 3600,
+ "method_key": "mul-v4-1126opt-w8",
+ "method_budget_s": 3600,
+ "tags": [
+  "v4-mul",
+  "opt-1126"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8
+}

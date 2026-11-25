@@ -1,0 +1,69 @@
+{
+ "name": "div-v4-1126opt-w16",
+ "operations": [
+  "div"
+ ],
+ "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_div_v4",
+ "impls": {
+  "v4.div": {
+   "lib": "libsbn",
+   "ver": "v4-1126opt",
+   "code": "a153f8204ca19ffe",
+   "desc": "libsbn v4, branch main 08ff241c (code a153f8204ca19ffe): sbn4::div; pq16-opt + div-opt (actual_an virtual zeros, Bailey middle rows_stored=1, multi-use stored NTT48 residue rings, team-parallel linear steps/settle_residue, Bailey estimate_plan)",
+   "arena": false,
+   "min": 4096,
+   "max": 1048576,
+   "model": [
+    [1, 3e-08],
+    [16, 3e-07],
+    [64, 1.4e-06],
+    [256, 1e-05],
+    [1024, 2.5e-05],
+    [4096, 0.00012],
+    [16384, 0.00055],
+    [65536, 0.0026],
+    [262144, 0.012],
+    [1048576, 0.055]
+   ]
+  }
+ },
+ "modes": [
+  {
+   "mode": "fresh-w16",
+   "protocol": "fresh_operation",
+   "workers": 16,
+   "cpuset": "w16",
+   "impls": [
+    "v4.div"
+   ]
+  }
+ ],
+ "driver_cpus_env": true,
+ "grid": {
+  "min": 4096,
+  "max": 1048576,
+  "octave_steps": 16
+ },
+ "x2": {
+  "kind": "ratio",
+  "values": [
+   [2, 1],
+   [3, 1]
+  ],
+  "main": [2, 1],
+  "max_x1": 1048576
+ },
+ "repeats": 3,
+ "harness": "perfrun-v2",
+ "seed": 20261017,
+ "budget_s": 3600,
+ "method_key": "div-v4-1126opt-w16",
+ "method_budget_s": 3600,
+ "tags": [
+  "v4-div",
+  "opt-1126"
+ ],
+ "oracle": "residue",
+ "point_procs": 3,
+ "layouts": 8
+}
