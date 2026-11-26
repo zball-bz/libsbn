@@ -4,6 +4,7 @@
 #include "cxx/integer.hpp"
 #include "api/div.hpp"
 #include "api/gcd.hpp"
+#include "api/mod.hpp"
 #include "api/mul.hpp"
 #include "api/radix.hpp"
 #include "api/sqrt.hpp"
@@ -493,6 +494,285 @@ void gcd(Integer &g, const Integer &a, const Integer &b) {
         [&](const plan::gcd_plan &p, const exec &e) { gn = plan::gcd_execute(p, e, d, xd, yd); });
     guard.keep();
     commit(g, gd, gn, false);
+}
+
+namespace {
+template <class F>
+status run_status(F &&call) {
+    status out_st = ok_status();
+    run([&](const exec &e) -> status {
+        const status st = call(e);
+        if (st.c == code::insufficient) return st;
+        out_st = st;
+        return ok_status();
+    });
+    return out_st;
+}
+
+status mod_nonneg(Integer &out, const Integer &a, const Integer &p) {
+    if (!a.negative()) {
+        out = a;
+        return ok_status();
+    }
+    const status st = rem(out, a, p);
+    if (!st.ok()) return st;
+    if (out.negative()) add(out, out, p);
+    return ok_status();
+}
+
+template <class Fn>
+status prime_root_op(Integer &r, bool &exists, const Integer &a, const Integer &p, bool invalid_arg, Fn &&fn) {
+    const block *bp = A::b(p);
+    const uint64_t np = len(bp);
+    if (invalid_arg || !np || neg(bp) || (np == 1 && bp->d()[0] < 2) ||
+        ((np > 1 || bp->d()[0] > 2) && !(bp->d()[0] & 1ull))) {
+        return domain();
+    }
+    Integer a_pos;
+    if (const status ms = mod_nonneg(a_pos, a, p); !ms.ok()) return ms;
+    const block *ba = A::b(a_pos);
+    block *dst = target(r, np, false, ba, bp);
+    fresh_guard g(r, dst);
+    size_t rn = 0;
+    bool ex = false;
+    const status st = run_status([&](const exec &e) {
+        return fn(e, dst->d(), rn, ex, ba->d(), size_t(len(ba)), bp->d(), size_t(np));
+    });
+    if (!st.ok()) return st;
+    exists = ex;
+    if (!ex) return ok_status();
+    g.keep();
+    commit(r, dst, rn, false);
+    return ok_status();
+}
+}  // namespace
+
+void gcdext(Integer &g, Integer *x, Integer *y, const Integer &a, const Integer &b) {
+    SBN4_REQUIRE(!x || (&g != x), "Integer gcdext: g and x distinct");
+    SBN4_REQUIRE(!y || (&g != y), "Integer gcdext: g and y distinct");
+    SBN4_REQUIRE(!x || !y || x != y, "Integer gcdext: x and y distinct");
+    const block *xa = A::b(a), *yb = A::b(b);
+    const uint64_t nx = len(xa), ny = len(yb);
+    const bool sa = nx && neg(xa), sb = ny && neg(yb);
+    if (!nx && !ny) {
+        set_zero(g);
+        if (x) set_zero(*x);
+        if (y) set_zero(*y);
+        return;
+    }
+    const uint64_t gn0 = (nx && ny) ? (nx < ny ? nx : ny) : (nx | ny);
+    const uint64_t xcap = ny ? ny : 1, ycap = nx ? nx : 1;
+    block *gd = target(g, gn0, false, xa, yb);
+    fresh_guard gg(g, gd);
+    block *xd = x ? target(*x, xcap, false, xa, yb) : nullptr;
+    if (xd == gd) xd = block_new(xcap);
+    Integer x_holder;
+    fresh_guard gx(x ? *x : x_holder, xd);
+    block *yd = y ? target(*y, ycap, false, xa, yb) : nullptr;
+    if (yd == gd || (xd && yd == xd)) yd = block_new(ycap);
+    Integer y_holder;
+    fresh_guard gy(y ? *y : y_holder, yd);
+
+    size_t gn = 0;
+    signed_limbs sx{xd ? xd->d() : nullptr, 0, false};
+    signed_limbs sy{yd ? yd->d() : nullptr, 0, false};
+    const limb *ap = xa->d(), *bp = yb->d();
+    const size_t an = size_t(nx), bn = size_t(ny);
+    run([&](const exec &e) {
+        return sbn4::gcdext(e, gd->d(), gn, x ? &sx : nullptr, y ? &sy : nullptr, ap, an, bp, bn);
+    });
+    gg.keep();
+    if (x) gx.keep();
+    if (y) gy.keep();
+    commit(g, gd, gn, false);
+    if (x) commit(*x, xd, sx.n, sx.n && (sx.negative != sa));
+    if (y) commit(*y, yd, sy.n, sy.n && (sy.negative != sb));
+}
+
+int kronecker(const Integer &a, const Integer &b) {
+    const block *xa = A::b(a), *xb = A::b(b);
+    int sym = 0;
+    run([&](const exec &e) {
+        return sbn4::kronecker(e, sym, xa->d(), size_t(len(xa)), neg(xa), xb->d(), size_t(len(xb)), neg(xb));
+    });
+    return sym;
+}
+
+status powmod(Integer &r, const Integer &base, const Integer &exp, const Integer &mod) {
+    const block *bm = A::b(mod);
+    const uint64_t nm = len(bm);
+    if (!nm || neg(bm)) return domain();
+    if (nm == 1 && bm->d()[0] == 1) {
+        set_zero(r);
+        return ok_status();
+    }
+    const block *be = A::b(exp);
+    Integer base_adj, exp_adj;
+    const Integer *base_p = &base;
+    const Integer *exp_p = &exp;
+    if (neg(be)) {
+        bool inv = false;
+        const status ist = invmod(base_adj, inv, base, mod);
+        if (!ist.ok()) return ist;
+        if (!inv) return domain();
+        exp_adj = exp;
+        exp_adj.negate();
+        base_p = &base_adj;
+        exp_p = &exp_adj;
+    }
+    const block *bx = A::b(*base_p), *ex = A::b(*exp_p);
+    const bool flip = neg(bx) && len(ex) && (ex->d()[0] & 1ull);
+    block *dst = target(r, nm, false, bx, bm);
+    if (dst == A::b(*exp_p)) dst = block_new(nm);
+    fresh_guard g(r, dst);
+    size_t rn = 0;
+    const status st = run_status([&](const exec &e) {
+        return sbn4::powmod(e, dst->d(), rn, bx->d(), size_t(len(bx)), ex->d(), size_t(len(ex)), bm->d(), size_t(nm));
+    });
+    if (!st.ok()) return st;
+    if (flip && rn) {
+        if (rn < nm) std::memset(dst->d() + rn, 0, size_t(nm - rn) * sizeof(limb));
+        core::sub_n(dst->d(), bm->d(), dst->d(), size_t(nm));
+        rn = size_t(strip(dst->d(), nm));
+    }
+    g.keep();
+    commit(r, dst, rn, false);
+    return ok_status();
+}
+
+status invmod(Integer &r, bool &invertible, const Integer &a, const Integer &mod) {
+    const block *bm = A::b(mod), *ba = A::b(a);
+    const uint64_t nm = len(bm);
+    if (!nm || neg(bm)) return domain();
+    if (nm == 1 && bm->d()[0] == 1) {
+        invertible = true;
+        set_zero(r);
+        return ok_status();
+    }
+    block *dst = target(r, nm, false, ba, bm);
+    fresh_guard g(r, dst);
+    size_t rn = 0;
+    bool inv = false;
+    const status st = run_status([&](const exec &e) {
+        return sbn4::invmod(e, dst->d(), rn, inv, ba->d(), size_t(len(ba)), bm->d(), size_t(nm));
+    });
+    if (!st.ok()) return st;
+    invertible = inv;
+    if (!inv) return ok_status();
+    if (neg(ba) && rn) {
+        if (rn < nm) std::memset(dst->d() + rn, 0, size_t(nm - rn) * sizeof(limb));
+        core::sub_n(dst->d(), bm->d(), dst->d(), size_t(nm));
+        rn = size_t(strip(dst->d(), nm));
+    }
+    g.keep();
+    commit(r, dst, rn, false);
+    return ok_status();
+}
+
+status crt(Integer &r, Integer *M_out, bool &solvable, const Integer &a, const Integer &m, const Integer &b,
+           const Integer &n) {
+    SBN4_REQUIRE(!M_out || M_out != &r, "Integer crt: r and M_out distinct");
+    const block *ba = A::b(a), *bm = A::b(m), *bb = A::b(b), *bn = A::b(n);
+    const uint64_t nm = len(bm), nn = len(bn);
+    if (!nm || neg(bm) || !nn || neg(bn)) return domain();
+    const uint64_t need = nm + nn;
+    block *dst = target(r, need, false, ba, bm);
+    if (dst == bb || dst == bn) dst = block_new(need);
+    fresh_guard gr(r, dst);
+    block *mdst = M_out ? target(*M_out, need, false, ba, bm) : nullptr;
+    if (mdst && (mdst == bb || mdst == bn || mdst == dst)) mdst = block_new(need);
+    Integer m_holder;
+    fresh_guard gm(M_out ? *M_out : m_holder, mdst);
+
+    size_t rn = 0, Mn = 0;
+    bool sol = false;
+    const status st = run_status([&](const exec &e) {
+        return sbn4::crt(e, dst->d(), rn, mdst ? mdst->d() : nullptr, M_out ? &Mn : nullptr, sol, ba->d(),
+                         size_t(len(ba)), neg(ba), bm->d(), size_t(nm), bb->d(), size_t(len(bb)), neg(bb), bn->d(),
+                         size_t(nn));
+    });
+    if (!st.ok()) return st;
+    solvable = sol;
+    if (!sol) return ok_status();
+    gr.keep();
+    commit(r, dst, rn, false);
+    if (M_out) {
+        gm.keep();
+        commit(*M_out, mdst, Mn, false);
+    }
+    return ok_status();
+}
+
+bool is_prime(const Integer &n, nt::proof *how) {
+    const block *bn = A::b(n);
+    const uint64_t nn = len(bn);
+    if (!nn || neg(bn)) {
+        if (how) *how = nt::proof::proven;
+        return false;
+    }
+    bool res = false;
+    run([&](const exec &e) { return sbn4::is_prime(e, res, how, bn->d(), size_t(nn)); });
+    return res;
+}
+
+bool is_perfect_power(const Integer &n, Integer *base, uint64_t *exp) {
+    const block *bn = A::b(n);
+    const uint64_t nn = len(bn);
+    if (!nn || (nn == 1 && bn->d()[0] <= 1)) return false;
+    const bool is_neg = neg(bn);
+    const uint64_t bcap = (nn + 1) / 2;
+    const bool need_base = base != nullptr || is_neg;
+    Integer b_tmp;
+    block *bdst = need_base ? block_new(bcap) : nullptr;
+    fresh_guard gb(b_tmp, bdst);
+    size_t blen = 0;
+    uint64_t k0 = 0;
+    bool pp = false;
+    run([&](const exec &e) {
+        return sbn4::is_perfect_power(e, pp, bdst ? bdst->d() : nullptr, bdst ? &blen : nullptr, &k0, bn->d(),
+                                      size_t(nn));
+    });
+    if (!pp) return false;
+    if (is_neg) {
+        const unsigned tz = unsigned(__builtin_ctzll(k0));
+        const uint64_t k_odd = k0 >> tz;
+        if (k_odd < 2) return false;
+        gb.keep();
+        commit(b_tmp, bdst, blen, false);
+        for (unsigned s = 0; s < tz; ++s) sqr(b_tmp, b_tmp);
+        b_tmp.negate();
+        if (base) *base = std::move(b_tmp);
+        if (exp) *exp = k_odd;
+        return true;
+    }
+    if (base) {
+        gb.keep();
+        commit(b_tmp, bdst, blen, false);
+        *base = std::move(b_tmp);
+    }
+    if (exp) *exp = k0;
+    return true;
+}
+
+status sqrtmod(Integer &r, bool &exists, const Integer &a, const Integer &p) {
+    return prime_root_op(r, exists, a, p, false, [&](const exec &e, limb *d, size_t &rn, bool &ex, const limb *ad,
+                                                      size_t an, const limb *pd, size_t np) {
+        return sbn4::sqrtmod(e, d, rn, ex, ad, an, pd, np);
+    });
+}
+
+status cbrtmod(Integer &r, bool &exists, const Integer &a, const Integer &p) {
+    return prime_root_op(r, exists, a, p, false, [&](const exec &e, limb *d, size_t &rn, bool &ex, const limb *ad,
+                                                      size_t an, const limb *pd, size_t np) {
+        return sbn4::cbrtmod(e, d, rn, ex, ad, an, pd, np);
+    });
+}
+
+status rootmod(Integer &r, bool &exists, const Integer &a, uint64_t k, const Integer &p) {
+    return prime_root_op(r, exists, a, p, !k, [&](const exec &e, limb *d, size_t &rn, bool &ex, const limb *ad,
+                                                   size_t an, const limb *pd, size_t np) {
+        return sbn4::rootmod(e, d, rn, ex, ad, an, k, pd, np);
+    });
 }
 
 // The text conversions' one calls take no frame (refactor R3; without a scope the C++ layer then calls them directly, as

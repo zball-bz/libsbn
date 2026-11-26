@@ -740,6 +740,13 @@
    "isa": "any"
   },
   {
+   "path": "src/plan/mod.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
    "path": "src/plan/radix_powers.cpp",
    "language": "cxx",
    "group": "native",

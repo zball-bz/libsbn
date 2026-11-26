@@ -15,6 +15,7 @@
 #pragma once
 #include "cxx/block.hpp"
 #include "cxx/scope.hpp"
+#include "nt/factor.hpp"
 #include <compare>
 #include <cstdint>
 #include <string>
@@ -100,6 +101,26 @@ void sqr(Integer &r, const Integer &a);
 [[nodiscard]] status sqrt(Integer &s, const Integer &a);
 // g = gcd(|a|, |b|) >= 0 (gcd(0, 0) = 0)
 void gcd(Integer &g, const Integer &a, const Integer &b);
+// g = gcd(|a|, |b|) = x a + y b (x, y nullable; signed cofactors matching GMP mpz_gcdext conventions)
+void gcdext(Integer &g, Integer *x, Integer *y, const Integer &a, const Integer &b);
+// Jacobi/Kronecker symbol (a / b)
+int kronecker(const Integer &a, const Integer &b);
+
+// r = base^exp mod mod in [0, mod); mod <= 0: subject::domain; negative exp uses invmod (non-invertible: domain)
+[[nodiscard]] status powmod(Integer &r, const Integer &base, const Integer &exp, const Integer &mod);
+// r = a^-1 mod mod in [1, mod - 1] (0 for mod == 1); mod <= 0: subject::domain; non-coprime: invertible = false
+[[nodiscard]] status invmod(Integer &r, bool &invertible, const Integer &a, const Integer &mod);
+// General CRT: x == a (mod m), x == b (mod n) for m, n >= 1; r in [0, lcm(m, n)), optional M_out = lcm(m, n)
+[[nodiscard]] status crt(Integer &r, Integer *M_out, bool &solvable, const Integer &a, const Integer &m, const Integer &b,
+                         const Integer &n);
+// Baillie-PSW primality test (returns false for n <= 1)
+bool is_prime(const Integer &n, nt::proof *how = nullptr);
+// Exact perfect-power test: n == b^k for integer |b| >= 2, k >= 2 (writes smallest-|b| base and largest k)
+bool is_perfect_power(const Integer &n, Integer *base = nullptr, uint64_t *exp = nullptr);
+// Modular square, cube, and k-th roots modulo prime p >= 2
+[[nodiscard]] status sqrtmod(Integer &r, bool &exists, const Integer &a, const Integer &p);
+[[nodiscard]] status cbrtmod(Integer &r, bool &exists, const Integer &a, const Integer &p);
+[[nodiscard]] status rootmod(Integer &r, bool &exists, const Integer &a, uint64_t k, const Integer &p);
 
 // Text (api/radix.hpp): bases 2..64, a leading '-' for negatives; to 36 digits 0-9 a-z (parsing also A-Z), above the
 // alphabet 0-9 A-Z a-z + /. from_string takes an optional sign then at least one digit; anything else: subject::domain

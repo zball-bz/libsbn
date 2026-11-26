@@ -253,6 +253,9 @@ constexpr uint64_t invmod(uint64_t a, uint64_t m) noexcept {
     return t < 0 ? uint64_t(t + int64_t(m)) : uint64_t(t);
 }
 
+// a^-1 mod m for any uint64_t m >= 2 (up to 2^64 - 1) and gcd(a, m) = 1; 0 when m <= 1 or not invertible.
+uint64_t invmod_u64(uint64_t a, uint64_t m) noexcept;
+
 // x mod m of a signed x
 constexpr uint64_t smod(int64_t x, uint64_t m) noexcept {
     return x >= 0 ? uint64_t(x) % m : (m - (uint64_t(-(x + 1)) + 1) % m) % m;

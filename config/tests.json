@@ -988,6 +988,17 @@
    ]
   },
   {
+   "name": "mod_nt_gate",
+   "sources": [
+    {
+     "path": "tests/gate/mod_nt_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
+  },
+  {
    "name": "lanes_gate",
    "sources": [
     {

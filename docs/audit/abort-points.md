@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 330，precondition 361，trap 10，126 个文件。
+合计：invariant 330，precondition 365，trap 10，126 个文件。
 
 ## src/api/fp.hpp
 
@@ -352,8 +352,12 @@
 
 ## src/cxx/integer.cpp
 
+- precondition: Integer crt: r and M_out distinct
 - precondition: Integer divrem: q and r distinct
 - precondition: Integer from_string: base 2..64
+- precondition: Integer gcdext: g and x distinct
+- precondition: Integer gcdext: g and y distinct
+- precondition: Integer gcdext: x and y distinct
 - precondition: Integer to_string: base 2..64
 - trap: abort: precondition, every build (contract 08): an operator's divisor is not zero
 

@@ -7,10 +7,9 @@
 
 namespace sbn4::nt {
 
-namespace {
-
 // Unsigned modular inverse a^-1 mod m for any m >= 2 (up to 2^64 - 1) and gcd(a, m) = 1.
 uint64_t invmod_u64(uint64_t a, uint64_t m) noexcept {
+    if (m <= 1) return 0;
     uint64_t r0 = m, r1 = a % m, u0 = 0, u1 = 1;
     bool odd_step = false;
     while (r1 > 1) {
@@ -20,6 +19,8 @@ uint64_t invmod_u64(uint64_t a, uint64_t m) noexcept {
     if (r1 != 1) return 0;
     return odd_step ? (m - u1) : u1;
 }
+
+namespace {
 
 uint64_t cipolla_sqrt(const mont64 &M, uint64_t a, uint64_t am) noexcept {
     const uint64_t p = M.n;

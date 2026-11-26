@@ -113,9 +113,11 @@
   {
    "name": "modular arithmetic",
    "files": [
-    "src/core/mont/*"
+    "src/core/mont/*",
+    "src/plan/mod.*",
+    "src/plan/mod_*"
    ],
-   "implementations": "Multi-limb Montgomery rings (S tier): scalar ADX CIOS/REDC context for odd moduli up to 16 limbs (core/mont/mont.*, x86_64/cios.cpp) and 8-lane IFMA 52-bit wide Montgomery ring up to 20 digits (core/mont/ring8_wide.hpp, avx512/ring8_wide.hpp, with digit-identical portable fallback)."
+   "implementations": "Multi-limb Montgomery rings (S tier scalar ADX CIOS/REDC up to 16 limbs and 8-lane IFMA 52-bit wide rings up to 20 digits) and planned modular/number-theoretic primitives (plan/mod.*: powmod with PQ16 stored-spectrum REDC >= 384 limbs, invmod, batch_inv, CRT, Baillie-PSW is_prime, 2-adic Newton is_perfect_power, sqrtmod/cbrtmod/rootmod)."
   },
   {
    "name": "radix conversion",

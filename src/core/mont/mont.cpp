@@ -117,30 +117,44 @@ void pow(const ctx &C, limb *r, const limb *a_mont, const limb *e, size_t en) no
         for (size_t i = 0; i < n; ++i) r[i] = C.one[i];
         return;
     }
+    const size_t ebits = 64 * (en - 1) + size_t(64 - unsigned(__builtin_clzll(e[en - 1])));
+    const unsigned w = ebits < 8 ? 1 : ebits < 24 ? 2 : ebits < 64 ? 3 : ebits < 192 ? 4 : 5;
     limb tbl[16][max_limbs];
-    for (size_t i = 0; i < n; ++i) tbl[0][i] = C.one[i], tbl[1][i] = a_mont[i];
-    mul(C, tbl[2], tbl[1], tbl[1]);
-    for (unsigned k = 3; k < 16; ++k) mul(C, tbl[k], tbl[k - 1], tbl[1]);
-
-    const limb top_w = e[en - 1];
-    unsigned nib = (63u - unsigned(__builtin_clzll(top_w))) / 4u;
-    limb acc[max_limbs];
-    const unsigned init_dig = unsigned((top_w >> (4u * nib)) & 0xfu);
-    for (size_t i = 0; i < n; ++i) acc[i] = tbl[init_dig][i];
-
-    for (size_t wi = en; wi-- > 0;) {
-        const limb w = e[wi];
-        const unsigned start_nib = (wi == en - 1) ? nib : 16u;
-        for (unsigned k = start_nib; k-- > 0;) {
-            sqr(C, acc, acc);
-            sqr(C, acc, acc);
-            sqr(C, acc, acc);
-            sqr(C, acc, acc);
-            const unsigned d = unsigned((w >> (4u * k)) & 0xfu);
-            if (d) mul(C, acc, acc, tbl[d]);
-        }
+    for (size_t i = 0; i < n; ++i) tbl[0][i] = a_mont[i];
+    if (w > 1) {
+        limb a2[max_limbs];
+        sqr(C, a2, tbl[0]);
+        const unsigned num_odd = 1u << (w - 1);
+        for (unsigned k = 1; k < num_odd; ++k) mul(C, tbl[k], tbl[k - 1], a2);
     }
-    for (size_t i = 0; i < n; ++i) r[i] = acc[i];
+
+    auto bit = [&](size_t idx) noexcept -> unsigned { return unsigned((e[idx >> 6] >> (idx & 63)) & 1ull); };
+    ptrdiff_t i = ptrdiff_t(ebits) - 1;
+    limb acc[max_limbs];
+    bool init_acc = false;
+    while (i >= 0) {
+        if (bit(size_t(i)) == 0) {
+            sqr(C, acc, acc);
+            --i;
+            continue;
+        }
+        ptrdiff_t lo = i - ptrdiff_t(w) + 1;
+        if (lo < 0) lo = 0;
+        while (bit(size_t(lo)) == 0) ++lo;
+        unsigned val = 0;
+        for (ptrdiff_t k = i; k >= lo; --k) val = (val << 1) | bit(size_t(k));
+        const ptrdiff_t win_len = i - lo + 1;
+        if (!init_acc) {
+            const unsigned idx = val >> 1;
+            for (size_t j = 0; j < n; ++j) acc[j] = tbl[idx][j];
+            init_acc = true;
+        } else {
+            for (ptrdiff_t s = 0; s < win_len; ++s) sqr(C, acc, acc);
+            mul(C, acc, acc, tbl[val >> 1]);
+        }
+        i = lo - 1;
+    }
+    for (size_t j = 0; j < n; ++j) r[j] = acc[j];
 }
 
 }  // namespace sbn4::core::mont
