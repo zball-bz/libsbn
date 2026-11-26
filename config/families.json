@@ -108,7 +108,14 @@
     "src/plan/gcd.*",
     "src/plan/gcd_*"
    ],
-   "implementations": "gcd, gcdext, jacobi: the small (Lehmer, AVX-512) core and the subquadratic recursion on the product tiers (team dots)."
+   "implementations": "gcd, gcdext, jacobi, kronecker: the small (Lehmer, AVX-512) core and the subquadratic recursion on the product tiers (team dots)."
+  },
+  {
+   "name": "modular arithmetic",
+   "files": [
+    "src/core/mont/*"
+   ],
+   "implementations": "Multi-limb Montgomery rings (S tier): scalar ADX CIOS/REDC context for odd moduli up to 16 limbs (core/mont/mont.*, x86_64/cios.cpp) and 8-lane IFMA 52-bit wide Montgomery ring up to 20 digits (core/mont/ring8_wide.hpp, avx512/ring8_wide.hpp, with digit-identical portable fallback)."
   },
   {
    "name": "radix conversion",
@@ -161,7 +168,7 @@
    "files": [
     "src/nt/*"
    ],
-   "implementations": "Word number theory (Montgomery arithmetic, Miller-Rabin, modular inverse and square root: nt/word.hpp, the only copies; series uses them), factorization (trial division, ECM lanes), the prime and polynomial sieves."
+   "implementations": "Word number theory (Montgomery arithmetic, Miller-Rabin, kronecker, modular inverse and square/cube/k-th roots: nt/word.hpp, the only copies; series uses them), factorization (trial division, ECM lanes), the prime and polynomial sieves."
   },
   {
    "name": "binary splitting and constants",

@@ -1,31 +1,264 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// Word arithmetic for the sieves (sieve/word.hpp).
+// Word arithmetic for the sieves and modular roots (nt/word.hpp, docs/design/sieve.md section 3).
 #include "nt/word.hpp"
 #include "common/algo.hpp"
+#include "nt/factor.hpp"
 #include <utility>
 
 namespace sbn4::nt {
 
+namespace {
+
+// Unsigned modular inverse a^-1 mod m for any m >= 2 (up to 2^64 - 1) and gcd(a, m) = 1.
+uint64_t invmod_u64(uint64_t a, uint64_t m) noexcept {
+    uint64_t r0 = m, r1 = a % m, u0 = 0, u1 = 1;
+    bool odd_step = false;
+    while (r1 > 1) {
+        const uint64_t q = r0 / r1, r2 = r0 - q * r1, u2 = u0 + q * u1;
+        r0 = r1, r1 = r2, u0 = u1, u1 = u2, odd_step = !odd_step;
+    }
+    if (r1 != 1) return 0;
+    return odd_step ? (m - u1) : u1;
+}
+
+uint64_t cipolla_sqrt(const mont64 &M, uint64_t a, uint64_t am) noexcept {
+    const uint64_t p = M.n;
+    uint64_t t0 = 1;
+    uint64_t w_plain = 0;
+    for (;; ++t0) {
+        w_plain = uint64_t((u128(t0) * t0 + p - a) % p);
+        if (w_plain != 0 && jacobi(w_plain, p) == -1) break;
+    }
+    const uint64_t w = M.to(w_plain);
+    struct fp2 {
+        uint64_t x, y;
+    };
+    auto mul2 = [&](const fp2 &u, const fp2 &v) noexcept -> fp2 {
+        const uint64_t xx = M.mul(u.x, v.x), yy = M.mul(u.y, v.y);
+        const uint64_t xy = M.mul(u.x, v.y), yx = M.mul(u.y, v.x);
+        return {M.add(xx, M.mul(w, yy)), M.add(xy, yx)};
+    };
+    fp2 res{M.one, 0}, base{M.to(t0), M.one};
+    uint64_t e = (p >> 1) + 1;
+    for (; e; e >>= 1) {
+        if (e & 1) res = mul2(res, base);
+        if (e > 1) base = mul2(base, base);
+    }
+    return (res.y == 0 && M.sqr(res.x) == am) ? M.from(res.x) : UINT64_MAX;
+}
+
+struct bsgs_entry {
+    uint64_t v;
+    uint32_t idx;
+};
+
+[[gnu::noinline]] uint64_t amm_prime_root(const mont64 &M, uint64_t am, uint64_t r, uint64_t m, unsigned s,
+                                          bool *unsupported) noexcept {
+    const uint64_t p = M.n;
+    if (r > 1000000ull) {
+        if (unsupported) *unsupported = true;
+        return UINT64_MAX;
+    }
+    if (M.pow(am, (p - 1) / r) != M.one) return UINT64_MAX;
+    uint64_t z = 2;
+    while (M.pow(M.to(z), (p - 1) / r) == M.one) ++z;
+    uint64_t c = M.pow(M.to(z), m);
+    uint64_t wr = c;
+    for (unsigned u = 1; u < s; ++u) wr = M.pow(wr, r);
+
+    const uint64_t inv_m = invmod_u64(m % r, r), l = r - inv_m;
+    const uint64_t k = uint64_t((u128(l) * m + 1) / r);
+    uint64_t x = M.pow(am, k);
+    uint64_t h = M.pow(M.pow(am, m), l);
+
+    uint64_t B_step = 1;
+    while (B_step * B_step < r) ++B_step;
+    bsgs_entry tab[1024];
+    uint64_t cur = M.one;
+    for (uint64_t b = 0; b < B_step; ++b) {
+        tab[b] = {cur, uint32_t(b)};
+        cur = M.mul(cur, wr);
+    }
+    sbn4::algo::sort(tab, tab + B_step, [](const bsgs_entry &u, const bsgs_entry &v) {
+        return u.v != v.v ? u.v < v.v : u.idx < v.idx;
+    });
+    const uint64_t giant = M.pow(wr, r - B_step);
+
+    unsigned t = s;
+    while (h != M.one) {
+        unsigned i = 0;
+        uint64_t d = h, prev = h;
+        while (d != M.one) {
+            prev = d;
+            d = M.pow(d, r);
+            ++i;
+            if (i >= t) return UINT64_MAX;
+        }
+        uint64_t gamma = prev, e_log = 0;
+        bool matched = false;
+        for (uint64_t ig = 0; ig <= B_step; ++ig) {
+            const auto *it = sbn4::algo::lower_bound(tab, tab + B_step, gamma, [](const bsgs_entry &u, uint64_t key) {
+                return u.v < key;
+            });
+            if (it != tab + B_step && it->v == gamma) {
+                e_log = ig * B_step + it->idx;
+                matched = true;
+                break;
+            }
+            gamma = M.mul(gamma, giant);
+        }
+        if (!matched || e_log == 0 || e_log >= r) return UINT64_MAX;
+        const uint64_t j = r - e_log;
+        uint64_t b = c;
+        for (unsigned u = 0; u + i + 1 < t; ++u) b = M.pow(b, r);
+        const uint64_t br = M.pow(b, r);
+        x = M.mul(x, M.pow(b, j));
+        h = M.mul(h, M.pow(br, j));
+        c = br;
+        t = i;
+    }
+    return M.pow(x, r) == am ? M.from(x) : UINT64_MAX;
+}
+
+}  // namespace
+
 uint64_t sqrtmod(uint64_t a, uint64_t p) noexcept {
+    if (p < 2) return UINT64_MAX;
     a %= p;
     if (a == 0 || p == 2) return a;
-    if (powmod(a, (p - 1) / 2, p) != 1) return UINT64_MAX;
-    if (p % 4 == 3) return powmod(a, (p + 1) / 4, p);
-    // p - 1 = q 2^s, z a non-residue
+    if (!(p & 1)) return UINT64_MAX;
+    if (jacobi(a, p) != 1) return UINT64_MAX;
+    const mont64 M(p);
+    const uint64_t am = M.to(a);
+    if ((p & 3) == 3) {
+        const uint64_t r = M.pow(am, (p >> 2) + 1);
+        return M.sqr(r) == am ? M.from(r) : UINT64_MAX;
+    }
+    if ((p & 7) == 5) {
+        const uint64_t a2 = M.add(am, am), v = M.pow(a2, (p - 5) >> 3), i = M.mul(a2, M.sqr(v));
+        const uint64_t r = M.mul(M.mul(am, v), M.sub(i, M.one));
+        return M.sqr(r) == am ? M.from(r) : UINT64_MAX;
+    }
     uint64_t q = p - 1;
     unsigned s = 0;
     while (!(q & 1)) q >>= 1, ++s;
+    if (s > 24) return cipolla_sqrt(M, a, am);
     uint64_t z = 2;
-    while (powmod(z, (p - 1) / 2, p) != p - 1) ++z;
-    uint64_t m = s, c = powmod(z, q, p), t = powmod(a, q, p), r = powmod(a, (q + 1) / 2, p);
-    while (t != 1) {
+    while (jacobi(z, p) != -1) ++z;
+    uint64_t m = s, c = M.pow(M.to(z), q), t = M.pow(am, q), r = M.pow(am, (q + 1) >> 1);
+    while (t != M.one) {
         uint64_t i = 0, t2 = t;
-        while (t2 != 1) t2 = mulmod(t2, t2, p), ++i;
+        while (t2 != M.one) t2 = M.sqr(t2), ++i;
         uint64_t b = c;
-        for (uint64_t k = 0; k + i + 1 < m; ++k) b = mulmod(b, b, p);
-        m = i, c = mulmod(b, b, p), t = mulmod(t, c, p), r = mulmod(r, b, p);
+        for (uint64_t k = 0; k + i + 1 < m; ++k) b = M.sqr(b);
+        m = i, c = M.sqr(b), t = M.mul(t, c), r = M.mul(r, b);
     }
-    return r;
+    return M.sqr(r) == am ? M.from(r) : UINT64_MAX;
+}
+
+uint64_t cbrtmod(uint64_t a, uint64_t p) noexcept {
+    if (p < 2) return UINT64_MAX;
+    a %= p;
+    if (a == 0 || p <= 3) return a;
+    if (!(p & 1)) return UINT64_MAX;
+    const mont64 M(p);
+    const uint64_t am = M.to(a);
+    if (p % 3 == 2) {
+        const uint64_t r = M.pow(am, uint64_t((2 * u128(p) - 1) / 3));
+        return M.mul(M.sqr(r), r) == am ? M.from(r) : UINT64_MAX;
+    }
+    if (p % 9 == 7) {
+        const uint64_t r = M.pow(am, (p + 2) / 9);
+        return M.mul(M.sqr(r), r) == am ? M.from(r) : UINT64_MAX;
+    }
+    if (p % 9 == 4) {
+        const uint64_t r = M.pow(am, uint64_t((2 * u128(p) + 1) / 9));
+        return M.mul(M.sqr(r), r) == am ? M.from(r) : UINT64_MAX;
+    }
+    if (M.pow(am, (p - 1) / 3) != M.one) return UINT64_MAX;
+    uint64_t m = p - 1;
+    unsigned s = 0;
+    while (m % 3 == 0) m /= 3, ++s;
+    uint64_t z = 2;
+    while (M.pow(M.to(z), (p - 1) / 3) == M.one) ++z;
+    auto cube = [&](uint64_t v) noexcept { return M.mul(M.sqr(v), v); };
+    uint64_t c = M.pow(M.to(z), m), w3 = c;
+    for (unsigned u = 1; u < s; ++u) w3 = cube(w3);
+
+    const uint64_t l = (m % 3 == 1) ? 2 : 1;
+    const uint64_t k = uint64_t((u128(l) * m + 1) / 3);
+    uint64_t x = M.pow(am, k);
+    uint64_t b = M.pow(am, m);
+    uint64_t h = (l == 2) ? M.sqr(b) : b;
+
+    unsigned t = s;
+    while (h != M.one) {
+        unsigned i = 0;
+        uint64_t d = h, prev = h;
+        while (d != M.one) {
+            prev = d;
+            d = cube(d);
+            ++i;
+            if (i >= t) return UINT64_MAX;
+        }
+        uint64_t bs = c;
+        for (unsigned u = 0; u + i + 1 < t; ++u) bs = cube(bs);
+        const uint64_t b3 = cube(bs);
+        if (prev == w3) {
+            x = M.mul(x, M.sqr(bs));
+            h = M.mul(h, M.sqr(b3));
+        } else {
+            x = M.mul(x, bs);
+            h = M.mul(h, b3);
+        }
+        c = b3;
+        t = i;
+    }
+    return cube(x) == am ? M.from(x) : UINT64_MAX;
+}
+
+uint64_t rootmod(uint64_t a, uint64_t k, uint64_t p, bool *unsupported) noexcept {
+    if (unsupported) *unsupported = false;
+    if (p < 2 || k == 0) return UINT64_MAX;
+    a %= p;
+    if (p == 2 || k == 1 || a == 0) return a;
+    if (!(p & 1)) return UINT64_MAX;
+    const mont64 M(p);
+    const uint64_t g = uint64_t(gcd(u128(k), u128(p - 1)));
+    const uint64_t kg = k / g, pg = (p - 1) / g;
+    if (M.pow(M.to(a), pg) != M.one) return UINT64_MAX;
+    uint64_t cur = a;
+    if (g == 1 || pg > 1) {
+        const uint64_t u = (pg == 1) ? 1 : invmod_u64(kg % pg, pg);
+        if (u == 0) return UINT64_MAX;
+        if (u != 1) cur = M.from(M.pow(M.to(a), u));
+    }
+    word_factor wf[word_factor_max];
+    const unsigned nf = factor_word(g, wf);
+    for (unsigned fi = 0; fi < nf; ++fi) {
+        const uint64_t r = uint64_t(wf[fi].p);
+        for (uint32_t e = 0; e < wf[fi].e; ++e) {
+            if (r == 2) {
+                cur = sqrtmod(cur, p);
+            } else if (r == 3) {
+                cur = cbrtmod(cur, p);
+            } else {
+                uint64_t m = p - 1;
+                unsigned s = 0;
+                while (m % r == 0) m /= r, ++s;
+                const uint64_t cm = M.to(cur);
+                if (s == 1) {
+                    const uint64_t inv_r = invmod_u64(r % m, m);
+                    const uint64_t rt = M.pow(cm, inv_r);
+                    cur = (M.pow(rt, r) == cm) ? M.from(rt) : UINT64_MAX;
+                } else {
+                    cur = amm_prime_root(M, cm, r, m, s, unsupported);
+                }
+            }
+            if (cur == UINT64_MAX) return UINT64_MAX;
+        }
+    }
+    return M.from(M.pow(M.to(cur), k)) == a ? cur : UINT64_MAX;
 }
 
 uint64_t sqrtmod32(uint64_t a, const barrett32 &F) noexcept {

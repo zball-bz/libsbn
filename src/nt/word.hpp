@@ -189,6 +189,25 @@ constexpr int jacobi(uint64_t a, u128 n) noexcept {
     return a == 1 ? t : t * jacobi(uint64_t(n % a), a);
 }
 
+// The Kronecker symbol (a / n) for any signed 64-bit integers a, n (n may be 0, negative, or even).
+constexpr int kronecker(int64_t a, int64_t n) noexcept {
+    const uint64_t au = a < 0 ? uint64_t(0) - uint64_t(a) : uint64_t(a);
+    uint64_t nu = n < 0 ? uint64_t(0) - uint64_t(n) : uint64_t(n);
+    if (nu == 0) return au == 1 ? 1 : 0;
+    if (au == 0) return nu == 1 ? 1 : 0;
+    int t = 1;
+    const unsigned v = unsigned(__builtin_ctzll(nu));
+    if (v) {
+        if (!(au & 1)) return 0;
+        if ((v & 1) && ((au & 7) == 3 || (au & 7) == 5)) t = -t;
+        nu >>= v;
+    }
+    if (n < 0 && a < 0) t = -t;
+    if (nu == 1) return t;
+    if (a < 0 && (nu & 2)) t = -t;
+    return t * jacobi(au, nu);
+}
+
 // trailing zeros of x > 0
 constexpr unsigned ctz128(u128 x) noexcept {
     return uint64_t(x) ? unsigned(__builtin_ctzll(uint64_t(x))) : 64 + unsigned(__builtin_ctzll(uint64_t(x >> 64)));
@@ -260,11 +279,21 @@ struct barrett32 {
     }
 };
 
-// A square root of a modulo the odd prime p < 2^63 (Tonelli and Shanks), or UINT64_MAX when a is a non-residue.
+// A square root of a modulo the prime p < 2^64 (Tonelli-Shanks and Cipolla for high 2-adic valuation), or UINT64_MAX
+// when a is a non-residue.
 uint64_t sqrtmod(uint64_t a, uint64_t p) noexcept;
 
 // The same for p < 2^32 by Barrett's reduction.
 uint64_t sqrtmod32(uint64_t a, const barrett32 &F) noexcept;
+
+// A cube root of a modulo the prime p < 2^64 (p = 2, 4, 7 mod 9 fast paths and AMM otherwise), or UINT64_MAX when
+// a is a cubic non-residue.
+uint64_t cbrtmod(uint64_t a, uint64_t p) noexcept;
+
+// A k-th root x in [0, p) with x^k = a (mod p) for prime p < 2^64 and k >= 1, or UINT64_MAX when none exists.
+// If gcd(k, p - 1) has a prime factor r > 1000000 with r^2 | (p - 1), sets *unsupported = true (if non-null) and
+// returns UINT64_MAX.
+uint64_t rootmod(uint64_t a, uint64_t k, uint64_t p, bool *unsupported = nullptr) noexcept;
 
 // The distinct roots modulo the prime p < 2^32 of c[0] + c[1] x + ... + c[degree] x^degree (degree <= 4, not every
 // coefficient divisible by p), increasing, into roots[0 .. ); returns how many (at most degree). Small p by

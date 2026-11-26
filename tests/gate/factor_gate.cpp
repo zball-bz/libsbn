@@ -196,8 +196,145 @@ int main() {
         CHECK(none);
     }
 
-    std::printf("factor_gate: mont64 and powmod against remainders, is_prime (both orders) against a sieve below 2^21 "
-                "and twelve prime bases, psi_t and Jaeschke pseudoprimes, Carmichael and p (2p - 1) composites; %.2f s\n",
+    // kronecker(int64_t, int64_t) exhaustively on [-64, 64] x [-64, 64] plus edges
+    {
+        auto ref_kron_prime = [](int64_t a, int64_t p) {
+            if (p == 2) return (a & 1) == 0 ? 0 : (((a & 7) == 3 || (a & 7) == 5) ? -1 : 1);
+            int64_t r = a % p;
+            if (r < 0) r += p;
+            if (r == 0) return 0;
+            const uint64_t e = ref_pow(uint64_t(r), uint64_t((p - 1) / 2), uint64_t(p));
+            return e == 1 ? 1 : -1;
+        };
+        auto ref_kron = [&](int64_t a, int64_t n) -> int {
+            if (n == 0) return (a == 1 || a == -1) ? 1 : 0;
+            if (a == 0) return (n == 1 || n == -1) ? 1 : 0;
+            int s = 1;
+            uint64_t nu = n < 0 ? uint64_t(0) - uint64_t(n) : uint64_t(n);
+            if (n < 0 && a < 0) s = -s;
+            while ((nu & 1) == 0) s *= ref_kron_prime(a, 2), nu >>= 1;
+            for (uint64_t p = 3; p * p <= nu; p += 2) {
+                while (nu % p == 0) s *= ref_kron_prime(a, int64_t(p)), nu /= p;
+            }
+            if (nu > 1) s *= ref_kron_prime(a, int64_t(nu));
+            return s;
+        };
+        bool ok = true;
+        for (int64_t a = -64; a <= 64; ++a)
+            for (int64_t n = -64; n <= 64; ++n) ok = ok && kronecker(a, n) == ref_kron(a, n);
+        ok = ok && kronecker(INT64_MIN, -1) == -1 && kronecker(INT64_MIN, 1) == 1 && kronecker(INT64_MIN, 2) == 0;
+        ok = ok && kronecker(INT64_MAX, INT64_MIN) == kronecker(INT64_MAX, -1) * 1;   // |-1| * (INT64_MAX / 2)^63
+        CHECK(ok);
+    }
+
+    // sqrtmod, cbrtmod, rootmod on primes across all congruence classes, Proth primes (Cipolla), 2^64 edges, BSGS
+    {
+        bool ok = true;
+        // Small primes exhaustive verification for sqrtmod, cbrtmod, rootmod
+        for (uint64_t p : {2ull, 3ull, 5ull, 7ull, 13ull, 17ull, 19ull, 29ull, 31ull, 37ull, 73ull, 97ull, 109ull}) {
+            std::vector<bool> is_sq(p, false), is_cb(p, false);
+            for (uint64_t x = 0; x < p; ++x) is_sq[x * x % p] = true, is_cb[(x * x % p) * x % p] = true;
+            for (uint64_t a = 0; a < p; ++a) {
+                const uint64_t r2 = sqrtmod(a, p);
+                ok = ok && (is_sq[a] ? (r2 < p && r2 * r2 % p == a) : (r2 == UINT64_MAX));
+                const uint64_t r3 = cbrtmod(a, p);
+                ok = ok && (is_cb[a] ? (r3 < p && ((r3 * r3 % p) * r3 % p) == a) : (r3 == UINT64_MAX));
+            }
+            for (uint64_t k :
+                 {uint64_t(1), uint64_t(2), uint64_t(3), uint64_t(4), uint64_t(5), uint64_t(6), uint64_t(12), p - 1}) {
+                std::vector<bool> is_rk(p, false);
+                for (uint64_t x = 0; x < p; ++x) is_rk[ref_pow(x, k, p)] = true;
+                for (uint64_t a = 0; a < p; ++a) {
+                    bool unsup = false;
+                    const uint64_t rk = rootmod(a, k, p, &unsup);
+                    ok = ok && !unsup && (is_rk[a] ? (rk < p && ref_pow(rk, k, p) == a) : (rk == UINT64_MAX));
+                }
+            }
+        }
+        // Large primes including Cipolla s > 24 (NTT primes & Proth primes), p % 9 == 1 with 3^s | p-1, and 64-bit primes
+        const std::vector<uint64_t> big_primes = {
+            998244353ull,               // 119 * 2^23 + 1
+            2013265921ull,              // 15 * 2^27 + 1 (Cipolla s=27)
+            4179340454199820289ull,     // 29 * 2^57 + 1 (Cipolla s=57, p % 9 == 1)
+            1945555039024054273ull,     // 27 * 2^56 + 1 (both s=56 and 3^3 | p-1)
+            1000000000000000003ull,     // ~1e18
+            9223372036854775783ull,     // < 2^63
+            18446744073709551557ull,    // largest prime < 2^64 (p % 3 == 1, p % 4 == 1)
+            18446744073709551533ull,    // large 64-bit prime
+        };
+        for (uint64_t p : big_primes) {
+            for (int i = 0; i < 16; ++i) {
+                const uint64_t x = g() % p;
+                const uint64_t sq = ref_mul(x, x, p);
+                const uint64_t r2 = sqrtmod(sq, p);
+                ok = ok && r2 < p && ref_mul(r2, r2, p) == sq;
+                const uint64_t cb = ref_mul(sq, x, p);
+                const uint64_t r3 = cbrtmod(cb, p);
+                ok = ok && r3 < p && ref_mul(ref_mul(r3, r3, p), r3, p) == cb;
+                for (uint64_t k : {5ull, 6ull, 7ull, 12ull, 30ull}) {
+                    const uint64_t ak = ref_pow(x, k, p);
+                    bool unsup = false;
+                    const uint64_t rk = rootmod(ak, k, p, &unsup);
+                    ok = ok && !unsup && rk < p && ref_pow(rk, k, p) == ak;
+                }
+            }
+            // Non-residues for p > 2
+            unsigned nr2 = 0;
+            for (uint64_t c = 2; nr2 < 5 && c < 100; ++c) {
+                if (jacobi(c, p) == -1) ++nr2, ok = ok && sqrtmod(c, p) == UINT64_MAX && rootmod(c, 2, p) == UINT64_MAX;
+            }
+            if ((p - 1) % 3 == 0) {
+                unsigned nr3 = 0;
+                for (uint64_t c = 2; nr3 < 3 && c < 200; ++c) {
+                    if (ref_pow(c, (p - 1) / 3, p) != 1)
+                        ++nr3, ok = ok && cbrtmod(c, p) == UINT64_MAX && rootmod(c, 3, p) == UINT64_MAX;
+                }
+            }
+        }
+        // Explicitly test AMM with BSGS for r >= 5 and s >= 2 (e.g. r=101, r^2*m + 1; r=1009, r^2*m + 1)
+        for (uint64_t r : {5ull, 7ull, 101ull, 1009ull}) {
+            uint64_t p = 1;
+            for (uint64_t m = 2;; m += 2) {
+                if (m % r == 0) continue;
+                const u128 cand = u128(r) * r * m + 1;
+                if (cand >> 64) break;
+                if (ref_prime(uint64_t(cand))) {
+                    p = uint64_t(cand);
+                    break;
+                }
+            }
+            ok = ok && p > 1;
+            for (int i = 0; i < 6; ++i) {
+                const uint64_t x = g() % p, a = ref_pow(x, r, p);
+                bool unsup = false;
+                const uint64_t got = rootmod(a, r, p, &unsup);
+                ok = ok && !unsup && got < p && ref_pow(got, r, p) == a;
+            }
+            uint64_t nonr = 2;
+            while (ref_pow(nonr, (p - 1) / r, p) == 1) ++nonr;
+            bool unsup = false;
+            ok = ok && rootmod(nonr, r, p, &unsup) == UINT64_MAX && !unsup;
+        }
+        // Explicitly test unsupported threshold r > 1000000 with r^2 | (p - 1): e.g. r = 1000003
+        {
+            const uint64_t r = 1000003ull;
+            uint64_t p = 0;
+            for (uint64_t m = 2; m < 200; m += 2) {
+                const uint64_t cand = r * r * m + 1;
+                if (ref_prime(cand)) {
+                    p = cand;
+                    break;
+                }
+            }
+            ok = ok && p > 0;
+            bool unsup = false;
+            const uint64_t res = rootmod(ref_pow(7, r, p), r, p, &unsup);
+            ok = ok && unsup && res == UINT64_MAX;
+        }
+        CHECK(ok);
+    }
+
+    std::printf("factor_gate: mont64, powmod, is_prime, kronecker, sqrtmod/cbrtmod/rootmod; %.2f s\n",
                 gate::seconds() - t0);
     return gate::finish("factor_gate");
 }

@@ -977,6 +977,17 @@
    ]
   },
   {
+   "name": "mont_gate",
+   "sources": [
+    {
+     "path": "tests/gate/mont_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
+  },
+  {
    "name": "lanes_gate",
    "sources": [
     {

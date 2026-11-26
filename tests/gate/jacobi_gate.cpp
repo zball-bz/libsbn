@@ -279,6 +279,70 @@ int main() {
     }
     const double t2 = gate::seconds();
     team_checks();
+    // kronecker: exhaustive [-64, 64] x [-64, 64], zero/sign/even/large multi-limb (< gcd_hgcd_min and > 400 limbs), insufficient room
+    {
+        auto ref_kron_prime = [](int a, int p) {
+            if (p == 2) return (a & 1) == 0 ? 0 : (((a & 7) == 3 || (a & 7) == 5) ? -1 : 1);
+            int r = ((a % p) + p) % p;
+            if (r == 0) return 0;
+            int res = 1;
+            for (int e = (p - 1) / 2; e; e >>= 1, r = (r * r) % p)
+                if (e & 1) res = (res * r) % p;
+            return res == 1 ? 1 : -1;
+        };
+        auto ref_kron = [&](int a, int n) -> int {
+            if (n == 0) return (a == 1 || a == -1) ? 1 : 0;
+            if (a == 0) return (n == 1 || n == -1) ? 1 : 0;
+            int s = (n < 0 && a < 0) ? -1 : 1;
+            int nu = n < 0 ? -n : n;
+            while ((nu & 1) == 0) s *= ref_kron_prime(a, 2), nu >>= 1;
+            for (int p = 3; p * p <= nu; p += 2)
+                while (nu % p == 0) s *= ref_kron_prime(a, p), nu /= p;
+            if (nu > 1) s *= ref_kron_prime(a, nu);
+            return s;
+        };
+        frame f(scratch.data(), scratch.size());
+        const exec e{f};
+        for (int a = -64; a <= 64; ++a)
+            for (int n = -64; n <= 64; ++n) {
+                const limb av = limb(a < 0 ? -a : a), nv = limb(n < 0 ? -n : n);
+                int k = 9;
+                CHECK(sbn4::kronecker(e, k, &av, av ? 1 : 0, a < 0, &nv, nv ? 1 : 0, n < 0).ok());
+                CHECK(k == ref_kron(a, n));
+            }
+        // Multi-limb even/negative/HGCD Kronecker + multiplicativity + zero-limb stripping
+        for (size_t nsz : {size_t(10), size_t(450)}) {
+            const vec a = random_vec(nsz), b = random_vec(nsz / 2 + 1), ab = mulv(a, b);
+            vec n_odd = odd(random_vec(nsz)), n_even(nsz + 2, 0);
+            const unsigned sh = 3 + unsigned(R.below(60));
+            for (size_t i = 0; i < nsz; ++i) {
+                n_even[1 + i] |= n_odd[i] << sh;
+                n_even[2 + i] |= n_odd[i] >> (64 - sh);
+            }
+            const vec ne = trimmed(n_even);
+            int ka = 0, kb = 0, kab = 0, jo = 0;
+            CHECK(sbn4::jacobi(e, jo, a.data(), a.size(), false, n_odd.data(), n_odd.size()).ok());
+            CHECK(sbn4::kronecker(e, ka, a.data(), a.size(), false, ne.data(), ne.size(), false).ok());
+            CHECK(sbn4::kronecker(e, kb, b.data(), b.size(), false, ne.data(), ne.size(), false).ok());
+            CHECK(sbn4::kronecker(e, kab, ab.data(), ab.size(), false, ne.data(), ne.size(), false).ok());
+            CHECK(kab == ka * kb);
+            const int two_sign = (sh & 1) && ((a[0] & 7) == 3 || (a[0] & 7) == 5) ? -1 : 1;
+            CHECK(ka == ((a[0] & 1) ? two_sign * jo : 0));
+            int kneg = 0;
+            CHECK(sbn4::kronecker(e, kneg, a.data(), a.size(), true, ne.data(), ne.size(), true).ok());
+            int ka_neg = 0;
+            CHECK(sbn4::kronecker(e, ka_neg, a.data(), a.size(), true, ne.data(), ne.size(), false).ok());
+            CHECK(kneg == -ka_neg);
+        }
+        // Insufficient frame for > gcd_hgcd_min even denominator
+        frame tiny(scratch.data(), 256);
+        const vec big_a = random_vec(420);
+        vec big_n = odd(random_vec(420));
+        big_n.insert(big_n.begin(), 0);
+        int dummy = 0;
+        const status st_ins = sbn4::kronecker(exec{tiny}, dummy, big_a.data(), big_a.size(), false, big_n.data(), big_n.size(), false);
+        CHECK(st_ins.c == code::insufficient);
+    }
     std::printf("jacobi_gate: small and forced %.2f s, default %.2f s, team %.2f s\n", t1 - t0, t2 - t1,
                 gate::seconds() - t2);
     return gate::finish("jacobi_gate");

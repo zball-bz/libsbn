@@ -3,7 +3,7 @@
 src/ 下每个源文件恰好属于 config/families.json 的一个家族；每个家族写明它按函数、按级有哪些实现，并点出同一函数的
 第二份实现（现在没有）。新文件不归类，构建就失败。
 
-21 个家族，359 个文件。
+22 个家族，365 个文件。
 
 ## infrastructure（21 个文件）
 
@@ -61,9 +61,15 @@ Integer sqrtrem / sqrt / exact square root by the fp inverse root (Newton) on th
 
 ## gcd（13 个文件）
 
-gcd, gcdext, jacobi: the small (Lehmer, AVX-512) core and the subquadratic recursion on the product tiers (team dots).
+gcd, gcdext, jacobi, kronecker: the small (Lehmer, AVX-512) core and the subquadratic recursion on the product tiers (team dots).
 
 `core/gcd/avx512/rows.cpp`, `core/gcd/avx512/small.cpp`, `core/gcd/head.hpp`, `core/gcd/jacobi.hpp`, `core/gcd/odd.hpp`, `core/gcd/rows.hpp`, `core/gcd/small.hpp`, `plan/gcd.cpp`, `plan/gcd.hpp`, `plan/gcd_engine.inc`, `plan/gcd_ext.inc`, `plan/gcd_jacobi.inc`, `plan/gcd_recursion.inc`
+
+## modular arithmetic（6 个文件）
+
+Multi-limb Montgomery rings (S tier): scalar ADX CIOS/REDC context for odd moduli up to 16 limbs (core/mont/mont.*, x86_64/cios.cpp) and 8-lane IFMA 52-bit wide Montgomery ring up to 20 digits (core/mont/ring8_wide.hpp, avx512/ring8_wide.hpp, with digit-identical portable fallback).
+
+`core/mont/avx512/ring8_wide.hpp`, `core/mont/backend.hpp`, `core/mont/mont.cpp`, `core/mont/mont.hpp`, `core/mont/ring8_wide.hpp`, `core/mont/x86_64/cios.cpp`
 
 ## radix conversion（28 个文件）
 
@@ -97,7 +103,7 @@ One header per operation, inline forwarders to the plan layer (docs/design/layou
 
 ## number theory（23 个文件）
 
-Word number theory (Montgomery arithmetic, Miller-Rabin, modular inverse and square root: nt/word.hpp, the only copies; series uses them), factorization (trial division, ECM lanes), the prime and polynomial sieves.
+Word number theory (Montgomery arithmetic, Miller-Rabin, kronecker, modular inverse and square/cube/k-th roots: nt/word.hpp, the only copies; series uses them), factorization (trial division, ECM lanes), the prime and polynomial sieves.
 
 `nt/avx512/lanes.hpp`, `nt/avx512/sieve.hpp`, `nt/avx512/trial.hpp`, `nt/backend.hpp`, `nt/buckets.hpp`, `nt/ecm_lanes.hpp`, `nt/factor.hpp`, `nt/factor_tune.hpp`, `nt/factor_word.cpp`, `nt/gen/ecm_tables.hpp`, `nt/gen/sieve_wheel.hpp`, `nt/hrr.cpp`, `nt/hrr.hpp`, `nt/lane_moduli.hpp`, `nt/lanes.hpp`, `nt/poly_sieve.cpp`, `nt/poly_sieve.hpp`, `nt/prime_lanes.hpp`, `nt/prime_sieve.cpp`, `nt/prime_sieve.hpp`, `nt/prime_word.cpp`, `nt/word.cpp`, `nt/word.hpp`
 

@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 328，precondition 360，trap 10，124 个文件。
+合计：invariant 330，precondition 361，trap 10，126 个文件。
 
 ## src/api/fp.hpp
 
@@ -178,6 +178,15 @@
 - invariant: gcd small: the larger u52 row minus the smaller
 - precondition: gcd_small: operands of at most small_max limbs, or one of at most two
 - precondition: jacobi_small: operands of at most small_max limbs, or one of at most two
+
+## src/core/mont/mont.cpp
+
+- precondition: core::mont::init: odd M > 1, 1 <= n <= max_limbs, top limb nonzero
+
+## src/core/mont/x86_64/cios.cpp
+
+- invariant: mul_cios: n in [1, 16]
+- invariant: redc: n in [1, 16]
 
 ## src/core/ntt48/avx512/emit.hpp
 

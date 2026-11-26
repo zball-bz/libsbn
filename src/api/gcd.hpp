@@ -43,4 +43,11 @@ using plan::tuning;
     return plan::jacobi_one(e, symbol, a, na, a_negative, n, nn, tu);
 }
 
+// symbol = (a/n), the Kronecker symbol, for a and n of any lengths and signs (n may be zero or even; top zeros allowed).
+[[nodiscard]] inline status kronecker(const exec &e, int &symbol, const limb *a, size_t na, bool a_negative,
+                                      const limb *n, size_t nn, bool n_negative,
+                                      const tuning &tu = default_tuning()) noexcept {
+    return plan::kronecker_one(e, symbol, a, na, a_negative, n, nn, n_negative, tu);
+}
+
 }  // namespace sbn4

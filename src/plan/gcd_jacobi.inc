@@ -175,3 +175,70 @@ status jacobi_one(const exec &e, int &symbol, const limb *a, size_t na, bool a_n
     symbol = a_negative && (n[0] & 2) ? -j : j;
     return ok_status();
 }
+
+status kronecker_one(const exec &e, int &symbol, const limb *a, size_t na, bool a_negative, const limb *n, size_t nn,
+                     bool n_negative, const tuning &tu) noexcept {
+    na = norm(a, na), nn = norm(n, nn);
+    if (!na) a_negative = false;
+    if (!nn) n_negative = false;
+    if (!nn) {
+        symbol = (na == 1 && a[0] == 1) ? 1 : 0;
+        return ok_status();
+    }
+    if (!na) {
+        symbol = (nn == 1 && n[0] == 1) ? 1 : 0;
+        return ok_status();
+    }
+    int sgn = (n_negative && a_negative) ? -1 : 1;
+    if (n[0] & 1) {
+        int j = 0;
+        const status st = jacobi_one(e, j, a, na, a_negative, n, nn, tu);
+        if (!st.ok()) return st;
+        symbol = sgn * j;
+        return ok_status();
+    }
+    if (!(a[0] & 1)) {
+        symbol = 0;
+        return ok_status();
+    }
+    size_t zl = 0;
+    while (!n[zl]) ++zl;
+    const unsigned zb = unsigned(__builtin_ctzll(n[zl]));
+    if ((zb & 1) && ((a[0] & 7) == 3 || (a[0] & 7) == 5)) sgn = -sgn;
+    size_t sn = nn - zl;
+    auto shift_into = [&](limb *dst) noexcept {
+        for (size_t j = 0; j < sn; ++j)
+            dst[j] = zb ? (n[zl + j] >> zb) | (zl + j + 1 < nn ? n[zl + j + 1] << (64 - zb) : 0) : n[zl + j];
+        sn = norm(dst, sn);
+    };
+    if (sn <= 1 && (zb ? ((n[zl] >> zb) | (zl + 1 < nn ? n[zl + 1] << (64 - zb) : 0)) : n[zl]) == 1) {
+        symbol = sgn;
+        return ok_status();
+    }
+    int j = 0;
+    if (sn <= gcd_hgcd_min) {
+        limb buf[gcd_hgcd_min];
+        shift_into(buf);
+        if (sn == 1 && buf[0] == 1) {
+            symbol = sgn;
+            return ok_status();
+        }
+        const status st = jacobi_one(e, j, a, na, a_negative, buf, sn, tu);
+        if (!st.ok()) return st;
+    } else {
+        const size_t need = limbs_bytes(sn);
+        const size_t room = e.stack.room(64);
+        if (room < need) {
+            gcd_plan p;
+            (void)jacobi_query(na, sn, mul_limits{0, e.team.t ? e.team.width : 1u}, p, tu);
+            return insufficient(need + p.frame_bytes, room);
+        }
+        frame_scope scope(e.stack);
+        limb *buf = e.stack.take<limb>(sn);
+        shift_into(buf);
+        const status st = jacobi_one(e, j, a, na, a_negative, buf, sn, tu);
+        if (!st.ok()) return st;
+    }
+    symbol = sgn * j;
+    return ok_status();
+}

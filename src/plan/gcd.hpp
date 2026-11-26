@@ -142,4 +142,10 @@ int jacobi_execute(const gcd_plan &, const exec &e, const core::limb *a, const c
 status jacobi_one(const exec &e, int &symbol, const core::limb *a, size_t na, bool a_negative, const core::limb *n,
                   size_t nn, const tuning &tu = default_tuning()) noexcept;
 
+// ---- Kronecker symbol ----
+
+// One call (api/gcd.hpp): (a/n) for any signed a and n (n may be 0, negative, or even; top zeros allowed).
+status kronecker_one(const exec &e, int &symbol, const core::limb *a, size_t na, bool a_negative, const core::limb *n,
+                     size_t nn, bool n_negative, const tuning &tu = default_tuning()) noexcept;
+
 }  // namespace sbn4::plan
