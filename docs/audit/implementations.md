@@ -3,7 +3,7 @@
 src/ 下每个源文件恰好属于 config/families.json 的一个家族；每个家族写明它按函数、按级有哪些实现，并点出同一函数的
 第二份实现（现在没有）。新文件不归类，构建就失败。
 
-22 个家族，370 个文件。
+22 个家族，371 个文件。
 
 ## infrastructure（21 个文件）
 
@@ -65,11 +65,11 @@ gcd, gcdext, jacobi, kronecker: the small (Lehmer, AVX-512) core and the subquad
 
 `core/gcd/avx512/rows.cpp`, `core/gcd/avx512/small.cpp`, `core/gcd/head.hpp`, `core/gcd/jacobi.hpp`, `core/gcd/odd.hpp`, `core/gcd/rows.hpp`, `core/gcd/small.hpp`, `plan/gcd.cpp`, `plan/gcd.hpp`, `plan/gcd_engine.inc`, `plan/gcd_ext.inc`, `plan/gcd_jacobi.inc`, `plan/gcd_recursion.inc`
 
-## modular arithmetic（10 个文件）
+## modular arithmetic（11 个文件）
 
-Multi-limb Montgomery rings (S tier scalar ADX CIOS/REDC up to 16 limbs and 8-lane IFMA 52-bit wide rings up to 20 digits) and planned modular/number-theoretic primitives (plan/mod.*: powmod with PQ16 stored-spectrum REDC >= 384 limbs, invmod, batch_inv, CRT, Baillie-PSW is_prime, 2-adic Newton is_perfect_power, sqrtmod/cbrtmod/rootmod).
+Multi-limb Montgomery rings (S tier generated ADX/BMI2 ASM mul/sqr/redc n=2..8 and C++ CIOS up to 16 limbs, and 8-lane IFMA 52-bit wide rings up to 20 digits) and planned modular/number-theoretic primitives (plan/mod.*: big_mont with exact core::mulhigh REDC and PQ16 stored-spectrum REDC >= 384 limbs, Pornin u128 small odd invmod for nm=2, invmod, batch_inv, CRT, Baillie-PSW is_prime, 2-adic Newton is_perfect_power, sqrtmod/cbrtmod/rootmod).
 
-`core/mont/avx512/ring8_wide.hpp`, `core/mont/backend.hpp`, `core/mont/mont.cpp`, `core/mont/mont.hpp`, `core/mont/ring8_wide.hpp`, `core/mont/x86_64/cios.cpp`, `plan/mod.cpp`, `plan/mod.hpp`, `plan/mod_prime.inc`, `plan/mod_roots.inc`
+`core/mont/avx512/ring8_wide.hpp`, `core/mont/backend.hpp`, `core/mont/mont.cpp`, `core/mont/mont.hpp`, `core/mont/ring8_wide.hpp`, `core/mont/x86_64/cios.cpp`, `core/mont/x86_64/mont_cios.S`, `plan/mod.cpp`, `plan/mod.hpp`, `plan/mod_prime.inc`, `plan/mod_roots.inc`
 
 ## radix conversion（28 个文件）
 

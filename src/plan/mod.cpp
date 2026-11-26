@@ -5,6 +5,7 @@
 #include "core/bdiv.hpp"
 #include "core/div_word.hpp"
 #include "core/mont/mont.hpp"
+#include "core/u52/u52.hpp"
 #include "nt/word.hpp"
 #include "plan/bdiv.hpp"
 #include "plan/div.hpp"
@@ -20,6 +21,47 @@ namespace {
 
 using core::limb;
 using u128_local = unsigned __int128;
+
+inline constexpr size_t small_mont_max = 12;
+inline constexpr size_t small_stack_frame_bytes = 24576;
+inline constexpr size_t mulhigh_redc_min = 32;
+inline constexpr size_t mulhigh_redc_max = 256;
+
+constexpr unsigned pow_window_bits(size_t ebits) noexcept {
+    return ebits < 8 ? 1 : ebits < 24 ? 2 : ebits < 64 ? 3 : ebits < 192 ? 4 : ebits < 576 ? 5 : ebits < 1792 ? 6 : 7;
+}
+
+inline uint64_t mod_bm1(const limb *x, size_t n) noexcept {
+    constexpr uint64_t BM1 = ~uint64_t(0);
+    u128_local acc = 0;
+    for (size_t i = 0; i < n; ++i) acc += x[i];
+    const u128_local s = u128_local(uint64_t(acc)) + uint64_t(acc >> 64);
+    uint64_t r = uint64_t(s) + uint64_t(s >> 64);
+    if (r == BM1) r = 0;
+    return r;
+}
+
+inline uint64_t add_mod_bm1(uint64_t a, uint64_t b) noexcept {
+    constexpr uint64_t BM1 = ~uint64_t(0);
+    const u128_local s = u128_local(a) + b;
+    uint64_t r = uint64_t(s) + uint64_t(s >> 64);
+    if (r == BM1) r = 0;
+    return r;
+}
+
+inline uint64_t sub_mod_bm1(uint64_t a, uint64_t b) noexcept {
+    constexpr uint64_t BM1 = ~uint64_t(0);
+    return a >= b ? (a - b) : (a + (BM1 - b));
+}
+
+inline uint64_t mul_mod_bm1(uint64_t a, uint64_t b) noexcept {
+    constexpr uint64_t BM1 = ~uint64_t(0);
+    const u128_local p = u128_local(a) * b;
+    const u128_local s = u128_local(uint64_t(p)) + uint64_t(p >> 64);
+    uint64_t r = uint64_t(s) + uint64_t(s >> 64);
+    if (r == BM1) r = 0;
+    return r;
+}
 
 constexpr uint64_t take_limbs_bytes(uint64_t count) noexcept {
     return count ? take_bytes(count * sizeof(limb)) : 0;
@@ -263,8 +305,10 @@ status big_mont_quote(size_t nm, unsigned threads, const tuning &tu, bool need_r
         uint64_t persist = take_limbs_bytes(p_limbs);
         if (use_spec) persist += take_bytes(out.sp.table_bytes) + take_bytes(out.sp.spectrum_bytes);
         const uint64_t caller_b = caller_limbs * sizeof(limb) + 4096;
+        const bool use_mh = (!use_spec && nm >= mulhigh_redc_min && nm <= mulhigh_redc_max);
         const uint64_t s_scr = sbn4::algo::max({binv_b, dib, use_spec ? out.sp.forward_bytes : uint64_t(0)});
-        const uint64_t redc_scr = sbn4::algo::max(mullo_b, use_spec ? out.sp.apply_bytes : mm.frame_bytes);
+        const uint64_t redc_scr =
+            sbn4::algo::max(mullo_b, use_spec ? out.sp.apply_bytes : (use_mh ? uint64_t(0) : mm.frame_bytes));
         const uint64_t op_scr = sbn4::algo::max({mm.frame_bytes, ms.frame_bytes, redc_scr});
         return persist + caller_b + sbn4::algo::max(s_scr, op_scr + caller_nested_bytes);
     };
@@ -300,7 +344,8 @@ status big_mont_quote(size_t nm, unsigned threads, const tuning &tu, bool need_r
             const uint64_t caller_b = caller_limbs * sizeof(limb) + 4096;
             const uint64_t div_s = take_limbs_bytes(init_na) + take_limbs_bytes(q_init_n) + di_min.frame_bytes;
             const uint64_t s_scr = sbn4::algo::max(binv_s, div_s);
-            const uint64_t redc_scr = sbn4::algo::max(mullo_s, mm_min.frame_bytes);
+            const bool use_mh_min = (nm >= mulhigh_redc_min && nm <= mulhigh_redc_max);
+            const uint64_t redc_scr = sbn4::algo::max(mullo_s, use_mh_min ? uint64_t(0) : mm_min.frame_bytes);
             const uint64_t op_scr = sbn4::algo::max({mm_min.frame_bytes, ms_min.frame_bytes, redc_scr});
             const uint64_t min_need = persist + caller_b + sbn4::algo::max(s_scr, op_scr + caller_nested_bytes);
             out.need = min_need;
@@ -329,6 +374,8 @@ struct big_mont {
     mul_plan mp_sqr{};
     mul_rule rule{};
     bool has_spec = false;
+    bool use_mulhigh = false;
+    uint64_t m_mod_bm1 = 0;
     spectrum_plan sp{};
     const void *tables = nullptr;
     void *m_spec = nullptr;
@@ -347,6 +394,8 @@ struct big_mont {
         mp_sqr = b.mp_sqr;
         rule = b.rule;
         has_spec = b.has_spec;
+        use_mulhigh = !has_spec && nm >= mulhigh_redc_min && nm <= mulhigh_redc_max;
+        m_mod_bm1 = use_mulhigh ? mod_bm1(m, nm) : 0;
         sp = b.sp;
 
         const size_t r_limbs = has_spec && size_t(sp.ring) > 2 * nm ? size_t(sp.ring) : 2 * nm;
@@ -396,6 +445,11 @@ struct big_mont {
     }
 
     void redc(const exec &e, limb *r, limb *T) const noexcept {
+        if (is_zero_n(T, nm)) {
+            if (cmp_n(T + nm, m, nm) >= 0) core::sub_n(r, T + nm, m, nm);
+            else if (r != T + nm) std::memcpy(r, T + nm, nm * sizeof(limb));
+            return;
+        }
         {
             frame_scope sc(e.stack);
             mullo(e, tmp_q, T, nm, minv, nm, nm, false, rule);
@@ -416,13 +470,20 @@ struct big_mont {
                 }
                 fold_bnm1(tmp_R, tmp_R, c, tmp_lo, k);
             }
+        } else if (use_mulhigh) {
+            // 0 <= floor(tmp_q*m / B^nm) - H <= 1; exact 1-bit fix via P_hi == tmp_q*m + T_lo - 1 (mod B-1).
+            core::mulhigh(tmp_R + nm, tmp_q, m, nm);
+            const uint64_t q_mod = mod_bm1(tmp_q, nm);
+            const uint64_t tlo_mod = mod_bm1(T, nm);
+            const uint64_t h_mod = mod_bm1(tmp_R + nm, nm);
+            const uint64_t p_hi_mod = sub_mod_bm1(add_mod_bm1(mul_mod_bm1(q_mod, m_mod_bm1), tlo_mod), 1);
+            if (h_mod != p_hi_mod) (void)core::add_1(tmp_R + nm, nm, 1);
         } else {
             frame_scope sc(e.stack);
             mul_execute(mp_mul, e, tmp_R, tmp_q, m, *rule.tu);
         }
-        const bool lo_nz = !is_zero_n(T, nm);
         limb cy = core::add_n(r, T + nm, tmp_R + nm, nm);
-        if (lo_nz) cy += core::add_1(r, nm, 1);
+        cy += core::add_1(r, nm, 1);
         if (cy || cmp_n(r, m, nm) >= 0) core::sub_n(r, r, m, nm);
     }
 
@@ -484,7 +545,8 @@ struct big_mont {
 
     uint64_t op_scratch() const noexcept {
         const uint64_t redc_scr = sbn4::algo::max(
-            mullo_need(nm, nm, nm, false, rule).frame, has_spec ? sp.apply_bytes : mp_mul.frame_bytes);
+            mullo_need(nm, nm, nm, false, rule).frame,
+            has_spec ? sp.apply_bytes : (use_mulhigh ? uint64_t(0) : mp_mul.frame_bytes));
         return sbn4::algo::max({mp_mul.frame_bytes, mp_sqr.frame_bytes, redc_scr});
     }
 
@@ -495,7 +557,7 @@ struct big_mont {
             return;
         }
         const size_t ebits = bitlen_n(exp, en);
-        unsigned w = ebits < 8 ? 1 : ebits < 24 ? 2 : ebits < 64 ? 3 : ebits < 192 ? 4 : 5;
+        unsigned w = pow_window_bits(ebits);
         const size_t avail = e.stack.room(64);
         const uint64_t op_b = op_scratch();
         while (w > 1) {
@@ -548,10 +610,13 @@ struct small_mont_ring {
     frame *rf;
     frame &work_frame(frame &) const noexcept { return *rf; }
     size_t limbs() const noexcept { return C->n; }
+    size_t elem_words() const noexcept { return C->n; }
     const limb *mod() const noexcept { return C->m; }
     const limb *one_ptr() const noexcept { return C->one; }
     void to(const exec &, limb *r, const limb *a) const noexcept { core::mont::to(*C, r, a); }
     void from(const exec &, limb *r, const limb *a) const noexcept { core::mont::from(*C, r, a); }
+    void from_plain(const exec &, limb *r_m, const limb *a_plain) const noexcept { core::mont::to(*C, r_m, a_plain); }
+    void to_plain(const exec &, limb *r_plain, const limb *a_m) const noexcept { core::mont::from(*C, r_plain, a_m); }
     void add(limb *r, const limb *a, const limb *b) const noexcept { core::mont::add(*C, r, a, b); }
     void sub(limb *r, const limb *a, const limb *b) const noexcept { core::mont::sub(*C, r, a, b); }
     void neg(limb *r, const limb *a) const noexcept { core::mont::neg(*C, r, a); }
@@ -564,9 +629,17 @@ struct small_mont_ring {
         core::mont::pow(*C, r, a_m, &ev, ev ? 1 : 0);
     }
     void set_small(const exec &, limb *r_m, uint64_t v) const noexcept {
-        limb tmp[core::mont::max_limbs]{};
-        tmp[0] = (C->n == 1) ? (v % C->m[0]) : v;
-        core::mont::to(*C, r_m, tmp);
+        if (C->n == 1) v %= C->m[0];
+        if (v == 0) {
+            std::memset(r_m, 0, C->n * sizeof(limb));
+            return;
+        }
+        std::memcpy(r_m, C->one, C->n * sizeof(limb));
+        const unsigned bits = 64u - unsigned(__builtin_clzll(v));
+        for (unsigned b = bits - 1; b-- > 0;) {
+            core::mont::add(*C, r_m, r_m, r_m);
+            if ((v >> b) & 1ull) core::mont::add(*C, r_m, r_m, C->one);
+        }
     }
 };
 
@@ -574,10 +647,13 @@ struct big_mont_ring {
     const big_mont *B;
     frame &work_frame(frame &f) const noexcept { return f; }
     size_t limbs() const noexcept { return B->nm; }
+    size_t elem_words() const noexcept { return B->nm; }
     const limb *mod() const noexcept { return B->m; }
     const limb *one_ptr() const noexcept { return B->one; }
     void to(const exec &e, limb *r, const limb *a) const noexcept { B->to(e, r, a); }
     void from(const exec &e, limb *r, const limb *a) const noexcept { B->from(e, r, a); }
+    void from_plain(const exec &e, limb *r_m, const limb *a_plain) const noexcept { B->to(e, r_m, a_plain); }
+    void to_plain(const exec &e, limb *r_plain, const limb *a_m) const noexcept { B->from(e, r_plain, a_m); }
     void add(limb *r, const limb *a, const limb *b) const noexcept { B->add(r, a, b); }
     void sub(limb *r, const limb *a, const limb *b) const noexcept { B->sub(r, a, b); }
     void neg(limb *r, const limb *a) const noexcept { B->neg(r, a); }
@@ -591,6 +667,28 @@ struct big_mont_ring {
     }
     void set_small(const exec &e, limb *r_m, uint64_t v) const noexcept { B->set_small(e, r_m, v); }
 };
+
+status powmod_odd_big(const exec &e, limb *r, size_t &rn, const limb *a0, size_t a0n, const limb *exp, size_t ne,
+                      const limb *m, size_t nm, const tuning &tu) noexcept {
+    frame_scope sc(e.stack);
+    big_mont bm{};
+    const size_t ebits = bitlen_n(exp, ne);
+    const unsigned w = pow_window_bits(ebits);
+    const size_t pow_tbl_limbs = ((size_t(1) << (w - 1)) + 3) * nm;
+    const status bs = bm.setup(e, m, nm, tu, /*need_r2=*/true, pow_tbl_limbs + 3 * nm, 0);
+    if (!bs.ok()) return bs;
+    limb *a_full = e.stack.take<limb>(nm);
+    limb *am = e.stack.take<limb>(nm);
+    limb *rm = e.stack.take<limb>(nm);
+    std::memcpy(a_full, a0, a0n * sizeof(limb));
+    if (a0n < nm) std::memset(a_full + a0n, 0, (nm - a0n) * sizeof(limb));
+    bm.to(e, am, a_full);
+    bm.pow(e, rm, am, exp, ne);
+    bm.from(e, a_full, rm);
+    rn = strip(a_full, nm);
+    if (rn) std::memcpy(r, a_full, rn * sizeof(limb));
+    return ok_status();
+}
 
 status powmod_odd_core(const exec &e, limb *r, size_t &rn, const limb *a0, size_t a0n, const limb *exp, size_t ne,
                        const limb *m, size_t nm, const tuning &tu) noexcept {
@@ -612,10 +710,10 @@ status powmod_odd_core(const exec &e, limb *r, size_t &rn, const limb *a0, size_
         rn = out ? 1 : 0;
         return ok_status();
     }
-    if (nm <= core::mont::max_limbs) {
+    if (nm <= small_mont_max) {
         core::mont::ctx C{};
         core::mont::init(C, m, nm);
-        limb a_full[core::mont::max_limbs]{}, am[core::mont::max_limbs]{}, rm[core::mont::max_limbs]{};
+        limb a_full[small_mont_max]{}, am[small_mont_max]{}, rm[small_mont_max]{};
         std::memcpy(a_full, a0, a0n * sizeof(limb));
         core::mont::to(C, am, a_full);
         core::mont::pow(C, rm, am, exp, ne);
@@ -624,24 +722,13 @@ status powmod_odd_core(const exec &e, limb *r, size_t &rn, const limb *a0, size_
         if (rn) std::memcpy(r, a_full, rn * sizeof(limb));
         return ok_status();
     }
-    frame_scope sc(e.stack);
-    big_mont bm{};
-    const size_t ebits = bitlen_n(exp, ne);
-    const unsigned w = ebits < 8 ? 1 : ebits < 24 ? 2 : ebits < 64 ? 3 : ebits < 192 ? 4 : 5;
-    const size_t pow_tbl_limbs = ((size_t(1) << (w - 1)) + 3) * nm;
-    const status bs = bm.setup(e, m, nm, tu, /*need_r2=*/true, pow_tbl_limbs + 3 * nm, 0);
-    if (!bs.ok()) return bs;
-    limb *a_full = e.stack.take<limb>(nm);
-    limb *am = e.stack.take<limb>(nm);
-    limb *rm = e.stack.take<limb>(nm);
-    std::memcpy(a_full, a0, a0n * sizeof(limb));
-    if (a0n < nm) std::memset(a_full + a0n, 0, (nm - a0n) * sizeof(limb));
-    bm.to(e, am, a_full);
-    bm.pow(e, rm, am, exp, ne);
-    bm.from(e, a_full, rm);
-    rn = strip(a_full, nm);
-    if (rn) std::memcpy(r, a_full, rn * sizeof(limb));
-    return ok_status();
+    if (nm <= 16) {
+        alignas(64) uint8_t local_buf[small_stack_frame_bytes];
+        frame local_f(local_buf, sizeof(local_buf));
+        const exec local_e{local_f, e.team};
+        return powmod_odd_big(local_e, r, rn, a0, a0n, exp, ne, m, nm, tu);
+    }
+    return powmod_odd_big(e, r, rn, a0, a0n, exp, ne, m, nm, tu);
 }
 
 status powmod_pow2(const exec &e, limb *out, const limb *a, size_t na, const limb *exp, size_t ne, size_t t,
@@ -721,11 +808,11 @@ status powmod_one(const exec &e, core::limb *r, size_t &rn, const core::limb *a,
             const limb a0 = mod_1(a, na, m[0]);
             return powmod_odd_core(e, r, rn, &a0, a0 ? 1 : 0, exp, ne, m, 1, tu);
         }
-        if (nm <= core::mont::max_limbs) {
+        if (nm <= 16) {
             const size_t red_need = reduce_mod_bytes(na, nm, threads, tu);
             if (start_room < red_need) return insufficient_mem(red_need, start_room);
             frame_scope sc(e.stack);
-            limb a0[core::mont::max_limbs]{};
+            limb a0[16]{};
             size_t a0n = 0;
             const status rs = reduce_mod(e, a0, a0n, a, na, m, nm, tu);
             if (!rs.ok()) return propagate_insuff(rs, start_room, e);
@@ -734,7 +821,7 @@ status powmod_one(const exec &e, core::limb *r, size_t &rn, const core::limb *a,
         const size_t red_need = reduce_mod_bytes(na, nm, threads, tu);
         big_mont_budget b{};
         const size_t ebits = bitlen_n(exp, ne);
-        const unsigned w = ebits < 8 ? 1 : ebits < 24 ? 2 : ebits < 64 ? 3 : ebits < 192 ? 4 : 5;
+        const unsigned w = pow_window_bits(ebits);
         const size_t pow_tbl_limbs = ((size_t(1) << (w - 1)) + 4) * nm;
         const status bs = big_mont_quote(nm, threads, tu, true, pow_tbl_limbs, red_need, start_room, b);
         if (!bs.ok()) return bs;
@@ -790,9 +877,9 @@ status powmod_one(const exec &e, core::limb *r, size_t &rn, const core::limb *a,
                            sbn4::algo::max(plan::binvert_bytes(k, mn_exact, rule), mp_fin.frame_bytes);
     const uint64_t red_b = reduce_mod_bytes(na, mn_exact, threads, tu);
     uint64_t odd_b = 0;
-    if (mn_exact > core::mont::max_limbs) {
+    if (mn_exact > 16) {
         const size_t ebits = bitlen_n(exp, ne);
-        const unsigned w = ebits < 8 ? 1 : ebits < 24 ? 2 : ebits < 64 ? 3 : ebits < 192 ? 4 : 5;
+        const unsigned w = pow_window_bits(ebits);
         const size_t pow_tbl_limbs = ((size_t(1) << (w - 1)) + 3) * mn_exact;
         big_mont_budget b{};
         st = big_mont_quote(mn_exact, threads, tu, true, pow_tbl_limbs + 3 * mn_exact, 0, start_room, b);
@@ -853,6 +940,135 @@ status powmod_one(const exec &e, core::limb *r, size_t &rn, const core::limb *a,
     return ok_status();
 }
 
+[[gnu::always_inline]] inline void addmul_u128(u128_local &lo, uint64_t &hi, u128_local x, uint64_t c) noexcept {
+    const u128_local p0 = u128_local(uint64_t(x)) * c;
+    const u128_local p1 = u128_local(uint64_t(x >> 64)) * c;
+    const u128_local low_sum = u128_local(uint64_t(lo)) + uint64_t(p0);
+    const u128_local mid = u128_local(uint64_t(lo >> 64)) + uint64_t(p0 >> 64) + p1 + (low_sum >> 64);
+    lo = (mid << 64) | uint64_t(low_sum);
+    hi += uint64_t(mid >> 64);
+}
+
+[[gnu::always_inline]] inline void lincomb_mag192(u128_local &s_lo, uint64_t &s_hi, bool &raw_neg, int64_t f,
+                                                u128_local x, int64_t g, u128_local y) noexcept {
+    u128_local pos_lo = 0, neg_lo = 0;
+    uint64_t pos_hi = 0, neg_hi = 0;
+    if (f > 0) addmul_u128(pos_lo, pos_hi, x, uint64_t(f));
+    else if (f < 0) addmul_u128(neg_lo, neg_hi, x, uint64_t(-f));
+    if (g > 0) addmul_u128(pos_lo, pos_hi, y, uint64_t(g));
+    else if (g < 0) addmul_u128(neg_lo, neg_hi, y, uint64_t(-g));
+    raw_neg = (pos_hi < neg_hi) || (pos_hi == neg_hi && pos_lo < neg_lo);
+    if (raw_neg) {
+        const uint64_t bw = (neg_lo < pos_lo) ? 1ull : 0ull;
+        s_lo = neg_lo - pos_lo;
+        s_hi = neg_hi - pos_hi - bw;
+    } else {
+        const uint64_t bw = (pos_lo < neg_lo) ? 1ull : 0ull;
+        s_lo = pos_lo - neg_lo;
+        s_hi = pos_hi - neg_hi - bw;
+    }
+}
+
+[[gnu::always_inline]] inline u128_local lincomb_ab_u128(bool &was_neg, int64_t f, u128_local a, int64_t g,
+                                                          u128_local b) noexcept {
+    u128_local s_lo = 0;
+    uint64_t s_hi = 0;
+    lincomb_mag192(s_lo, s_hi, was_neg, f, a, g, b);
+    return (s_lo >> 30) | (u128_local(s_hi) << 98);
+}
+
+[[gnu::always_inline]] inline u128_local lincomb_u_u128(int64_t f, u128_local u, int64_t g, u128_local v, unsigned k,
+                                                         bool flip_sign, u128_local M, uint64_t neg_m0_inv) noexcept {
+    u128_local s_lo = 0;
+    uint64_t s_hi = 0;
+    bool raw_neg = false;
+    lincomb_mag192(s_lo, s_hi, raw_neg, f, u, g, v);
+    const bool is_neg = raw_neg ^ flip_sign;
+    const uint64_t mask = (uint64_t(1) << k) - 1;
+    const uint64_t q = (uint64_t(s_lo) * neg_m0_inv) & mask;
+    addmul_u128(s_lo, s_hi, M, q);
+    const uint64_t top = s_hi >> k;
+    u128_local out = (s_lo >> k) | (u128_local(s_hi) << (128u - k));
+    if (top || out >= M) out -= M;
+    if (is_neg && out != 0) out = M - out;
+    return out;
+}
+
+inline unsigned pornin_inner_steps(uint64_t &xa, uint64_t &xb, int64_t &f0, int64_t &g0, int64_t &f1, int64_t &g1,
+                                   bool stop_on_zero) noexcept {
+    unsigned k = 0;
+    for (; k < 30 && (!stop_on_zero || xa != 0); ++k) {
+        if (xa & 1) {
+            if (xa < xb) {
+                const uint64_t tx = xa;
+                xa = xb, xb = tx;
+                const int64_t tf = f0;
+                f0 = f1, f1 = tf;
+                const int64_t tg = g0;
+                g0 = g1, g1 = tg;
+            }
+            xa -= xb;
+            f0 -= f1;
+            g0 -= g1;
+        }
+        xa >>= 1;
+        f1 += f1;
+        g1 += g1;
+    }
+    return k;
+}
+
+void invmod_pornin_u128(limb *r, size_t &rn, bool &invertible, const limb *a0, size_t a0n, const limb *m) noexcept {
+    const u128_local M = (u128_local(m[1]) << 64) | m[0];
+    u128_local A = ((a0n == 2 ? u128_local(a0[1]) : u128_local(0)) << 64) | a0[0];
+    u128_local B = M;
+    u128_local U = 1, V = 0;
+    const uint64_t neg_m0_inv = limb(0) - core::binvert_limb(m[0]);
+
+    while (A != 0) {
+        const uint64_t hi_ab = uint64_t((A | B) >> 64);
+        int64_t f0 = 1, g0 = 0, f1 = 0, g1 = 1;
+        if (hi_ab != 0) {
+            const unsigned bl = 128u - unsigned(__builtin_clzll(hi_ab));
+            const unsigned shift = bl - 34;
+            uint64_t xa = (uint64_t(A >> shift) << 30) | (uint64_t(A) & ((1ULL << 30) - 1));
+            uint64_t xb = (uint64_t(B >> shift) << 30) | (uint64_t(B) & ((1ULL << 30) - 1));
+            (void)pornin_inner_steps(xa, xb, f0, g0, f1, g1, false);
+            bool neg_a = false, neg_b = false;
+            const u128_local A_new = lincomb_ab_u128(neg_a, f0, A, g0, B);
+            const u128_local B_new = lincomb_ab_u128(neg_b, f1, A, g1, B);
+            const u128_local U_new = lincomb_u_u128(f0, U, g0, V, 30, neg_a, M, neg_m0_inv);
+            const u128_local V_new = lincomb_u_u128(f1, U, g1, V, 30, neg_b, M, neg_m0_inv);
+            A = A_new, B = B_new, U = U_new, V = V_new;
+        } else {
+            uint64_t xa = uint64_t(A), xb = uint64_t(B);
+            const unsigned k = pornin_inner_steps(xa, xb, f0, g0, f1, g1, true);
+            A = xa, B = xb;
+            if (xa != 0) {
+                const u128_local U_new = lincomb_u_u128(f0, U, g0, V, k, false, M, neg_m0_inv);
+                const u128_local V_new = lincomb_u_u128(f1, U, g1, V, k, false, M, neg_m0_inv);
+                U = U_new, V = V_new;
+            } else {
+                V = lincomb_u_u128(f1, U, g1, V, k, false, M, neg_m0_inv);
+                break;
+            }
+        }
+    }
+
+    if (B == 1) {
+        invertible = true;
+        const uint64_t lo = uint64_t(V), hi = uint64_t(V >> 64);
+        if (hi) {
+            r[0] = lo, r[1] = hi, rn = 2;
+        } else {
+            r[0] = lo, rn = lo ? 1 : 0;
+        }
+    } else {
+        invertible = false;
+        rn = 0;
+    }
+}
+
 status invmod_one(const exec &e, core::limb *r, size_t &rn, bool &invertible, const core::limb *a, size_t na,
                   const core::limb *m, size_t nm, const tuning &tu) noexcept {
     na = strip(a, na);
@@ -904,6 +1120,30 @@ status invmod_one(const exec &e, core::limb *r, size_t &rn, bool &invertible, co
 
     const size_t start_room = e.stack.room();
     const unsigned threads = e.team.t ? e.team.width : 1u;
+    if ((m[0] & 1) && nm == 2) {
+        const bool need_red = cmp_limbs(a, na, m, 2) >= 0;
+        const size_t red_need = need_red ? reduce_mod_bytes(na, 2, threads, tu) : 0;
+        if (start_room < red_need) return insufficient_mem(red_need, start_room);
+        limb a0[2]{};
+        size_t a0n = 0;
+        if (need_red) {
+            const status rs = reduce_mod(e, a0, a0n, a, na, m, 2, tu);
+            if (!rs.ok()) return propagate_insuff(rs, start_room, e);
+        } else {
+            a0n = na;
+            std::memcpy(a0, a, na * sizeof(limb));
+        }
+        if (a0n == 0) {
+            invertible = false, rn = 0;
+            return ok_status();
+        }
+        if (a0n == 1 && a0[0] == 1) {
+            invertible = true, r[0] = 1, rn = 1;
+            return ok_status();
+        }
+        invmod_pornin_u128(r, rn, invertible, a0, a0n, m);
+        return ok_status();
+    }
     if (nm <= gcdext_small_max && na <= gcdext_small_max) {
         limb g[gcdext_small_max], x[gcdext_small_max];
         size_t gn = 0;
@@ -1051,7 +1291,7 @@ status batch_inv_one(const exec &e, core::limb *out, const core::limb *in, size_
     const unsigned threads = e.team.t ? e.team.width : 1u;
 
     if (m[0] & 1) {
-        if (ms <= core::mont::max_limbs) {
+        if (ms <= small_mont_max) {
             const limb inv_neg = limb(0) - core::binvert_limb(m[0]);
             const bool use_stack_p = count * ms <= 128;
             const uint64_t p_bytes = use_stack_p ? 0 : take_limbs_bytes(count * ms);
@@ -1059,7 +1299,7 @@ status batch_inv_one(const exec &e, core::limb *out, const core::limb *in, size_
             limb stack_p[128]{};
             frame_scope sc(e.stack);
             limb *P = use_stack_p ? stack_p : e.stack.take<limb>(count * ms);
-            limb I_buf[core::mont::max_limbs]{}, next_I[core::mont::max_limbs]{}, cur_saved[core::mont::max_limbs]{};
+            limb I_buf[small_mont_max]{}, next_I[small_mont_max]{}, cur_saved[small_mont_max]{};
             std::memcpy(P, in, ms * sizeof(limb));
             for (size_t i = 1; i < count; ++i) {
                 core::mont::kernel::mul_cios(P + i * ms, P + (i - 1) * ms, in + i * nm, m, inv_neg, ms);
@@ -1086,45 +1326,51 @@ status batch_inv_one(const exec &e, core::limb *out, const core::limb *in, size_
             bad_index = count;
             return ok_status();
         }
-
-        gcd_plan gp{};
-        status gst = gcdext_query(ms, ms, gcdext_x, mul_limits{0, threads}, gp, tu);
-        if (!gst.ok()) return gst;
-        const uint64_t need_sub = gp.frame_bytes + take_limbs_bytes(ms);
-        frame_scope sc(e.stack);
-        big_mont bm{};
-        const status bs = bm.setup(e, m, ms, tu, /*need_r2=*/false, (count + 4) * ms, need_sub);
-        if (!bs.ok()) return bs;
-        limb *P = e.stack.take<limb>(count * ms);
-        limb *I_buf = e.stack.take<limb>(ms);
-        limb *next_I = e.stack.take<limb>(ms);
-        limb *cur_saved = e.stack.take<limb>(ms);
-        std::memcpy(P, in, ms * sizeof(limb));
-        for (size_t i = 1; i < count; ++i) {
-            bm.mul(e, P + i * ms, P + (i - 1) * ms, in + i * nm);
+        auto run_batch_big = [&](const exec &be, size_t err_room) noexcept -> status {
+            gcd_plan gp{};
+            status gst = gcdext_query(ms, ms, gcdext_x, mul_limits{0, threads}, gp, tu);
+            if (!gst.ok()) return gst;
+            const uint64_t need_sub = gp.frame_bytes + take_limbs_bytes(ms);
+            frame_scope sc(be.stack);
+            big_mont bm{};
+            const status bs = bm.setup(be, m, ms, tu, /*need_r2=*/false, (count + 4) * ms, need_sub);
+            if (!bs.ok()) return bs;
+            limb *P = be.stack.take<limb>(count * ms);
+            limb *I_buf = be.stack.take<limb>(ms);
+            limb *next_I = be.stack.take<limb>(ms);
+            limb *cur_saved = be.stack.take<limb>(ms);
+            std::memcpy(P, in, ms * sizeof(limb));
+            for (size_t i = 1; i < count; ++i) bm.mul(be, P + i * ms, P + (i - 1) * ms, in + i * nm);
+            bool inv = false;
+            size_t In = 0;
+            const status ist =
+                invmod_one(be, I_buf, In, inv, P + (count - 1) * ms, strip(P + (count - 1) * ms, ms), m, ms, tu);
+            if (!ist.ok()) return propagate_insuff(ist, err_room, be);
+            if (!inv) {
+                all_invertible = false;
+                return find_bad(bad_index);
+            }
+            if (In < ms) std::memset(I_buf + In, 0, (ms - In) * sizeof(limb));
+            for (size_t i = count - 1; i > 0; --i) {
+                std::memcpy(cur_saved, in + i * nm, ms * sizeof(limb));
+                bm.mul(be, out + i * nm, I_buf, P + (i - 1) * ms);
+                if (nm > ms) std::memset(out + i * nm + ms, 0, (nm - ms) * sizeof(limb));
+                bm.mul(be, next_I, I_buf, cur_saved);
+                std::memcpy(I_buf, next_I, ms * sizeof(limb));
+            }
+            std::memcpy(out, I_buf, ms * sizeof(limb));
+            if (nm > ms) std::memset(out + ms, 0, (nm - ms) * sizeof(limb));
+            all_invertible = true;
+            bad_index = count;
+            return ok_status();
+        };
+        if (ms <= 16 && count * ms <= 128) {
+            alignas(64) uint8_t local_buf[small_stack_frame_bytes];
+            frame local_f(local_buf, sizeof(local_buf));
+            const exec local_e{local_f, e.team};
+            return run_batch_big(local_e, sizeof(local_buf));
         }
-        bool inv = false;
-        size_t In = 0;
-        const status ist =
-            invmod_one(e, I_buf, In, inv, P + (count - 1) * ms, strip(P + (count - 1) * ms, ms), m, ms, tu);
-        if (!ist.ok()) return propagate_insuff(ist, start_room, e);
-        if (!inv) {
-            all_invertible = false;
-            return find_bad(bad_index);
-        }
-        if (In < ms) std::memset(I_buf + In, 0, (ms - In) * sizeof(limb));
-        for (size_t i = count - 1; i > 0; --i) {
-            std::memcpy(cur_saved, in + i * nm, ms * sizeof(limb));
-            bm.mul(e, out + i * nm, I_buf, P + (i - 1) * ms);
-            if (nm > ms) std::memset(out + i * nm + ms, 0, (nm - ms) * sizeof(limb));
-            bm.mul(e, next_I, I_buf, cur_saved);
-            std::memcpy(I_buf, next_I, ms * sizeof(limb));
-        }
-        std::memcpy(out, I_buf, ms * sizeof(limb));
-        if (nm > ms) std::memset(out + ms, 0, (nm - ms) * sizeof(limb));
-        all_invertible = true;
-        bad_index = count;
-        return ok_status();
+        return run_batch_big(e, start_room);
     }
 
     // Even modulus fallback

@@ -17,7 +17,7 @@ struct ctx {
 };
 
 // Initialize Montgomery context C for odd modulus m[0..n) > 1 (1 <= n <= max_limbs, m[n-1] != 0, m[0] & 1).
-void init(ctx &C, const limb *m, size_t n) noexcept;
+void init(ctx &C, const limb *m, size_t n, bool need_r2 = true) noexcept;
 
 int cmp(const limb *a, const limb *b, size_t n) noexcept;
 bool is_zero(const limb *a, size_t n) noexcept;

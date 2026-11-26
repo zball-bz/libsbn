@@ -210,6 +210,13 @@
    "isa": "avx512"
   },
   {
+   "path": "src/core/mont/x86_64/mont_cios.S",
+   "language": "asm",
+   "group": "native",
+   "layer": "core",
+   "isa": "x86_64"
+  },
+  {
    "path": "src/core/mont/x86_64/cios.cpp",
    "language": "cxx",
    "group": "native",
@@ -1115,6 +1122,7 @@
  "generators": [
   "tools/import_gmp_asm.py",
   "tools/generate_mul_basecase.py",
+  "tools/generate_mont_cios.py",
   "tools/generate_mulmid_basecase.py",
   "tools/generate_high_half.py",
   "tools/generate_fp_mul.py",

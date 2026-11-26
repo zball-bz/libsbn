@@ -117,7 +117,7 @@
     "src/plan/mod.*",
     "src/plan/mod_*"
    ],
-   "implementations": "Multi-limb Montgomery rings (S tier scalar ADX CIOS/REDC up to 16 limbs and 8-lane IFMA 52-bit wide rings up to 20 digits) and planned modular/number-theoretic primitives (plan/mod.*: powmod with PQ16 stored-spectrum REDC >= 384 limbs, invmod, batch_inv, CRT, Baillie-PSW is_prime, 2-adic Newton is_perfect_power, sqrtmod/cbrtmod/rootmod)."
+   "implementations": "Multi-limb Montgomery rings (S tier generated ADX/BMI2 ASM mul/sqr/redc n=2..8 and C++ CIOS up to 16 limbs, and 8-lane IFMA 52-bit wide rings up to 20 digits) and planned modular/number-theoretic primitives (plan/mod.*: big_mont with exact core::mulhigh REDC and PQ16 stored-spectrum REDC >= 384 limbs, Pornin u128 small odd invmod for nm=2, invmod, batch_inv, CRT, Baillie-PSW is_prime, 2-adic Newton is_perfect_power, sqrtmod/cbrtmod/rootmod)."
   },
   {
    "name": "radix conversion",

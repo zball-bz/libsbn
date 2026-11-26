@@ -182,6 +182,12 @@ bool test_scalar_ctx(gate::rng &g) {
             const std::vector<limb> ref_r2 = ref_pow2_mod(unsigned(128 * n), mv);
             ok = ok && ref_cmp(C.one, n, ref_one.data(), ref_one.size()) == 0;
             ok = ok && ref_cmp(C.r2, n, ref_r2.data(), ref_r2.size()) == 0;
+            {
+                ctx C_nor2{};
+                init(C_nor2, mv.data(), n, false);
+                ok = ok && ref_cmp(C_nor2.one, n, ref_one.data(), ref_one.size()) == 0;
+                ok = ok && is_zero(C_nor2.r2, max_limbs);
+            }
 
             std::vector<limb> a(n), b(n), r(n), tmp(n), tbuf(2 * n);
             for (int rep = 0; rep < 8; ++rep) {
@@ -218,6 +224,11 @@ bool test_scalar_ctx(gate::rng &g) {
                 tmp = bm;
                 mul(C, tmp.data(), am.data(), tmp.data());
                 ok = ok && tmp == r;
+                tmp = am;
+                mul(C, tmp.data(), tmp.data(), tmp.data());
+                from(C, tmp.data(), tmp.data());
+                const std::vector<limb> ex_sq_alias = ref_mulmod(a, a, mv);
+                ok = ok && ref_cmp(tmp.data(), n, ex_sq_alias.data(), ex_sq_alias.size()) == 0;
 
                 sqr(C, r.data(), am.data());
                 from(C, tmp.data(), r.data());

@@ -107,13 +107,13 @@ void redc_fixed(limb *r, limb *t, const limb *m, limb inv) noexcept {
 void mul_cios(limb *r, const limb *a, const limb *b, const limb *m, limb inv, size_t n) noexcept {
     switch (n) {
     case 1: mul_cios_fixed<1>(r, a, b, m, inv); break;
-    case 2: mul_cios_fixed<2>(r, a, b, m, inv); break;
-    case 3: mul_cios_fixed<3>(r, a, b, m, inv); break;
-    case 4: mul_cios_fixed<4>(r, a, b, m, inv); break;
-    case 5: mul_cios_fixed<5>(r, a, b, m, inv); break;
-    case 6: mul_cios_fixed<6>(r, a, b, m, inv); break;
-    case 7: mul_cios_fixed<7>(r, a, b, m, inv); break;
-    case 8: mul_cios_fixed<8>(r, a, b, m, inv); break;
+    case 2: sbn4_mont_mul_2(r, a, b, m, inv); break;
+    case 3: sbn4_mont_mul_3(r, a, b, m, inv); break;
+    case 4: sbn4_mont_mul_4(r, a, b, m, inv); break;
+    case 5: sbn4_mont_mul_5(r, a, b, m, inv); break;
+    case 6: sbn4_mont_mul_6(r, a, b, m, inv); break;
+    case 7: sbn4_mont_mul_7(r, a, b, m, inv); break;
+    case 8: sbn4_mont_mul_8(r, a, b, m, inv); break;
     case 9: mul_cios_fixed<9>(r, a, b, m, inv); break;
     case 10: mul_cios_fixed<10>(r, a, b, m, inv); break;
     case 11: mul_cios_fixed<11>(r, a, b, m, inv); break;
@@ -126,16 +126,48 @@ void mul_cios(limb *r, const limb *a, const limb *b, const limb *m, limb inv, si
     }
 }
 
+void sqr_mont(limb *r, const limb *a, const limb *m, limb inv, size_t n) noexcept {
+    limb t[16];
+    switch (n) {
+    case 1: mul_cios_fixed<1>(r, a, a, m, inv); break;
+    case 2: sbn4_mont_sqr_2(r, a, m, inv); break;
+    case 3: sbn4_mont_sqr_3(r, a, m, inv); break;
+    case 4: sbn4_mont_sqr_4(r, a, m, inv); break;
+    case 5:
+        core::sqr_fixed[4](t, a);
+        sbn4_mont_redc_5(r, t, m, inv);
+        break;
+    case 6:
+        core::sqr_fixed[5](t, a);
+        sbn4_mont_redc_6(r, t, m, inv);
+        break;
+    case 7:
+        core::sqr_fixed[6](t, a);
+        sbn4_mont_redc_7(r, t, m, inv);
+        break;
+    case 8:
+        core::sqr_fixed[7](t, a);
+        sbn4_mont_redc_8(r, t, m, inv);
+        break;
+    default: {
+        limb tw[32];
+        core::sqr_basecase(tw, a, n);
+        redc(r, tw, m, inv, n);
+        break;
+    }
+    }
+}
+
 void redc(limb *r, limb *t, const limb *m, limb inv, size_t n) noexcept {
     switch (n) {
     case 1: redc_fixed<1>(r, t, m, inv); break;
-    case 2: redc_fixed<2>(r, t, m, inv); break;
-    case 3: redc_fixed<3>(r, t, m, inv); break;
-    case 4: redc_fixed<4>(r, t, m, inv); break;
-    case 5: redc_fixed<5>(r, t, m, inv); break;
-    case 6: redc_fixed<6>(r, t, m, inv); break;
-    case 7: redc_fixed<7>(r, t, m, inv); break;
-    case 8: redc_fixed<8>(r, t, m, inv); break;
+    case 2: sbn4_mont_redc_2(r, t, m, inv); break;
+    case 3: sbn4_mont_redc_3(r, t, m, inv); break;
+    case 4: sbn4_mont_redc_4(r, t, m, inv); break;
+    case 5: sbn4_mont_redc_5(r, t, m, inv); break;
+    case 6: sbn4_mont_redc_6(r, t, m, inv); break;
+    case 7: sbn4_mont_redc_7(r, t, m, inv); break;
+    case 8: sbn4_mont_redc_8(r, t, m, inv); break;
     case 9: redc_fixed<9>(r, t, m, inv); break;
     case 10: redc_fixed<10>(r, t, m, inv); break;
     case 11: redc_fixed<11>(r, t, m, inv); break;

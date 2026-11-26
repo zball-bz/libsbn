@@ -40,11 +40,35 @@ namespace kernel {
 // r may alias a or b; a may equal b; stack only, zero allocations.
 void mul_cios(limb *r, const limb *a, const limb *b, const limb *m, limb inv, size_t n) noexcept;
 
+// r[0..n) = (a^2 * 2^(-64*n)) mod m, where inv = -m[0]^-1 mod 2^64, n in [1, 16], and a < m.
+// r may alias a; stack only, zero allocations.
+void sqr_mont(limb *r, const limb *a, const limb *m, limb inv, size_t n) noexcept;
+
 // r[0..n) = (t * 2^(-64*n)) mod m for t[0..2*n) < m * 2^(64*n), overwriting t[0..2*n). n in [1, 16].
 void redc(limb *r, limb *t, const limb *m, limb inv, size_t n) noexcept;
 
 }  // namespace kernel
 }  // namespace sbn4::core::mont
+
+extern "C" {
+void sbn4_mont_mul_2(uint64_t *, const uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_mul_3(uint64_t *, const uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_mul_4(uint64_t *, const uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_mul_5(uint64_t *, const uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_mul_6(uint64_t *, const uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_mul_7(uint64_t *, const uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_mul_8(uint64_t *, const uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_redc_2(uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_redc_3(uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_redc_4(uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_redc_5(uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_redc_6(uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_redc_7(uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_redc_8(uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_sqr_2(uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_sqr_3(uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_sqr_4(uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+}
 
 #if defined(__AVX512F__) && defined(__AVX512DQ__) && defined(__AVX512IFMA__)
 #include "core/mont/avx512/ring8_wide.hpp"
