@@ -256,26 +256,31 @@ int main() {
         }
         CHECK(ok);
     }
-    // is_prime_word
+    // is_prime_word (both likely_prime false and true)
     {
         bool ok = true;
         unsigned primes = 0, probable = 0;
         for (unsigned b = 65; b <= 104; ++b)
             for (int i = 0; i < 40; ++i) {
                 const u128 n = rnd_bits(g, b) | (i & 1 ? 1 : 0);
-                proof how;
-                const bool p = is_prime_word(n, &how), want = ref_prime(n);
-                ok = ok && p == want && how == (p && n >= psi_13 ? proof::probable : proof::proven);
+                proof how = proof::probable, how_l = proof::probable;
+                const bool p = is_prime_word(n, &how, false), pl = is_prime_word(n, &how_l, true),
+                           want = ref_prime(n);
+                ok = ok && p == want && pl == want &&
+                     how == (p && n >= psi_13 ? proof::probable : proof::proven) && how_l == how;
                 primes += p, probable += how == proof::probable;
             }
         for (unsigned b = 65; b <= 104; b += 3) {   // random primes, balanced semiprimes, prime squares
             const u128 p = rnd_prime(g, b);
-            proof how;
-            ok = ok && is_prime_word(p, &how) && how == (p >= psi_13 ? proof::probable : proof::proven);
+            proof how = proof::proven;
+            ok = ok && is_prime_word(p, &how, false) && how == (p >= psi_13 ? proof::probable : proof::proven);
+            ok = ok && is_prime_word(p, &how, true) && how == (p >= psi_13 ? proof::probable : proof::proven);
             const u128 q = rnd_prime(g, b / 2), r = rnd_prime(g, b - b / 2);
-            ok = ok && !is_prime_word(q * r, &how) && how == proof::proven;
+            ok = ok && !is_prime_word(q * r, &how, false) && how == proof::proven;
+            ok = ok && !is_prime_word(q * r, &how, true) && how == proof::proven;
             const u128 h = rnd_prime(g, b / 2);
-            ok = ok && !is_prime_word(h * h, &how) && how == proof::proven;
+            ok = ok && !is_prime_word(h * h, &how, false) && how == proof::proven;
+            ok = ok && !is_prime_word(h * h, &how, true) && how == proof::proven;
         }
         // Chernick Carmichael numbers (6k+1)(12k+1)(18k+1) between 2^64 and 2^104
         unsigned car = 0;
@@ -284,7 +289,7 @@ int main() {
             const u128 a = 6 * k + 1, b = 12 * k + 1, c = 18 * k + 1, n = a * b * c;
             if (n >> 104 || !(n >> 64)) continue;
             if (!ref_mr13(a) || !ref_mr13(b) || !ref_mr13(c)) continue;
-            ++car, ok = ok && !is_prime_word(n);
+            ++car, ok = ok && !is_prime_word(n, nullptr, false) && !is_prime_word(n, nullptr, true);
         }
         // psi_12 and psi_13 (strong pseudoprimes to the first 12 and 13 prime bases)
         proof how;
@@ -294,13 +299,15 @@ int main() {
              ref_mr13(2575672364521ull);
         for (u128 a : {2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37}) ok = ok && ref_sprp(psi_12, a) && ref_sprp(psi_13, a);
         ok = ok && !ref_sprp(psi_12, 41) && ref_sprp(psi_13, 41);
-        ok = ok && !is_prime_word(psi_12) && !is_prime_word(psi_13);
+        ok = ok && !is_prime_word(psi_12, nullptr, false) && !is_prime_word(psi_12, nullptr, true) &&
+             !is_prime_word(psi_13, nullptr, false) && !is_prime_word(psi_13, nullptr, true);
         // a strong pseudoprime to the first 17 primes (Sorenson and Webster's bound on psi_16, psi_17): only the
         // Lucas test rejects it, and the answer is proven
         const u128 sw17 = u128(564132928021909221ull) * 1000000000000ull + 14087501701ull;
         for (u128 a : {2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59}) ok = ok && ref_sprp(sw17, a);
         uint32_t P;
-        ok = ok && !ref_lucas(sw17, P) && !is_prime_word(sw17, &how) && how == proof::proven;
+        ok = ok && !ref_lucas(sw17, P) && !is_prime_word(sw17, &how, false) && how == proof::proven &&
+             !is_prime_word(sw17, &how, true) && how == proof::proven;
         // outside the domain, below 2^64
         ok = ok && !is_prime_word(word_limit + 1, &how) && how == proof::composite_unfactored;
         for (int i = 0; i < 2000; ++i) {

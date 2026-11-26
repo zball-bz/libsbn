@@ -11,6 +11,8 @@
 //     (V_0, V_1) = (2, P); n passes when U_d = 0 (for Q = 1, D U_d = 2 V_{d+1} - P V_d) and V_d = +-2, or
 //     V_{d 2^r} = 0 for some 0 <= r < s - 1. With D = P^2 - 4 and (D / n) = -1 this and base-2 Miller-Rabin are
 //     Baillie-PSW.
+//   sprp_lucas_same: interleaved single-vector Miller-Rabin (8 bases in b) and extra-strong Lucas ladder modulo one n,
+//     sharing the squaring loop latency so Lucas costs almost zero extra time when chains are latency-bound.
 // Bases and P are in Montgomery form; results are masks, bit 8 v + l for lane l of vector v.
 #pragma once
 #include "nt/lanes.hpp"
@@ -138,6 +140,42 @@ typename Ring::mask lucas_same(const Ring &r, const typename Ring::value &P, u12
         v0 = r.sub(r.sqr(v0), two);
     }
     return pass;
+}
+
+// Interleaved 8-base Miller-Rabin (all 8 lanes in b) and extra-strong Lucas test (P replicated across lanes, tested on
+// lane 0) modulo one n. Returns true iff all 8 bases pass strong probable prime AND lane 0 passes extra-strong Lucas.
+template <class Ring>
+bool sprp_lucas_same(const Ring &r, const typename Ring::value &b, const typename Ring::value &P, u128 d_mr,
+                     unsigned s_mr, u128 d_lu, unsigned s_lu) noexcept {
+    using value = typename Ring::value;
+    const value two = r.add(r.one, r.one), minus_two = r.sub(Ring::zero(), two);
+    const value m1 = r.sub(Ring::zero(), r.one);
+    value x = b, v0 = two, v1 = P;
+    const int top_mr = int(top_bit(d_mr)), top_lu = int(top_bit(d_lu));
+    const int top = top_mr - 1 > top_lu ? top_mr - 1 : top_lu;
+    for (int i = top; i >= 0; --i) {
+        if (i < top_mr) x = r.sqr(x);
+        const value w = i <= top_lu ? r.sub(r.mul(v0, v1), P) : v0;
+        if (i < top_mr && (d_mr >> i & 1)) x = r.mul(x, b);
+        if (i <= top_lu) {
+            if (d_lu >> i & 1) v1 = r.sub(r.sqr(v1), two), v0 = w;
+            else v0 = r.sub(r.sqr(v0), two), v1 = w;
+        }
+    }
+    uint8_t pass_mr = r.equal(x, r.one) | r.equal(x, m1);
+    for (unsigned k = 1; k < s_mr && pass_mr != 0xff; ++k) {
+        x = r.sqr(x);
+        pass_mr |= r.equal(x, m1);
+        const uint8_t ones = r.equal(x, r.one);
+        if (ones & ~pass_mr) return false;
+    }
+    if (pass_mr != 0xff) return false;
+    uint8_t pass_lu = r.equal(r.add(v1, v1), r.mul(P, v0)) & (r.equal(v0, two) | r.equal(v0, minus_two));
+    for (unsigned k = 0; k + 1 < s_lu && !(pass_lu & 1); ++k) {
+        pass_lu |= r.is_zero(v0);
+        v0 = r.sub(r.sqr(v0), two);
+    }
+    return (pass_lu & 1) != 0;
 }
 
 }  // namespace sbn4::nt

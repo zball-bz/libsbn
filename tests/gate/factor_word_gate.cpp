@@ -120,9 +120,10 @@ u128 rnd_prime(gate::rng &g, unsigned b) {
     }
 }
 
-// [p]P by PRAC = by the ladder (projectively) for every prime in the table, on 8 curves modulo n, ring R
+// [p]P by affine PRAC = by projective ladder (and projective PRAC), plus D=210 baby/giant points = ladder,
+// plus batch_inv_8 / batch_inv_array / batch_inv_lanes_time checks on ring R
 template <class Ring>
-bool prac_matches(u128 n, gate::rng &g) {
+bool ecm_primitives_match(u128 n, gate::rng &g) {
     lane_moduli<Ring::digits> c;
     if (!lane_setup_same<Ring::digits, Ring::lazy>(n, c)) return false;
     const Ring r(c, true);
@@ -131,16 +132,105 @@ bool prac_matches(u128 n, gate::rng &g) {
     xpoint<Ring> P[1];
     typename Ring::value A24[1], C24[1];
     suyama(r, s, P[0], A24[0], C24[0]);
+
+    // Check affine conversion a24 = A24 / C24 via batch_inv_8 against invmod_odd
+    typename Ring::value invC;
+    u128 fac = 0;
+    const bool inv_ok = batch_inv_8(r, C24[0], n, invC, fac);
+    if (!inv_ok) return fac > 1 && fac < n && n % fac == 0;
+    uint64_t cd[Ring::digits * 8], id[Ring::digits * 8];
+    Ring::store(r.from(C24[0]), cd);
+    Ring::store(r.from(invC), id);
+    for (unsigned l = 0; l < 8; ++l) {
+        u128 cv = 0, iv = 0;
+        for (unsigned j = 0; j < Ring::digits; ++j)
+            cv |= u128(cd[8 * j + l]) << (52 * j), iv |= u128(id[8 * j + l]) << (52 * j);
+        if (ref_mul(cv, iv, n) != 1) return false;
+    }
+
+    // Check batch_inv_array on arrays of K = 11 and K = 64 vectors
+    typename Ring::value zv[64], zi[64];
+    for (unsigned k = 0; k < 64; ++k) {
+        uint32_t vs[8];
+        for (unsigned l = 0; l < 8; ++l) vs[l] = 3 + uint32_t(g.below(10000));
+        zv[k] = small_multiple(r, vs, 15);
+    }
+    if (!batch_inv_array(r, zv, 11, n, zi, fac)) return fac > 1 && fac < n && n % fac == 0;
+    for (unsigned k = 0; k < 11; ++k)
+        if (r.equal(r.mul(zv[k], zi[k]), r.one) != 0xff) return false;
+    if (!batch_inv_array(r, zv, 64, n, zi, fac)) return fac > 1 && fac < n && n % fac == 0;
+    for (unsigned k = 0; k < 64; ++k)
+        if (r.equal(r.mul(zv[k], zi[k]), r.one) != 0xff) return false;
+
+    const curve_aff<Ring> Caff[1] = {{r.mul(A24[0], invC)}};
     bool ok = true;
     for (unsigned i = 0; i < gen::prac_count; ++i) {
         const unsigned p = gen::prac_p[i];
-        xpoint<Ring> A[1] = {P[0]}, R0[1], R1[1];
+        xpoint<Ring> A[1] = {P[0]}, A_aff[1] = {P[0]}, R0[1], R1[1];
         prac(r, A, p, gen::prac_r[i], A24, C24);
+        prac_c(r, A_aff, p, gen::prac_r[i], Caff);
         const uint64_t k[1] = {p};
         ladder(r, R0, R1, P, A24, C24, k, 32 - unsigned(__builtin_clz(p)));
         ok = ok && r.equal(r.mul(A[0].X, R0[0].Z), r.mul(R0[0].X, A[0].Z)) == 0xff;
+        ok = ok && r.equal(r.mul(A_aff[0].X, R0[0].Z), r.mul(R0[0].X, A_aff[0].Z)) == 0xff;
+    }
+
+    // Check D = 210 baby chain and S = [210]Q against ladder
+    const xpoint<Ring> Q = P[0];
+    const xpoint<Ring> Q2 = xdbl(r, Q, Caff[0]);
+    const xpoint<Ring> Q3 = xadd(r, Q2, Q, Q);
+    const xpoint<Ring> Q5 = xadd(r, Q3, Q2, Q);
+    const xpoint<Ring> Q6 = xdbl(r, Q3, Caff[0]);
+    xpoint<Ring> c1[18], c5[17];
+    c1[0] = Q, c1[1] = xadd(r, Q6, Q, Q5);
+    for (unsigned k = 2; k < 18; ++k) c1[k] = xadd(r, c1[k - 1], Q6, c1[k - 2]);
+    c5[0] = Q5, c5[1] = xadd(r, Q6, Q5, Q);
+    for (unsigned k = 2; k < 17; ++k) c5[k] = xadd(r, c5[k - 1], Q6, c5[k - 2]);
+    for (unsigned b = 0; b < gen::stage2_210_babies_count; ++b) {
+        const unsigned idx = gen::stage2_210_baby[b];
+        const xpoint<Ring> got = (idx % 6 == 1) ? c1[idx / 6] : c5[idx / 6];
+        xpoint<Ring> R0[1], R1[1];
+        const uint64_t k[1] = {idx};
+        if (idx == 1) R0[0] = Q;
+        else ladder_c(r, R0, R1, P, Caff, k, 32 - unsigned(__builtin_clz(idx)));
+        ok = ok && r.equal(r.mul(got.X, R0[0].Z), r.mul(R0[0].X, got.Z)) == 0xff;
+    }
+    const xpoint<Ring> Q70 = xdbl(r, c5[5], Caff[0]);
+    const xpoint<Ring> Q105 = xadd(r, Q70, c5[5], c5[5]);
+    const xpoint<Ring> S210 = xdbl(r, Q105, Caff[0]);
+    {
+        xpoint<Ring> R0[1], R1[1];
+        const uint64_t k[1] = {210};
+        ladder_c(r, R0, R1, P, Caff, k, 8);
+        ok = ok && r.equal(r.mul(S210.X, R0[0].Z), r.mul(R0[0].X, S210.Z)) == 0xff;
     }
     return ok;
+}
+
+template <class Ring>
+bool batch_inv_lanes_ok(unsigned bits, gate::rng &g) {
+    u128 mod[8];
+    for (unsigned l = 0; l < 8; ++l) mod[l] = (rnd_bits(g, bits) | 1);
+    lane_moduli<Ring::digits> c;
+    if (!lane_setup<Ring::digits, Ring::lazy>(mod, c)) return false;
+    const Ring r(c, true);
+    typename Ring::value z[64], zi[64];
+    for (unsigned i = 0; i < 64; ++i) {
+        uint32_t vs[8];
+        for (unsigned l = 0; l < 8; ++l) vs[l] = 3 + uint32_t(g.below(5000));
+        z[i] = small_multiple(r, vs, 13);
+    }
+    u128 facs[8] = {};
+    uint8_t valid = 0xff;
+    batch_inv_lanes_time(r, z, 64, mod, zi, facs, valid);
+    for (unsigned i = 0; i < 64; ++i) {
+        const typename Ring::value prod = r.mul(z[i], zi[i]);
+        const uint8_t eq = r.equal(prod, r.one);
+        if ((eq & valid) != valid) return false;
+    }
+    for (unsigned l = 0; l < 8; ++l)
+        if (facs[l] && (facs[l] <= 1 || facs[l] >= mod[l] || mod[l] % facs[l] != 0)) return false;
+    return true;
 }
 
 unsigned checked = 0;
@@ -217,22 +307,50 @@ int main() {
     for (unsigned k = 1; k < 104; ++k) ok = ok && check(u128(1) << k);
     for (unsigned b = 60; b <= 104; b += 4) ok = ok && check(rnd_prime(g, b));
     CHECK(ok && car == 10);
-    // PRAC = the ladder on every ring kind; the switches: the ladder, 1 .. 4 vectors, rho or ECM only
+    // invmod_odd, PRAC affine/projective = ladder, D=210 babies, batch_inv_lanes_time on all ring kinds
     ok = true;
-    for (int i = 0; i < 3; ++i) {
-        ok = ok && prac_matches<kernel::ring8<1, true>>(rnd_bits(g, 49) | 1, g);
-        ok = ok && prac_matches<kernel::ring8<1, false>>(rnd_bits(g, 52) | 1, g);
-        ok = ok && prac_matches<kernel::ring8<2, true>>(rnd_bits(g, 90) | 1, g);
-        ok = ok && prac_matches<kernel::ring8<2, false>>(rnd_bits(g, 104) | 1, g);
+    {
+        for (int i = 0; i < 200; ++i) {
+            const u128 m64 = rnd_bits(g, 63) | 1, a64 = (rnd_bits(g, 62) | 0) % m64;
+            u128 inv = 0;
+            const u128 gv = invmod_odd(a64, m64, inv);
+            ok = ok && m64 % gv == 0 && (a64 == 0 ? gv == m64 : a64 % gv == 0);
+            if (gv == 1) ok = ok && ref_mul(a64, inv, m64) == 1 && inv < m64;
+            const u128 m104 = rnd_bits(g, 103) | 1, a104 = rnd_bits(g, 102) % m104;
+            const u128 g2 = invmod_odd(a104, m104, inv);
+            ok = ok && m104 % g2 == 0 && (a104 == 0 ? g2 == m104 : a104 % g2 == 0);
+            if (g2 == 1) ok = ok && ref_mul(a104, inv, m104) == 1 && inv < m104;
+        }
+        // edge cases for invmod_odd: a = 0, a = 1, shared factor, n = 2^64 - 1
+        u128 inv = 0;
+        ok = ok && invmod_odd(0, 15, inv) == 15 && invmod_odd(1, 15, inv) == 1 && inv == 1;
+        ok = ok && invmod_odd(6, 15, inv) == 3;
+        ok = ok && invmod_odd(~uint64_t(0) - 2, ~uint64_t(0), inv) == 1 &&
+             u128(uint64_t(~uint64_t(0) - 2)) * uint64_t(inv) % ~uint64_t(0) == 1;
     }
-    ok = ok && prac_matches<portable::ring8<2, true>>(rnd_bits(g, 80) | 1, g);
+    for (int i = 0; i < 2; ++i) {
+        ok = ok && ecm_primitives_match<kernel::ring8<1, true>>(rnd_bits(g, 49) | 1, g);
+        ok = ok && ecm_primitives_match<kernel::ring8<1, false>>(rnd_bits(g, 52) | 1, g);
+        ok = ok && ecm_primitives_match<kernel::ring8<2, true>>(rnd_bits(g, 90) | 1, g);
+        ok = ok && ecm_primitives_match<kernel::ring8<2, false>>(rnd_bits(g, 104) | 1, g);
+    }
+    ok = ok && ecm_primitives_match<portable::ring8<2, true>>(rnd_bits(g, 80) | 1, g);
+    ok = ok && batch_inv_lanes_ok<kernel::ring8<1, true>>(49, g) && batch_inv_lanes_ok<kernel::ring8<2, true>>(90, g) &&
+         batch_inv_lanes_ok<portable::ring8<2, true>>(90, g);
     CHECK(ok);
     ok = true;
-    for (unsigned variant = 0; variant < 12; ++variant) {
+    for (unsigned variant = 0; variant < 19; ++variant) {
         factor_plans p = factor_defaults();
+        if (variant == 18) p.stage2 = ecm_stage2::pairs210, p.affine_a24_bits = 255;
+        if (variant == 17) p.mont64_ecm_k = 4, p.affine_a24_bits = 0;
+        if (variant == 16) p.mont64_ecm_k = 2, p.affine_a24_bits = 0;
+        if (variant == 15) p.stage2 = ecm_stage2::affine210, p.affine_a24_bits = 255;
+        if (variant == 14) p.stage2 = ecm_stage2::affine210, p.affine_a24_bits = 0;
+        if (variant == 13) p.stage2 = ecm_stage2::affine60, p.affine_a24_bits = 0;
+        if (variant == 12) p.stage2 = ecm_stage2::pairs, p.affine_a24_bits = 0;
         if (variant == 11) p.mont_once = false;
-        if (variant == 9) p.stage2 = ecm_stage2::branch;
-        if (variant == 10) p.stage2 = ecm_stage2::branch, p.vectors = 2;
+        if (variant == 9) p.stage2 = ecm_stage2::branch, p.affine_a24_bits = 255;
+        if (variant == 10) p.stage2 = ecm_stage2::branch, p.vectors = 2, p.affine_a24_bits = 0;
         if (variant == 6) p.ramp_step = 0;
         if (variant == 7) p.ramp_min = 0, p.ramp_start = 24, p.ramp_step = 4;
         if (variant == 8) p.rho_bits = 0, p.rho_lanes_bits = 50;
@@ -334,22 +452,56 @@ int main() {
                 }
             }
     CHECK(ok);
-    // factor_words = factor_word
+    // factor_words = factor_word across diverse sizes, tail-folding, homogeneous semiprimes, batch_rho on/off, edge cases
     ok = true;
     {
-        std::vector<u128> v(37);
-        for (auto &x : v) x = g.below(3) ? rnd_bits(g, 1 + unsigned(g.below(80))) : rnd_prime(g, 30) * rnd_prime(g, 30);
-        std::vector<word_factor> out(v.size() * word_factor_max);
-        std::vector<unsigned> counts(v.size());
-        factor_words(v.data(), v.size(), out.data(), counts.data());
-        for (size_t i = 0; i < v.size(); ++i) {
-            word_factor f[word_factor_max];
-            const unsigned k = factor_word(v[i], f);
-            ok = ok && counts[i] == k;
-            for (unsigned j = 0; j < k && ok; ++j)
-                ok = out[word_factor_max * i + j].p == f[j].p && out[word_factor_max * i + j].e == f[j].e &&
-                     out[word_factor_max * i + j].how == f[j].how;
+        auto verify_batch = [&](const std::vector<u128> &v, const factor_plans *pp) {
+            std::vector<word_factor> out(v.size() * word_factor_max);
+            std::vector<unsigned> counts(v.size());
+            if (pp) factor_words_with(v.data(), v.size(), out.data(), counts.data(), *pp);
+            else factor_words(v.data(), v.size(), out.data(), counts.data());
+            for (size_t i = 0; i < v.size() && ok; ++i) {
+                word_factor f[word_factor_max];
+                const unsigned k = pp ? factor_word_with(v[i], f, *pp) : factor_word(v[i], f);
+                ok = ok && counts[i] == k;
+                for (unsigned j = 0; j < k && ok; ++j)
+                    ok = out[word_factor_max * i + j].p == f[j].p && out[word_factor_max * i + j].e == f[j].e &&
+                         out[word_factor_max * i + j].how == f[j].how;
+            }
+        };
+        factor_words(nullptr, 0, nullptr, nullptr);
+        for (size_t sz : {size_t(1), size_t(2), size_t(7), size_t(8), size_t(9), size_t(15), size_t(16), size_t(31),
+                          size_t(37), size_t(65), size_t(133)}) {
+            std::vector<u128> v(sz);
+            for (size_t i = 0; i < sz; ++i) {
+                if (i == 0 && sz >= 8) v[i] = 0;
+                else if (i == 1 && sz >= 8) v[i] = 1;
+                else if (i == 2 && sz >= 8) v[i] = word_limit;
+                else if (i % 5 == 0) v[i] = rnd_prime(g, 20) * rnd_prime(g, 20);
+                else if (i % 5 == 1) v[i] = rnd_prime(g, 42) * rnd_prime(g, 44);
+                else v[i] = rnd_bits(g, 1 + unsigned(g.below(104)));
+            }
+            verify_batch(v, nullptr);
         }
+        // test batch_rho_bits = 50 on D=1 semiprimes (including tail-folded & >16 batches) and D=2 semiprimes
+        factor_plans p_brho = factor_defaults();
+        p_brho.batch_rho_bits = 50;
+        std::vector<u128> d1(25);
+        for (auto &x : d1) x = rnd_prime(g, 20) * rnd_prime(g, 20);
+        d1[3] = rnd_prime(g, 16) * rnd_prime(g, 17);
+        d1[4] = d1[3];   // duplicate
+        const u128 p3 = rnd_prime(g, 16);
+        d1[5] = p3 * p3 * rnd_prime(g, 16);   // square * prime
+        verify_batch(d1, &p_brho);
+        factor_plans p_becm = factor_defaults();
+        p_becm.batch_rho_bits = 0, p_becm.stage2 = ecm_stage2::pairs210;
+        verify_batch(d1, &p_becm);
+        std::vector<u128> d2(19);
+        for (size_t i = 0; i < d2.size(); ++i)
+            d2[i] = rnd_prime(g, 35 + unsigned(i % 15)) * rnd_prime(g, 36 + unsigned(i % 14));
+        verify_batch(d2, nullptr);
+        p_becm.stage2 = ecm_stage2::affine210;
+        verify_batch(d2, &p_becm);
     }
     CHECK(ok);
     std::printf("factor_word_gate: %u factorizations (every n to 20000, random, semiprimes 22..104 bits, prime powers, "

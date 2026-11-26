@@ -24,9 +24,10 @@ inline constexpr u128 psi_13 = (u128(179817) << 64) | 5885577656943027709ull;
 //   2^35 <= n < 2^52 with likely_prime: trial division to 53, then Miller-Rabin to the whole deterministic base set
 //     (at most 8 bases) in the lanes of one vector, one pass;
 //   n < 2^64: nt::is_prime (likely_prime picks its order);
-//   otherwise trial division to 53, Miller-Rabin to the first 16 primes in two interleaved 8-lane vectors (one
-//   chain's latency; deterministic below psi_13), above psi_13 also the extra strong Lucas test (Baillie-PSW, how
-//   probable).
+//   otherwise trial division to 53, below psi_13 Miller-Rabin to the first 16 primes in two interleaved 8-lane vectors
+//   (deterministic below psi_13); at or above psi_13 with likely_prime = true, first check squares / Jacobi(P^2-4, n)
+//   then run 8 bases {2..19} and the extra strong Lucas test interleaved in one pass (Baillie-PSW, how probable), or
+//   with likely_prime = false run 8 bases first then Lucas on survivors.
 bool is_prime_word(u128 n, proof *how = nullptr, bool likely_prime = false) noexcept;
 
 // How is_prime_words finishes the words below 2^64 that pass base 2 (a switch for the probes): their other bases as
@@ -52,13 +53,14 @@ struct word_factor {
 inline constexpr unsigned word_factor_max = 22;
 
 // The factorization of n (1 <= n < 2^104) into out[0 .. returned), ascending primes with exponents; n = 1: none;
-// n = 0: none; n >= 2^104: one entry {n, 1, composite_unfactored}. Trial division to 1021, then is_prime_word,
-// perfect powers, Pollard-Brent rho for small parts and ECM (8 curves to a vector, Suyama's parametrization, stage 1 by
-// the Montgomery ladder, stage 2 baby step giant step with D = 60) for the rest; a part ECM leaves after its effort
+// n = 0: none; n >= 2^104: one entry {n, 1, composite_unfactored}. Trial division to 16381 (sqrt(n) below 2^32), then
+// is_prime_word, perfect powers, and ECM (8 curves to a vector, Suyama's parametrization, stage 1 by PRAC chains,
+// stage 2 BSGS with D = 60 projective or D = 210 batch-affine above B2 = 2500); a part ECM leaves after its effort
 // enters as composite_unfactored (not expected below 2^104).
 unsigned factor_word(u128 n, word_factor *out) noexcept;
 
-// factor_word for n[0 .. count): word i's entries at out[word_factor_max i ..), their count in counts[i]
+// Batched factorization for n[0 .. count): word i's entries at out[word_factor_max i ..), count in counts[i], using
+// batched trial division, batched is_prime_words, and multi-n 8/16-lane ECM with tail-folding and zero heap allocation.
 void factor_words(const u128 *n, size_t count, word_factor *out, unsigned *counts) noexcept;
 
 }  // namespace sbn4::nt

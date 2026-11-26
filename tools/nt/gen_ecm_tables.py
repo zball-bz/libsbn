@@ -7,9 +7,13 @@
     and nearby values) whose chain takes the fewest additions and doublings; the chain itself follows from p and r
     (nt/ecm_lanes.hpp, prac). Every chain is checked here on integers standing for points (x-only: an addition
     returns the other of P + Q, P - Q given one of them) to compute p, and its operation count is listed;
-  - stage 2 (baby step giant step, D = 60): for j = 0 .. J_MAX the babies i in (1, 7, 11, 13, 17, 19, 23, 29) for
-    which 60 j - i or 60 j + i is prime (bit b for baby b); a plan uses the rows for its giants, and primes at or below
-    B1 or just above B2 that share a row cost a product each and change nothing.
+  - stage 2 (baby step giant step, D = 60 and D = 210):
+    * D = 60: for j = 0 .. J_MAX the babies i in (1, 7, 11, 13, 17, 19, 23, 29) for which 60 j - i or 60 j + i is
+      prime (bit b for baby b);
+    * D = 210: for j = 0 .. J_MAX_210 the 24 babies coprime to 210 in (1..103) for which 210 j - i or 210 j + i
+      is prime (bit b for baby b);
+    a plan uses the rows for its giants, and primes at or below B1 or just above B2 that share a row cost a
+    product each and change nothing.
 --check: fail if the header is stale.
 """
 import argparse
@@ -19,8 +23,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / 'src/nt/gen/ecm_tables.hpp'
 PRAC_MAX = 5000
-J_MAX = 2085          # B2 up to 125000
+J_MAX = 3000          # B2 up to 180000
+J_MAX_210 = 1200      # B2 up to 252000
 BABIES = [1, 7, 11, 13, 17, 19, 23, 29]
+BABIES_210 = [1, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103]
 V = [0.6180339887498949, 0.7236067977499790, 0.5801787282954641, 0.6328398060887063, 0.6124299495094950,
      0.6201819808074158, 0.6172146165344039, 0.6182476267974057, 0.6178125117983799, 0.6179185089072857]
 
@@ -110,7 +116,7 @@ def prac(n, r):
 
 
 def generate():
-    s = sieve(max(PRAC_MAX, 60 * J_MAX + 30))
+    s = sieve(max(PRAC_MAX, 60 * J_MAX + 30, 210 * J_MAX_210 + 104))
     primes = [p for p in range(3, PRAC_MAX + 1) if s[p]]
     rows = []
     for p in primes:
@@ -135,6 +141,14 @@ def generate():
             if (lo > 1 and s[lo]) or s[hi]:
                 m |= 1 << b
         masks.append(m)
+    masks210 = []
+    for j in range(J_MAX_210 + 1):
+        m = 0
+        for b, i in enumerate(BABIES_210):
+            lo, hi = 210 * j - i, 210 * j + i
+            if (lo > 7 and s[lo]) or s[hi]:
+                m |= 1 << b
+        masks210.append(m)
     ladder = sum(2 * (p.bit_length() - 1) + 1 for p, _, _ in rows)
     prac_ops = sum(o for _, _, o in rows)
     out = [
@@ -163,6 +177,12 @@ def generate():
     out.append(f'inline constexpr unsigned stage2_j_max = {J_MAX};')
     out.append('// row j: bit b set when 60 j - i or 60 j + i is prime, i the babies 1, 7, 11, 13, 17, 19, 23, 29')
     table('stage2_mask', 'uint8_t', masks, 32)
+    out.append('')
+    out.append(f'inline constexpr unsigned stage2_210_j_max = {J_MAX_210};')
+    out.append(f'inline constexpr unsigned stage2_210_babies_count = {len(BABIES_210)};')
+    table('stage2_210_baby', 'uint8_t', BABIES_210, 24)
+    out.append('// row j: bit b set when 210 j - i or 210 j + i is prime, i the 24 babies coprime to 210 in 1..103')
+    table('stage2_mask210', 'uint32_t', masks210, 16)
     out += ['', '}  // namespace sbn4::nt::gen', '']
     return '\n'.join(out)
 

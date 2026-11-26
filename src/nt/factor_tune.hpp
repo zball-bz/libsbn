@@ -9,14 +9,19 @@ namespace sbn4::nt {
 
 // ECM stage 1: Montgomery's PRAC chain per prime (nt/gen/ecm_tables.hpp), or a ladder per prime
 enum class ecm_stage1 : uint8_t { prac, ladder };
-// ECM stage 2's products X_G Z_b - X_b Z_G (giant G, baby b), two products and a subtraction each: a branch per baby
-// and one running product (branch), or the babies by their mask's set bits, two at a time into two running products
-// (pairs)
-enum class ecm_stage2 : uint8_t { branch, pairs };
+// ECM stage 2's products:
+//   branch: projective cross-product X_G Z_b - X_b Z_G with D = 60, branch per baby;
+//   pairs: projective cross-product with D = 60, mask-driven running products;
+//   pairs210: projective cross-product with D = 210 (24 babies, zero inversions);
+//   affine60: batch-normalized baby and giant affine x-coordinates (x_G - x_b) with D = 60 and 4-way accumulators;
+//   affine210: same with D = 210 (24 babies);
+//   affine_auto: pairs (D = 60 projective) below stage2_d210_b2, affine210 (or pairs210 in multi-n batch) from
+//     stage2_d210_b2 upward.
+enum class ecm_stage2 : uint8_t { branch, pairs, pairs210, affine60, affine210, affine_auto };
 
 // ECM's bounds by the bit length of the part being split (1 .. ecm_bits_max): stage 1 multiplies by the largest power
-// of every prime up to b1[bits] (b1 <= 5000), stage 2 covers the primes in (b1, b2_ratio b1] (b2 <= 125000) by baby
-// steps and giant steps with D = 60
+// of every prime up to b1[bits] (b1 <= 5000), stage 2 covers the primes in (b1, b2_ratio b1] (D = 60 up to 180000,
+// D = 210 up to 252000)
 inline constexpr unsigned ecm_bits_max = 104;
 
 struct factor_plans {
@@ -41,6 +46,11 @@ struct factor_plans {
                                                // the primes to 53 first (else squares filtered, every k rooted)
     bool mont_once;                            // a part below 2^64: its Montgomery constants once for its test,
                                                // rho and ECM (else each builds its own)
+    uint8_t affine_a24_bits;                   // normalize curve parameter a24 = A24 / C24 via batch inversion from this
+                                               // bit length upward (255 = always projective)
+    uint8_t mont64_ecm_k;                      // scalar interleaved mont64 ECM for 52..63-bit parts (0: off, 2 or 4)
+    uint8_t batch_rho_bits;                    // factor_words: try batched 8-lane SIMD rho on D=1 parts up to this bits
+    uint16_t stage2_d210_b2;                   // affine_auto switches from D = 60 to D = 210 when B2 >= this
     uint8_t b2_ratio;                 // B2 / B1
     uint16_t b1[ecm_bits_max + 1];    // B1 for parts of this many bits (round 7: per bit, it was by classes of 4 .. 8)
 };
@@ -62,7 +72,9 @@ bool word_perfect_power(u128 n, uint32_t q0, u128 &m, unsigned &k, bool filter =
 // the defaults factor_word runs
 const factor_plans &factor_defaults() noexcept;
 
-// factor_word with these plans
+// factor_word / factor_words with these plans
 unsigned factor_word_with(u128 n, word_factor *out, const factor_plans &plans) noexcept;
+void factor_words_with(const u128 *n, size_t count, word_factor *out, unsigned *counts,
+                       const factor_plans &plans) noexcept;
 
 }  // namespace sbn4::nt

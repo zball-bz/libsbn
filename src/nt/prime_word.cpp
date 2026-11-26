@@ -20,8 +20,7 @@ bool odd_factor_to_53(uint64_t r) noexcept {
 
 // the Lucas half of Baillie-PSW for odd n above every P tried: P = 3, 4, ... with ((P^2 - 4) / n) = -1 (Baillie's
 // choice for the extra strong test); squares have no such P
-template <class Ring>
-bool lucas(const Ring &R, u128 n) noexcept {
+bool lucas_param(u128 n, uint32_t &P_out) noexcept {
     const uint64_t q = isqrt(n);
     if (u128(q) * q == n) return false;
     uint32_t P = 3;
@@ -30,6 +29,14 @@ bool lucas(const Ring &R, u128 n) noexcept {
         if (j == -1) break;
         if (j == 0) return false;   // a factor in common with P^2 - 4 < n
     }
+    P_out = P;
+    return true;
+}
+
+template <class Ring>
+bool lucas(const Ring &R, u128 n) noexcept {
+    uint32_t P = 0;
+    if (!lucas_param(n, P)) return false;
     u128 e = n + 1;
     const unsigned t = ctz128(e);
     e >>= t;
@@ -37,20 +44,40 @@ bool lucas(const Ring &R, u128 n) noexcept {
     return lucas_same(R, small_multiple(R, p8, 32 - unsigned(__builtin_clz(P))), e, t) & 1;
 }
 
-// n >= 2^64 odd without a factor to 53: Miller-Rabin to the first 16 primes (two vectors, one chain's latency),
-// above psi_13 the Lucas test
+// n >= 2^64 odd without a factor to 53: below psi_13 deterministic Miller-Rabin to the first 16 primes (two vectors,
+// one chain's latency); at or above psi_13:
+//   likely_prime = true: check lucas_param first (rejects squares and small factors), then run 8 bases {2..19} and
+//     extra-strong Lucas interleaved in a single chain pass (sprp_lucas_same);
+//   likely_prime = false: check 8 bases {2..19} in one vector first (rejects random composites in half the work), then
+//     Lucas only on survivors.
 template <unsigned D, bool Lazy>
-bool big_prime(u128 n, proof *how) noexcept {
+bool big_prime(u128 n, proof *how, bool likely_prime) noexcept {
     lane_moduli<D> c;
     lane_setup_same<D, Lazy>(n, c);
     const ring8<D, Lazy> R(c, false);
     u128 d = n - 1;
     const unsigned s = ctz128(d);
     d >>= s;
-    const uint32_t b0[8] = {2, 3, 5, 7, 11, 13, 17, 19}, b1[8] = {23, 29, 31, 37, 41, 43, 47, 53};
-    const typename ring8<D, Lazy>::value b[2] = {small_multiple(R, b0, 5), small_multiple(R, b1, 6)};
-    if (sprp_same(R, b, d, s) != 0xffff) return false;
-    if (n < psi_13) return true;
+    const uint32_t b0[8] = {2, 3, 5, 7, 11, 13, 17, 19};
+    if (n < psi_13) {
+        const uint32_t b1[8] = {23, 29, 31, 37, 41, 43, 47, 53};
+        const typename ring8<D, Lazy>::value b[2] = {small_multiple(R, b0, 5), small_multiple(R, b1, 6)};
+        return sprp_same(R, b, d, s) == 0xffff;
+    }
+    if (likely_prime) {
+        uint32_t P = 0;
+        if (!lucas_param(n, P)) return false;
+        u128 e = n + 1;
+        const unsigned t = ctz128(e);
+        e >>= t;
+        const uint32_t p8[8] = {P, P, P, P, P, P, P, P};
+        const bool p = sprp_lucas_same(R, small_multiple(R, b0, 5),
+                                       small_multiple(R, p8, 32 - unsigned(__builtin_clz(P))), d, s, e, t);
+        if (p && how) *how = proof::probable;
+        return p;
+    }
+    const typename ring8<D, Lazy>::value b[1] = {small_multiple(R, b0, 5)};
+    if (sprp_same(R, b, d, s) != 0xff) return false;
     const bool p = lucas(R, n);
     if (p && how) *how = proof::probable;   // composites stay proven: the Lucas test never rejects a prime
     return p;
@@ -173,9 +200,9 @@ void words_block(const u128 *n, unsigned m, uint8_t *prime, proof *how, words_re
         const unsigned i = cand[c];
         if (dead[i]) continue;
         const u128 x = n[i];
-        if (x >> 64) {   // one at a time: 16 bases in two vectors (base 2 again: the same latency), Lucas above psi_13
+        if (x >> 64) {   // one at a time: already passed base 2, so likely prime (interleaved MR + Lucas above psi_13)
             proof h = proof::proven;
-            prime[i] = x >> 102 ? big_prime<2, false>(x, &h) : big_prime<2, true>(x, &h);
+            prime[i] = x >> 102 ? big_prime<2, false>(x, &h, true) : big_prime<2, true>(x, &h, true);
             if (how) how[i] = h;
         } else if (!paired(x)) {
             const mont64 M{uint64_t(x)};
@@ -268,7 +295,7 @@ bool is_prime_word(u128 n, proof *how, bool likely_prime) noexcept {
         return false;
     }
     if (!(n & 1) || odd_factor_to_53(uint64_t(n % odd_product))) return false;
-    return n >> 102 ? big_prime<2, false>(n, how) : big_prime<2, true>(n, how);
+    return n >> 102 ? big_prime<2, false>(n, how, likely_prime) : big_prime<2, true>(n, how, likely_prime);
 }
 
 void is_prime_words(const u128 *n, size_t count, uint8_t *prime, proof *how, words_rest rest) noexcept {
