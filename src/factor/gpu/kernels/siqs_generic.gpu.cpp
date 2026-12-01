@@ -276,12 +276,17 @@ SBN4_GPU_GLOBAL void k12_fused_bucket_kernel(const uint32_t *__restrict__ fb_pri
     const uint32_t warp = tid >> 5u;
     const uint32_t lane = tid & 31u;
     const uint32_t nwarps = blockDim.x >> 5u;
-    // Grid launched as (gy, gx) so all gy copies of the heaviest low-prime WGs (x_cta=0,1,...) launch FIRST!
-    // Contiguous primes within each WG keep all 16 warps balanced at SBN4_GPU_SYNC() with zero barrier stall.
+    // Grid launched as (gy, gx) so all gy copies of the heaviest low-prime WGs (x_cta=0..mix_n-1) launch FIRST!
+    // Head-band warp-interleaving over [0..mix_n) flattens CTA-0 hits/blk (472 -> 240 on sm_89 c100_0, eliminating
+    // SMEM bucket overflow & tail skew!) while keeping all tail CTAs [mix_n..gx) contiguous for uniform single_hit.
     const uint32_t y_idx = blockIdx.x;
     const uint32_t gy = gridDim.x;
     const uint32_t x_cta = blockIdx.y;
-    const uint32_t i = med_end + x_cta * blockDim.x + tid;
+    const uint32_t gx = gridDim.y;
+    const uint32_t kMix = (num_blocks > 24u) ? 32u : 16u;
+    const uint32_t mix_n = (gx < kMix) ? gx : kMix;
+    const uint32_t i = (x_cta < mix_n) ? (med_end + ((warp * mix_n + x_cta) << 5u) + lane)
+                                       : (med_end + x_cta * blockDim.x + tid);
     const bool active = (i < fb_size) && (soln1[i] != kDisabledRoot);
 
     const uint32_t t_per_wg = B_BATCH / gy;
@@ -3212,8 +3217,13 @@ status op_resieve_survivors(const siqs_gpu_fb_dev &fb, const uint32_t *d_soln1, 
     if (ck.d_med_roots16 != nullptr && (fb.tier_64k_end >= fb.med_end_gpu || ck.d_med_roots_hi != nullptr)) {
         if (fb.med_end_gpu > 1u) {
             const uint32_t n_med = fb.med_end_gpu - 1u;
+#if SBN4_GPU_CUDA
+            const dim3 block(128u);
+            const dim3 grid_a((n_med + 127u) / 128u, ck.b_batch);
+#else
             const dim3 block(256u);
             const dim3 grid_a((n_med + 255u) / 256u, ck.b_batch);
+#endif
             SBN4_GPU_LAUNCH(k4a_resieve_med_fast_kernel, grid_a, block, 0, stream, fb.d_prime, fb.d_pinv32,
                             fb.d_qmax32, ck.d_med_roots16, ck.d_med_roots_hi, fb.tier_64k_end, fb.med_end_gpu,
                             fb.med_stride, ck.hi_stride, ck.max_reps_per_b, ck.max_hits_per_rep, ck.d_rep_cnt,
