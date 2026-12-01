@@ -45,6 +45,9 @@ SBN4_GPU_DEV void stream_store_u32(uint32_t *ptr, uint32_t val) noexcept {
 #endif
 }
 
+SBN4_GPU_DEV uint32_t ro_load_u32(const uint32_t *ptr) noexcept { return *ptr; }
+SBN4_GPU_DEV uint64_t ro_load_u64(const uint64_t *ptr) noexcept { return *ptr; }
+
 SBN4_GPU_DEV uint32_t lop3_mux(uint32_t a, uint32_t b, uint32_t c) noexcept { return (a & c) | (b & ~c); }
 
 SBN4_GPU_DEV void mul_wide_u32(uint32_t a, uint32_t b, uint32_t &lo, uint32_t &hi) noexcept {

@@ -39,6 +39,23 @@ SBN4_GPU_DEV uint32_t stream_load_u32(const uint32_t *ptr) noexcept {
 #endif
 }
 
+// Read-only texture/L1NC cache loads for irregular gathers (e.g. GF(2) CSR SpMV).
+SBN4_GPU_DEV uint32_t ro_load_u32(const uint32_t *ptr) noexcept {
+#if defined(__CUDA_ARCH__)
+    return __ldg(ptr);
+#else
+    return *ptr;
+#endif
+}
+
+SBN4_GPU_DEV uint64_t ro_load_u64(const uint64_t *ptr) noexcept {
+#if defined(__CUDA_ARCH__)
+    return __ldg(ptr);
+#else
+    return *ptr;
+#endif
+}
+
 SBN4_GPU_DEV void stream_store_u32(uint32_t *ptr, uint32_t val) noexcept {
 #if defined(__CUDA_ARCH__)
     asm volatile("st.global.wt.u32 [%0], %1;" : : "l"(ptr), "r"(val) : "memory");

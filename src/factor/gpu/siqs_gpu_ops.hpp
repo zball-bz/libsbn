@@ -38,6 +38,20 @@ struct siqs_gpu_n_desc {
     uint64_t pmax2_hi = 0;           // high 64 bits of fb.max_prime^2
 };
 
+// 1-bit-logp large-prime slice descriptor for 16-bit L2-resident bucket pipeline (uint16_t: (dlog<<15)|(pos&0x7fff)).
+inline constexpr uint32_t kMaxGpuSlices = 8u;
+
+struct siqs_gpu_slice_desc {
+    uint32_t num_slices = 0;                  // 0 = disabled (use legacy uint32_t buckets)
+    uint32_t total_ctas = 0;                  // sum of ceil((end - start)/256) across all slices
+    uint32_t start[kMaxGpuSlices]{};          // inclusive FB index start
+    uint32_t end[kMaxGpuSlices]{};            // exclusive FB index end
+    uint32_t cta_off[kMaxGpuSlices + 1u]{};   // prefix CTA offsets per slice
+    uint32_t bkt_off[kMaxGpuSlices]{};        // element offset (uint16_t) into d_bkt_data16
+    uint32_t bkt_cap[kMaxGpuSlices]{};        // per-(t, blk) uint16_t capacity (multiple of 8)
+    uint8_t base_log[kMaxGpuSlices]{};        // base logp for slice (entries encode base_log + (e >> 15))
+};
+
 // Device-resident Factor Base tables uploaded once per composite N.
 struct siqs_gpu_fb_dev {
     uint32_t fb_size = 0;
@@ -47,7 +61,10 @@ struct siqs_gpu_fb_dev {
     uint32_t tier_b_start = 0;       // first prime >= 1024 (clamped >= tier_a1_start)
     uint32_t tier_b1_start = 0;      // first prime >= 4096 (clamped >= tier_b_start)
     uint32_t tier_c_start = 0;       // first prime >= 32768 (clamped >= tier_b1_start)
+    uint32_t med64k_end = 0;         // first prime >= 65536 (clamped [tier_c_start .. med_end_gpu])
     uint32_t med_end_gpu = 0;        // first prime >= med_cut (clamped >= tier_c_start)
+    uint32_t med_stride = 0;         // 256-aligned stride >= med_end_gpu for precomputed medium tables
+    uint32_t k4_split_idx = 0;       // K4a/K4b split index (0 -> default tier_c_start)
     uint32_t sieve_half = 0;         // M
     uint32_t total_len = 0;          // 2 * M
     uint32_t num_blocks = 0;         // 2 * M / 32768
@@ -59,6 +76,11 @@ struct siqs_gpu_fb_dev {
     uint64_t *d_barrett_m = nullptr; // [fb_stride]: floor((2^64 - 1) / p)
     uint8_t *d_logp = nullptr;       // [fb_stride]
     uint8_t *d_block_thresh = nullptr; // [num_blocks]
+    // Optional precomputed medium-prime tables (uploaded once per N; enables zero-Barrett K3 fast path!)
+    uint32_t *d_plog16 = nullptr;    // [med64k_end]: (logp << 24) | prime for p < 65536
+    uint16_t *d_blk_rem16 = nullptr; // [num_blocks * med_stride]: (blk * 32768) % p for p < 65536
+    uint32_t *d_blk_rem32 = nullptr; // [num_blocks * med_stride]: (blk * 32768) % p for [med64k_end .. med_end_gpu)
+    siqs_gpu_slice_desc slices{};    // 1-bit-logp slices for 16-bit L2-resident bucket pipeline
     const siqs_gpu_n_desc *d_n = nullptr;  // device-resident per-N descriptor for K6
 };
 
@@ -106,8 +128,12 @@ struct siqs_gpu_chunk_dev {
     // Scratch buffers (MALL / L2 resident); d_flat_* unused when fused K12 is active
     uint32_t *d_flat_buf = nullptr;  // [b_batch * flat_cap] (optional / legacy 2-pass)
     uint32_t *d_flat_len = nullptr;  // [b_batch]
-    uint32_t *d_bkt_data = nullptr;  // [b_batch * num_blocks * bkt_cap]
-    uint32_t *d_bkt_len = nullptr;   // [b_batch * num_blocks]
+    uint32_t *d_bkt_data = nullptr;  // [b_batch * num_blocks * bkt_cap] (legacy 32-bit buckets)
+    uint16_t *d_bkt_data16 = nullptr; // [sum_s b_batch * num_blocks * slices.bkt_cap[s]] (16-bit sliced buckets)
+    uint32_t *d_bkt_len = nullptr;   // [max(1, num_slices) * b_batch * num_blocks]
+    // Optional precomputed per-B medium roots (L2 resident; eliminates 20x redundant Gray/Barrett in K3!)
+    uint32_t *d_soln_p16 = nullptr;  // [b_batch * med_stride]: packed (r2 << 16) | r1 for p < 65536
+    uint32_t *d_soln_p32 = nullptr;  // [b_batch * med_stride * 2]: pairs {r1, r2} for [med64k_end .. med_end_gpu)
     // Uncompacted per-B survivor & exact-resieve hit scratch in VRAM
     uint32_t *d_rep_cnt = nullptr;   // [b_batch]
     uint32_t *d_rep_upos = nullptr;  // [b_batch * max_reps_per_b]
