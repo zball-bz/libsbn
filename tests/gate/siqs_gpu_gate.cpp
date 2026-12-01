@@ -7,6 +7,7 @@
 //      (covering both Q2 kN==1 mod 8 and standard Q polynomials).
 //   4. Exact GF(2)^64 CSR SpMV verification vs CPU reference.
 #include "common/algo.hpp"
+#include "factor/gpu/gf2_gpu.hpp"
 #include "factor/gpu/siqs_gpu.hpp"
 #include "factor/siqs_internal.hpp"
 #include "gpu/runtime.hpp"
@@ -583,6 +584,26 @@ void test_e2e_factorizations(team *tm) {
                     (unsigned long long)st_gpu.gpu_rep_overflows);
         expect(ok && st_gpu.gpu_rep_overflows == 0u, c.name);
     }
+
+    // End-to-end c70_0 with GPU 128-bit Block Lanczos enabled (real filtered SIQS matrix ~10.2K x 10.3K!)
+    {
+        core::limb n[kMaxLimbs]{}, fac[kMaxLimbs]{};
+        const size_t nm = parse_dec(kSemi[2].dec, n);
+        frame f(mem.data(), mem.size());
+        exec e{f, tm ? team_all(tm) : team_view{}};
+        siqs_params sp{};
+        siqs_gpu_params gp{};
+        gp.device_id = 0;
+        gp.use_gpu_la = 1;
+        factor_result res{};
+        siqs_stats st_cpu{};
+        siqs_gpu_stats st_gpu{};
+        status st = siqs_gpu_run(e, n, nm, sp, gp, fac, res, &st_cpu, &st_gpu);
+        const bool ok = st.ok() && res.found && divides_exact(n, nm, fac, res.factor_limbs);
+        std::printf("[e2e c70_0+gpu_la] ok=%d mat=%ux%u la_it=%u deps=%u\n", ok ? 1 : 0, st_cpu.matrix_rows,
+                    st_cpu.matrix_cols, st_cpu.lanczos_iters, st_cpu.deps_found);
+        expect(ok && st_cpu.lanczos_iters > 0u && st_cpu.deps_found > 0u, "e2e c70_0 with GPU 128-bit Block Lanczos");
+    }
 }
 
 void test_gf2_spmv() {
@@ -622,6 +643,213 @@ void test_gf2_spmv() {
     }
     std::printf("[gf2_spmv] %ux%u nnz=%zu ms/iter=%.4f mismatches=%u\n", nrows, ncols, col_idx.size(), ms, mismatches);
     expect(mismatches == 0u, "gf2_spmv_gpu exact match vs CPU");
+
+    // Verify 128-bit SpMV across kSub in {8, 16} and stream_idx in {false, true}
+    std::vector<gf2_b128> x128(ncols), y128_cpu(nrows), y128_gpu(nrows);
+    for (uint32_t i = 0; i < ncols; ++i) x128[i] = {next_u64(), next_u64()};
+    for (uint32_t r = 0; r < nrows; ++r) {
+        gf2_b128 acc{0ull, 0ull};
+        for (uint32_t k = row_ptr[r]; k < row_ptr[r + 1u]; ++k) {
+            acc.lo ^= x128[col_idx[k]].lo;
+            acc.hi ^= x128[col_idx[k]].hi;
+        }
+        y128_cpu[r] = acc;
+    }
+    for (uint32_t sub : {8u, 16u}) {
+        for (bool strm : {false, true}) {
+            double ms128 = 0.0;
+            status s128 = gf2_spmv128_gpu(row_ptr.data(), col_idx.data(), nrows, ncols, x128.data(), y128_gpu.data(), 5,
+                                          0, sub, strm, &ms128);
+            uint32_t mm = 0u;
+            for (uint32_t r = 0; r < nrows; ++r) {
+                if (y128_cpu[r].lo != y128_gpu[r].lo || y128_cpu[r].hi != y128_gpu[r].hi) ++mm;
+            }
+            expect(s128.ok() && mm == 0u, "gf2_spmv128_gpu exact match vs CPU");
+        }
+    }
+}
+
+struct owned_gf2_mat {
+    std::vector<uint64_t> dense_cols;
+    std::vector<uint32_t> row_ptr, row_cols, col_ptr, col_rows;
+    gf2_matrix view{};
+};
+
+owned_gf2_mat make_random_gf2_matrix(uint32_t nrows, uint32_t ncols, uint32_t dense_rows, uint32_t avg_w,
+                                     uint64_t seed) {
+    owned_gf2_mat out{};
+    const uint32_t sr = nrows - dense_rows;
+    out.dense_cols.assign(ncols, 0ull);
+    out.row_ptr.assign(sr + 1u, 0u);
+    out.row_cols.reserve(size_t(sr) * avg_w);
+
+    uint64_t rng = seed;
+    auto next_u64 = [&]() -> uint64_t {
+        rng += 0x9e3779b97f4a7c15ull;
+        uint64_t z = rng;
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+        return z ^ (z >> 31);
+    };
+
+    const uint64_t dmask = (dense_rows == 64u) ? ~0ull : (dense_rows ? ((1ull << dense_rows) - 1ull) : 0ull);
+    for (uint32_t j = 0; j < ncols; ++j) out.dense_cols[j] = next_u64() & dmask;
+
+    std::vector<uint32_t> col_deg(ncols, 0u);
+    std::vector<uint32_t> row_tmp;
+    row_tmp.reserve(avg_w * 2u);
+    for (uint32_t r = 0; r < sr; ++r) {
+        out.row_ptr[r] = uint32_t(out.row_cols.size());
+        const uint32_t w = (avg_w / 2u) + uint32_t(next_u64() % (avg_w + 1u));
+        row_tmp.clear();
+        for (uint32_t k = 0; k < w; ++k) row_tmp.push_back(uint32_t(next_u64() % ncols));
+        algo::sort(row_tmp.data(), row_tmp.data() + row_tmp.size());
+        uint32_t prev = 0xffffffffu;
+        for (uint32_t c : row_tmp) {
+            if (c != prev) {
+                out.row_cols.push_back(c);
+                ++col_deg[c];
+                prev = c;
+            }
+        }
+    }
+    out.row_ptr[sr] = uint32_t(out.row_cols.size());
+
+    // Build exact CSC transpose
+    out.col_ptr.assign(ncols + 1u, 0u);
+    for (uint32_t j = 0; j < ncols; ++j) out.col_ptr[j + 1u] = out.col_ptr[j] + col_deg[j];
+    out.col_rows.assign(out.row_cols.size(), 0u);
+    std::vector<uint32_t> cur = out.col_ptr;
+    for (uint32_t r = 0; r < sr; ++r) {
+        for (uint32_t k = out.row_ptr[r]; k < out.row_ptr[r + 1u]; ++k) {
+            out.col_rows[cur[out.row_cols[k]]++] = r;
+        }
+    }
+
+    out.view.nrows = nrows;
+    out.view.ncols = ncols;
+    out.view.dense_rows = dense_rows;
+    out.view.sparse_rows = sr;
+    out.view.sparse_nnz = out.row_cols.size();
+    out.view.dense_cols = dense_rows ? out.dense_cols.data() : nullptr;
+    out.view.row_ptr = out.row_ptr.data();
+    out.view.row_cols = out.row_cols.data();
+    out.view.col_ptr = out.col_ptr.data();
+    out.view.col_rows = out.col_rows.data();
+    return out;
+}
+
+void test_gf2_block_lanczos_gpu(team *tm) {
+    // 1. Direct bit-for-bit test of symmetric GPU Gram kernel (T1 = v0^T * (B*v0), T2 = (B*v0)^T * (B*v0))
+    {
+        auto om = make_random_gf2_matrix(1500u, 1564u, 37u, 24u, 0x1122334455667788ull);
+        const uint32_t nc = om.view.ncols;
+        std::vector<gf2_b128> v0(nc), vn(nc), u(om.view.nrows);
+        uint64_t rng = 0xabcdef0123456789ull;
+        auto nxt = [&]() -> uint64_t {
+            rng += 0x9e3779b97f4a7c15ull;
+            uint64_t z = rng;
+            z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+            z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+            return z ^ (z >> 31);
+        };
+        for (uint32_t j = 0; j < nc; ++j) v0[j] = {nxt(), nxt()};
+        // Compute exact vn = M^T * (M * v0) on CPU so T1 = v0^T * vn is guaranteed symmetric!
+        for (uint32_t r = 0; r < om.view.dense_rows; ++r) {
+            gf2_b128 acc{0, 0};
+            for (uint32_t j = 0; j < nc; ++j) {
+                if ((om.dense_cols[j] >> r) & 1ull) {
+                    acc.lo ^= v0[j].lo;
+                    acc.hi ^= v0[j].hi;
+                }
+            }
+            u[r] = acc;
+        }
+        for (uint32_t sr = 0; sr < om.view.sparse_rows; ++sr) {
+            gf2_b128 acc{0, 0};
+            for (uint32_t k = om.row_ptr[sr]; k < om.row_ptr[sr + 1u]; ++k) {
+                acc.lo ^= v0[om.row_cols[k]].lo;
+                acc.hi ^= v0[om.row_cols[k]].hi;
+            }
+            u[om.view.dense_rows + sr] = acc;
+        }
+        for (uint32_t j = 0; j < nc; ++j) {
+            gf2_b128 acc{0, 0};
+            uint64_t dm = om.dense_cols[j];
+            for (uint32_t r = 0; r < om.view.dense_rows; ++r) {
+                if ((dm >> r) & 1ull) {
+                    acc.lo ^= u[r].lo;
+                    acc.hi ^= u[r].hi;
+                }
+            }
+            for (uint32_t k = om.col_ptr[j]; k < om.col_ptr[j + 1u]; ++k) {
+                const gf2_b128 &ur = u[om.view.dense_rows + om.col_rows[k]];
+                acc.lo ^= ur.lo;
+                acc.hi ^= ur.hi;
+            }
+            vn[j] = acc;
+        }
+        gf2_b128 t1_cpu[128]{}, t2_cpu[128]{}, t1_gpu[128]{}, t2_gpu[128]{};
+        for (uint32_t j = 0; j < nc; ++j) {
+            for (uint32_t b = 0; b < 128u; ++b) {
+                if ((((b < 64u ? v0[j].lo : v0[j].hi) >> (b & 63u)) & 1ull) != 0ull) {
+                    t1_cpu[b].lo ^= vn[j].lo;
+                    t1_cpu[b].hi ^= vn[j].hi;
+                }
+                if ((((b < 64u ? vn[j].lo : vn[j].hi) >> (b & 63u)) & 1ull) != 0ull) {
+                    t2_cpu[b].lo ^= vn[j].lo;
+                    t2_cpu[b].hi ^= vn[j].hi;
+                }
+            }
+        }
+        status sg = gf2_gram2_gpu_test(v0.data(), vn.data(), nc, t1_gpu, t2_gpu, 0);
+        uint32_t g_bad = 0u;
+        for (uint32_t b = 0; b < 128u; ++b) {
+            if (t1_cpu[b].lo != t1_gpu[b].lo || t1_cpu[b].hi != t1_gpu[b].hi || t2_cpu[b].lo != t2_gpu[b].lo ||
+                t2_cpu[b].hi != t2_gpu[b].hi) {
+                ++g_bad;
+            }
+        }
+        std::printf("[gf2_gram2] nc=%u mismatches=%u\n", nc, g_bad);
+        expect(sg.ok() && g_bad == 0u, "gf2_gram2_sym bit-for-bit match vs CPU");
+    }
+
+    // 2. Full GPU 128-bit Block Lanczos solves across flat, strip64k, strip128k, and strip256k
+    struct bl_case {
+        const char *name;
+        uint32_t nr, nc, dr, avg_w, min_deps;
+        uint32_t subw;
+        gf2_spmv_mode mode;
+    };
+    static constexpr bl_case kCases[] = {
+        {"2048x2176_flat_d64_sub8", 2048u, 2176u, 64u, 36u, 64u, 8u, gf2_spmv_mode::flat32},
+        {"4099x4163_flat_d0_sub16", 4099u, 4163u, 0u, 56u, 60u, 16u, gf2_spmv_mode::flat32},
+        {"4097x4129_s64k_d37_sub2", 4097u, 4129u, 37u, 48u, 28u, 2u, gf2_spmv_mode::strip64k},
+        {"4097x4129_s128k_d37_sub4", 4097u, 4129u, 37u, 48u, 28u, 4u, gf2_spmv_mode::strip128k},
+        {"4097x4225_s256k_d64_sub8", 4097u, 4225u, 64u, 52u, 64u, 8u, gf2_spmv_mode::strip256k},
+    };
+    std::vector<unsigned char> mem(32u << 20);
+    for (const auto &c : kCases) {
+        auto om = make_random_gf2_matrix(c.nr, c.nc, c.dr, c.avg_w, 0x9988776655443322ull ^ c.nr ^ uint32_t(c.mode));
+        std::vector<uint64_t> deps(c.nc, 0ull);
+        frame f(mem.data(), mem.size());
+        exec e{f, tm ? team_all(tm) : team_view{}};
+        gf2_gpu_params gp{};
+        gp.device_id = 0;
+        gp.subwarp_width = c.subw;
+        gp.spmv_mode = c.mode;
+        gp.enable_timing = true;
+        gf2_solve_result res{};
+        gf2_gpu_stats gs{};
+        status st = gf2_block_lanczos_gpu(om.view, e, deps.data(), res, gp, 0x51a5c0de12345678ull, &gs);
+        const uint64_t valid_mask = gf2_verify_deps(om.view, deps.data(), res.num_deps, f);
+        const uint64_t want_mask = (res.num_deps == 64u) ? ~0ull : ((1ull << res.num_deps) - 1ull);
+        std::printf("[gf2_bl128 %s] ok=%d mode=%u sub=%u it=%u deps=%u valid=0x%llx total=%.2fms (spmv_m=%.2f mt=%.2f dm=%.2f gram=%.2f upd=%.2f cpu=%.2f)\n",
+                    c.name, st.ok() ? 1 : 0, unsigned(gs.active_mode), gs.subwarp_width, res.iterations, res.num_deps,
+                    (unsigned long long)valid_mask, gs.total_ms, gs.spmv_m_ms, gs.spmv_mt_ms, gs.dense_m_ms, gs.gram_ms,
+                    gs.update_ms, gs.cpu_step_ms);
+        expect(st.ok() && res.used_lanczos && res.num_deps >= c.min_deps && valid_mask == want_mask, c.name);
+    }
 }
 
 }  // namespace
@@ -640,6 +868,7 @@ int main() {
     test_cpu_gpu_exact_equivalence(tm);
     test_e2e_factorizations(tm);
     test_gf2_spmv();
+    test_gf2_block_lanczos_gpu(tm);
 
     if (tm) team_destroy(tm);
     std::free(tmem);

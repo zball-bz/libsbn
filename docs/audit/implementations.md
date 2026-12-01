@@ -3,7 +3,7 @@
 src/ 下每个源文件恰好属于 config/families.json 的一个家族；每个家族写明它按函数、按级有哪些实现，并点出同一函数的
 第二份实现（现在没有）。新文件不归类，构建就失败。
 
-24 个家族，421 个文件。
+24 个家族，425 个文件。
 
 ## infrastructure（28 个文件）
 
@@ -113,11 +113,11 @@ Word number theory (Montgomery arithmetic, Miller-Rabin, kronecker, modular inve
 
 `nt/avx512/lanes.hpp`, `nt/avx512/sieve.hpp`, `nt/avx512/trial.hpp`, `nt/backend.hpp`, `nt/buckets.hpp`, `nt/ecm_lanes.hpp`, `nt/factor.hpp`, `nt/factor_tune.hpp`, `nt/factor_word.cpp`, `nt/gen/ecm_tables.hpp`, `nt/gen/sieve_wheel.hpp`, `nt/hrr.cpp`, `nt/hrr.hpp`, `nt/lane_moduli.hpp`, `nt/lanes.hpp`, `nt/poly_sieve.cpp`, `nt/poly_sieve.hpp`, `nt/prime_lanes.hpp`, `nt/prime_sieve.cpp`, `nt/prime_sieve.hpp`, `nt/prime_word.cpp`, `nt/word.cpp`, `nt/word.hpp`
 
-## general factorization（29 个文件）
+## general factorization（33 个文件）
 
 Pollard P-1, General EECM/ECM (BBLP Theorem 5.3 a = +1 Edwards Stage 1 in 8-lane AVX-512 IFMA ring8_wide plus arbitrary-precision fallback, birational map to Montgomery x-only, dual-tier Stage 2 with 8-lane SIMD affine BSGS and src/poly/ Bostan-Lecerf-Schost multipoint evaluation with two-level zero-collision factor fallback), and SIQS with shared GNFS-ready index-calculus backend (canonical relation pool, unified Purge + Cavallar Markowitz k-way Merge, multi-threaded 64-bit Montgomery Block Lanczos over GF(2) on sbn4::team, Gray-code Q/Q2 self-initializing polynomials, ISA-isolated AVX-512BW/VL 32 KB L1 block sieve + 64-prime batched vpcompressd 32-bit bucket scatter + zero-branch cmov medium sieve + 32-lane 16-bit & 16-lane 32-bit Hensel resieve + 64-way AVX-512 IFMA batched 2LP/3LP cofactorizer built on nt::factor_words_with, and core::mont square root).
 
-`factor/avx512/ecm_edwards8.cpp`, `factor/avx512/siqs_avx512.cpp`, `factor/avx512/siqs_avx512.hpp`, `factor/cofact.cpp`, `factor/cofact.hpp`, `factor/ecm.cpp`, `factor/ecm.hpp`, `factor/ecm_curves.cpp`, `factor/ecm_internal.hpp`, `factor/ecm_stage2_poly.cpp`, `factor/factor_common.cpp`, `factor/factor_common.hpp`, `factor/filter.cpp`, `factor/filter.hpp`, `factor/gf2.cpp`, `factor/gf2.hpp`, `factor/gpu/kernels/siqs_generic.gpu.cpp`, `factor/gpu/siqs_gpu.hpp`, `factor/gpu/siqs_gpu_driver.cpp`, `factor/gpu/siqs_gpu_ops.hpp`, `factor/pm1.cpp`, `factor/pm1.hpp`, `factor/relations.hpp`, `factor/siqs.cpp`, `factor/siqs.hpp`, `factor/siqs_internal.hpp`, `factor/siqs_poly.cpp`, `factor/siqs_sieve.cpp`, `factor/siqs_sqrt.cpp`
+`factor/avx512/ecm_edwards8.cpp`, `factor/avx512/siqs_avx512.cpp`, `factor/avx512/siqs_avx512.hpp`, `factor/cofact.cpp`, `factor/cofact.hpp`, `factor/ecm.cpp`, `factor/ecm.hpp`, `factor/ecm_curves.cpp`, `factor/ecm_internal.hpp`, `factor/ecm_stage2_poly.cpp`, `factor/factor_common.cpp`, `factor/factor_common.hpp`, `factor/filter.cpp`, `factor/filter.hpp`, `factor/gf2.cpp`, `factor/gf2.hpp`, `factor/gpu/gf2_gpu.hpp`, `factor/gpu/gf2_gpu_driver.cpp`, `factor/gpu/gf2_gpu_ops.hpp`, `factor/gpu/kernels/gf2_lanczos.gpu.cpp`, `factor/gpu/kernels/siqs_generic.gpu.cpp`, `factor/gpu/siqs_gpu.hpp`, `factor/gpu/siqs_gpu_driver.cpp`, `factor/gpu/siqs_gpu_ops.hpp`, `factor/pm1.cpp`, `factor/pm1.hpp`, `factor/relations.hpp`, `factor/siqs.cpp`, `factor/siqs.hpp`, `factor/siqs_internal.hpp`, `factor/siqs_poly.cpp`, `factor/siqs_sieve.cpp`, `factor/siqs_sqrt.cpp`
 
 ## binary splitting and constants（54 个文件）
 

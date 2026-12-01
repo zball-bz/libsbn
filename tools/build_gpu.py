@@ -247,12 +247,17 @@ class GpuBuilder:
                 raise SystemExit(f'GPU gate failed ({r.returncode}): {g["name"]}')
             print(f'PASS {g["name"]} ({dt:.2f} s) [{self.backend}/{self.arch}]', flush=True)
 
-    def run_bench(self, extra_args):
+    def run_bench(self, extra_args, bench_target='siqs'):
         cpu_lib = self.ensure_cpu_lib()
         gpu_lib, _ = self.build_lib()
-        bench_src = 'bench/gpu/siqs_gpu_bench.cpp'
+        if bench_target == 'gf2':
+            bench_src = 'bench/gpu/gf2_gpu_bench.cpp'
+            exe_name = 'gf2_gpu_bench'
+        else:
+            bench_src = 'bench/gpu/siqs_gpu_bench.cpp'
+            exe_name = 'siqs_gpu_bench'
         obj = self.compile_one(bench_src, 'host', prefix='bench')
-        exe = self.out / 'bench' / 'siqs_gpu_bench'
+        exe = self.out / 'bench' / exe_name
         exe.parent.mkdir(parents=True, exist_ok=True)
         self.link_exe(obj, exe, gpu_lib, cpu_lib)
         try:
@@ -264,53 +269,66 @@ class GpuBuilder:
 
     def run_disasm(self):
         _, objs = self.build_lib()
-        target = next(o for o in objs if 'siqs_generic.gpu.cpp.o' in str(o))
+        kernel_entries = [
+            (e['path'], next(o for o in objs if e['path'] in str(o)))
+            for e in self.manifest['gpu_sources']
+            if e['kind'] == 'gpu' and '/kernels/' in e['path']
+        ]
         if self.backend == 'hip':
             objdump = (shutil.which('llvm-objdump') or shutil.which('llvm-objdump-21')
                        or '/usr/lib/llvm-21/bin/llvm-objdump')
             bundler = (shutil.which('clang-offload-bundler') or shutil.which('clang-offload-bundler-21')
                        or '/usr/lib/llvm-21/bin/clang-offload-bundler')
-            hsaco = self.out / f'siqs_generic_{self.arch}.hsaco'
-            co = self.out / f'siqs_generic_{self.arch}.co'
-            try:
-                subprocess.run([
-                    'hipcc', '--genco', '-x', 'hip', '-O3', '-std=c++20',
-                    f'--offload-arch={self.arch}', '-fno-exceptions', '-fno-rtti',
-                    '-Isrc', 'src/factor/gpu/kernels/siqs_generic.gpu.cpp', '-o', str(hsaco)
-                ], cwd=ROOT, check=True)
-                subprocess.run([
-                    bundler, '-unbundle', '-type=o',
-                    f'-targets=hipv4-amdgcn-amd-amdhsa--{self.arch}',
-                    f'-input={hsaco}', f'-output={co}'
-                ], check=True)
-                out = subprocess.check_output([objdump, '-d', f'--mcpu={self.arch}', str(co)], text=True)
-                ds_add = sum(1 for ln in out.splitlines() if 'ds_add_u32' in ln)
-                ds_add_rtn = sum(1 for ln in out.splitlines() if 'ds_add_rtn_u32' in ln)
-                mbcnt = sum(1 for ln in out.splitlines() if 'v_mbcnt_lo' in ln)
-                scratch_spills = sum(1 for ln in out.splitlines() if 'scratch_load' in ln or 'scratch_store' in ln)
-                print(f'[{self.backend}/{self.arch}] ISA check on {target.name}:')
-                print(f'  ds_add_u32 (no-return LDS atomic): {ds_add}')
-                print(f'  ds_add_rtn_u32 (return-value LDS atomic): {ds_add_rtn}')
-                print(f'  v_mbcnt_lo (Wave32 prefix rank): {mbcnt}')
-                print(f'  scratch_load/store (VGPR spills): {scratch_spills}')
-            finally:
-                hsaco.unlink(missing_ok=True)
-                co.unlink(missing_ok=True)
+            for src_path, target in kernel_entries:
+                stem = Path(src_path).stem.replace('.', '_')
+                hsaco = self.out / f'{stem}_{self.arch}.hsaco'
+                co = self.out / f'{stem}_{self.arch}.co'
+                try:
+                    subprocess.run([
+                        'hipcc', '--genco', '-x', 'hip', '-O3', '-std=c++20',
+                        f'--offload-arch={self.arch}', '-fno-exceptions', '-fno-rtti',
+                        '-Isrc', src_path, '-o', str(hsaco)
+                    ], cwd=ROOT, check=True)
+                    subprocess.run([
+                        bundler, '-unbundle', '-type=o',
+                        f'-targets=hipv4-amdgcn-amd-amdhsa--{self.arch}',
+                        f'-input={hsaco}', f'-output={co}'
+                    ], check=True)
+                    out = subprocess.check_output([objdump, '-d', f'--mcpu={self.arch}', str(co)], text=True)
+                    ds_add = sum(1 for ln in out.splitlines() if 'ds_add_u32' in ln)
+                    ds_add_rtn = sum(1 for ln in out.splitlines() if 'ds_add_rtn_u32' in ln)
+                    mbcnt = sum(1 for ln in out.splitlines() if 'v_mbcnt_lo' in ln)
+                    nt_loads = sum(1 for ln in out.splitlines() if 'global_load_b32' in ln and ('nt' in ln or 'slc' in ln))
+                    b128_loads = sum(1 for ln in out.splitlines() if 'global_load_b128' in ln)
+                    scratch_spills = sum(1 for ln in out.splitlines() if 'scratch_load' in ln or 'scratch_store' in ln)
+                    print(f'[{self.backend}/{self.arch}] ISA check on {target.name}:')
+                    print(f'  ds_add_u32 (no-return LDS atomic): {ds_add}')
+                    print(f'  ds_add_rtn_u32 (return-value LDS atomic): {ds_add_rtn}')
+                    print(f'  v_mbcnt_lo (Wave32 prefix rank): {mbcnt}')
+                    print(f'  global_load_b128 (128-bit vector loads): {b128_loads}')
+                    print(f'  non-temporal global_load_b32: {nt_loads}')
+                    print(f'  scratch_load/store (VGPR spills): {scratch_spills}')
+                finally:
+                    hsaco.unlink(missing_ok=True)
+                    co.unlink(missing_ok=True)
         else:
             cuobjdump = shutil.which('cuobjdump')
             if not cuobjdump:
                 raise SystemExit('cuobjdump not found in PATH')
-            out = subprocess.check_output([cuobjdump, '--dump-sass', str(target)], text=True)
-            red_s = sum(1 for ln in out.splitlines() if 'ATOMS.ADD' in ln or 'RED' in ln or 'STS' in ln)
-            red_pure = sum(1 for ln in out.splitlines() if 'RED.' in ln or 'ATOMS.POPC' in ln or 'ATOMS.ADD' in ln)
-            lop3 = sum(1 for ln in out.splitlines() if 'LOP3' in ln)
-            popc = sum(1 for ln in out.splitlines() if 'POPC' in ln)
-            local_spills = sum(1 for ln in out.splitlines() if 'LDL' in ln or 'STL' in ln)
-            print(f'[{self.backend}/{self.arch}] SASS check on {target.name}:')
-            print(f'  shared atomic/red instructions: {red_pure} (total shared store/red: {red_s})')
-            print(f'  LOP3 instructions: {lop3}')
-            print(f'  POPC instructions: {popc}')
-            print(f'  LDL/STL (register spills): {local_spills}')
+            for _, target in kernel_entries:
+                out = subprocess.check_output([cuobjdump, '--dump-sass', str(target)], text=True)
+                red_s = sum(1 for ln in out.splitlines() if 'ATOMS.ADD' in ln or 'RED' in ln or 'STS' in ln)
+                red_pure = sum(1 for ln in out.splitlines() if 'RED.' in ln or 'ATOMS.POPC' in ln or 'ATOMS.ADD' in ln)
+                lop3 = sum(1 for ln in out.splitlines() if 'LOP3' in ln)
+                popc = sum(1 for ln in out.splitlines() if 'POPC' in ln)
+                ldg128 = sum(1 for ln in out.splitlines() if 'LDG.E.128' in ln)
+                local_spills = sum(1 for ln in out.splitlines() if 'LDL' in ln or 'STL' in ln)
+                print(f'[{self.backend}/{self.arch}] SASS check on {target.name}:')
+                print(f'  shared atomic/red instructions: {red_pure} (total shared store/red: {red_s})')
+                print(f'  LOP3 instructions: {lop3}')
+                print(f'  POPC instructions: {popc}')
+                print(f'  LDG.E.128 instructions: {ldg128}')
+                print(f'  LDL/STL (register spills): {local_spills}')
 
 
 def main():
@@ -318,6 +336,7 @@ def main():
     ap.add_argument('action', choices=('lib', 'check', 'bench', 'disasm'))
     ap.add_argument('--backend', choices=('auto', 'hip', 'cuda'), default='auto')
     ap.add_argument('--arch', default='auto')
+    ap.add_argument('--target', choices=('siqs', 'gf2'), default='siqs')
     ap.add_argument('--only', action='append', default=[])
     ap.add_argument('--locks-held', action='store_true')
     ap.add_argument('--lock-timeout', type=int, default=600)
@@ -337,7 +356,7 @@ def main():
         elif args.action == 'check':
             b.run_check(args.only)
         elif args.action == 'bench':
-            b.run_bench(rest)
+            b.run_bench(rest, bench_target=args.target)
         elif args.action == 'disasm':
             b.run_disasm()
     finally:

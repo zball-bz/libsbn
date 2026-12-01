@@ -110,6 +110,7 @@ int main(int argc, char **argv) {
     int med_cut_override = -1;
     bool kernel_timing = true;
     bool run_spmv = true;
+    int gpu_la_mode = -1;
     int dev_id = 0;
 
     for (int i = 1; i < argc; ++i) {
@@ -121,6 +122,8 @@ int main(int argc, char **argv) {
         else if (a == "--b-log" && i + 1 < argc) blog_override = std::atoi(argv[++i]);
         else if (a == "--med-cut" && i + 1 < argc) med_cut_override = std::atoi(argv[++i]);
         else if (a == "--device" && i + 1 < argc) dev_id = std::atoi(argv[++i]);
+        else if (a == "--gpu-la") gpu_la_mode = 1;
+        else if (a == "--cpu-la") gpu_la_mode = 0;
         else if (a == "--no-timing") kernel_timing = false;
         else if (a == "--no-spmv") run_spmv = false;
     }
@@ -205,6 +208,7 @@ int main(int argc, char **argv) {
         gp.use_custom_profile = true;
         gp.profile = prof;
         gp.enable_kernel_timing = kernel_timing;
+        gp.use_gpu_la = static_cast<int8_t>(gpu_la_mode);
         factor_result res{};
         siqs_stats st_cpu{};
         siqs_gpu_stats st_gpu{};

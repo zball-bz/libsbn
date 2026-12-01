@@ -7,6 +7,7 @@
 //   into a single ~544-816 KB whole-A-poly D2H buffer (~100x less PCIe traffic, 32-128x fewer syncs!).
 //   Background CPU workers emit full/1LP relations and run 64-way AVX-512 IFMA `cofact_batch` on 2LP.
 #include "factor/gpu/siqs_gpu.hpp"
+#include "factor/gpu/gf2_gpu.hpp"
 #include "common/algo.hpp"
 #include "common/machine.hpp"
 #include "factor/cofact.hpp"
@@ -1209,7 +1210,16 @@ status siqs_gpu_run(const exec &e, const core::limb *n, size_t nm, const siqs_pa
                 gf2_solve_result la_res{};
                 exec la_exec{scratch_f, e.team};
                 const uint64_t t_la0 = machine::cycles();
-                st = gf2_block_lanczos(fres.matrix, la_exec, col_deps, la_res, sh.seed ^ uint64_t(round));
+                const bool run_gpu_la =
+                    (gp.use_gpu_la > 0) || (gp.use_gpu_la < 0 && fres.merged_cols >= 49152u);
+                if (run_gpu_la) {
+                    gf2_gpu_params blp{};
+                    blp.device_id = gp.device_id;
+                    st = gf2_block_lanczos_gpu(fres.matrix, la_exec, col_deps, la_res, blp,
+                                               sh.seed ^ uint64_t(round));
+                } else {
+                    st = gf2_block_lanczos(fres.matrix, la_exec, col_deps, la_res, sh.seed ^ uint64_t(round));
+                }
                 if (stats) stats->la_cycles += machine::cycles() - t_la0;
                 if (!st.ok()) return st;
 

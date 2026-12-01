@@ -16,6 +16,16 @@
       "path": "src/factor/gpu/siqs_gpu_driver.cpp",
       "kind": "host",
       "note": "Pure C++ host heterogeneous GPU+CPU SIQS driver (double-buffered GPU sieve + CPU 64-way IFMA cofact)."
+    },
+    {
+      "path": "src/factor/gpu/kernels/gf2_lanczos.gpu.cpp",
+      "kind": "gpu",
+      "note": "Single-source 128-bit GF(2) Block Lanczos GPU kernels (SpMV, dense strip, symmetric Gram, 4-bit M4R update)."
+    },
+    {
+      "path": "src/factor/gpu/gf2_gpu_driver.cpp",
+      "kind": "host",
+      "note": "Pure C++ host driver for 128-bit GPU Block Lanczos (Montgomery 1995) and 256-candidate kernel extraction."
     }
   ],
   "gates": [
