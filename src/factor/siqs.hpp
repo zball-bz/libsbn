@@ -42,6 +42,11 @@ struct siqs_stats {
     uint64_t filter_cycles = 0;
     uint64_t la_cycles = 0;
     uint64_t sqrt_cycles = 0;
+    // Aggregated worker CPU cycles across sieve sub-stages (parallel CPU-time breakdown, comparable to YAFU -v)
+    uint64_t sieve_poly_cycles = 0;
+    uint64_t sieve_med_cycles = 0;
+    uint64_t sieve_large_cycles = 0;
+    uint64_t sieve_tdiv_cycles = 0;
     bool used_q2 = false;
 };
 

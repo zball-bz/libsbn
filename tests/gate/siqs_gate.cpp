@@ -8,6 +8,7 @@
 #include "api/factor.hpp"
 #include "api/mod.hpp"
 #include "cxx/integer.hpp"
+#include "factor/cofact.hpp"
 #include "factor/filter.hpp"
 #include "factor/gf2.hpp"
 #include "region/region.hpp"
@@ -351,6 +352,124 @@ void test_siqs_boundaries() {
     }
 }
 
+void test_cofact() {
+    gate::rng g(0xc0fac71234ull);
+    // Generate 64 primes in [2^18, 2^28) for 2LP/3LP stress testing
+    uint64_t primes[64];
+    for (int i = 0; i < 64; ++i) {
+        const unsigned bits = 18u + unsigned(i % 11);
+        for (;;) {
+            uint64_t cand = (g() & ((1ull << bits) - 1ull)) | (1ull << (bits - 1u)) | 1ull;
+            if (sbn4::nt::is_prime(cand)) {
+                primes[i] = cand;
+                break;
+            }
+        }
+    }
+
+    // 1. SPRP-2 must accept all primes and reject all 2LP & 3LP composites
+    for (int i = 0; i < 64; ++i) {
+        CHECK(is_sprp2_u64(primes[i]));
+        CHECK(is_sprp2_u128(sbn4::nt::u128(primes[i])));
+    }
+
+    // 2. 2LP SQUFOF/Rho split across 256 semiprimes (36..56 bits) + squares
+    uint32_t split_ok = 0;
+    const uint64_t fb_max = 100000ull;
+    const uint64_t lp1 = 1ull << 29;
+    for (int t = 0; t < 256; ++t) {
+        uint64_t a = primes[t & 63];
+        uint64_t b = primes[(t * 7 + 13) & 63];
+        if (a > b) std::swap(a, b);
+        const uint64_t n = a * b;
+        CHECK(!is_sprp2_u64(n));
+        uint64_t p1 = 0, p2 = 0;
+        if (split_2lp_u64(n, fb_max, lp1, p1, p2)) {
+            CHECK(p1 == a && p2 == b);
+            ++split_ok;
+        }
+    }
+    CHECK_MSG(split_ok >= 252u, "cofact 2LP split_ok=%u/256", split_ok);
+
+    // 3. 3LP 128-bit cofactorization (65..80 bits)
+    uint32_t tlp_ok = 0;
+    const uint64_t lp2 = 1ull << 56;
+    const sbn4::nt::u128 lp3 = sbn4::nt::u128(1) << 84;
+    for (int t = 0; t < 24; ++t) {
+        uint64_t p[3] = {primes[32 + (t % 32)], primes[32 + ((t * 5 + 3) % 32)], primes[32 + ((t * 11 + 7) % 32)]};
+        std::sort(p, p + 3);
+        const sbn4::nt::u128 n = sbn4::nt::u128(p[0]) * sbn4::nt::u128(p[1]) * sbn4::nt::u128(p[2]);
+        CHECK(!is_sprp2_u128(n));
+        uint64_t out_lps[3]{};
+        uint8_t out_nlp = 0;
+        if (cofact_composite(n, fb_max, lp1, lp2, lp3, out_lps, out_nlp)) {
+            CHECK(out_nlp == 3u && out_lps[0] == p[0] && out_lps[1] == p[1] && out_lps[2] == p[2]);
+            ++tlp_ok;
+        }
+    }
+    CHECK_MSG(tlp_ok == 24u, "cofact 3LP tlp_ok=%u/24", tlp_ok);
+
+    // 4. 64-slot batched AVX-512 IFMA cofactorizer (mixed 2LP, squares, 3LP, FB-prime, over-bound + zero-alloc)
+    {
+        sbn4::nt::u128 batch_cofs[kCofactBatchMax]{};
+        cofact_slot_result batch_res[kCofactBatchMax]{};
+        uint64_t exp_lp[kCofactBatchMax][3]{};
+        uint8_t exp_nlp[kCofactBatchMax]{};
+        uint8_t exp_nfb[kCofactBatchMax]{};
+        uint8_t exp_ok[kCofactBatchMax]{};
+
+        for (uint32_t i = 0; i < kCofactBatchMax; ++i) {
+            if (i < 40u) {
+                // Valid 2LP semiprimes (including exact squares at i % 10 == 0)
+                uint64_t a = primes[i & 63u];
+                uint64_t b = (i % 10u == 0u) ? a : primes[(i * 11u + 5u) & 63u];
+                if (a > b) std::swap(a, b);
+                batch_cofs[i] = sbn4::nt::u128(a) * b;
+                exp_ok[i] = 1u;
+                exp_nlp[i] = 2u;
+                exp_lp[i][0] = a;
+                exp_lp[i][1] = b;
+            } else if (i < 48u) {
+                // Valid 1LP * FB-prime (fb_max = 100000 -> 99991 is prime <= fb_max)
+                const uint64_t fbp = 99991ull;
+                const uint64_t a = primes[i & 63u];
+                batch_cofs[i] = sbn4::nt::u128(fbp) * a;
+                exp_ok[i] = 1u;
+                exp_nlp[i] = 1u;
+                exp_nfb[i] = 1u;
+                exp_lp[i][0] = a;
+            } else if (i < 56u) {
+                // Reject: 3-prime product when max_lps == 2
+                uint64_t a = primes[(i * 3u) & 63u];
+                uint64_t b = primes[(i * 5u + 7u) & 63u];
+                uint64_t c = primes[(i * 7u + 13u) & 63u];
+                batch_cofs[i] = sbn4::nt::u128(a) * b * c;
+                exp_ok[i] = 0u;
+            } else {
+                // Reject: prime > lp1_bound (2^29 + 11 = 536870923 is prime!)
+                const uint64_t bigp = 536870923ull;
+                batch_cofs[i] = sbn4::nt::u128(bigp) * primes[i & 63u];
+                exp_ok[i] = 0u;
+            }
+        }
+
+        allocation_watch_start();
+        cofact_batch(batch_cofs, kCofactBatchMax, fb_max, lp1, 2u, batch_res);
+        const uint64_t allocs = allocation_watch_stop();
+        CHECK(allocs == 0u);
+
+        for (uint32_t i = 0; i < kCofactBatchMax; ++i) {
+            CHECK_MSG(batch_res[i].ok == exp_ok[i], "batch[%u]: ok=%u exp=%u", i, batch_res[i].ok, exp_ok[i]);
+            if (exp_ok[i]) {
+                CHECK(batch_res[i].nlp == exp_nlp[i]);
+                CHECK(batch_res[i].nfb == exp_nfb[i]);
+                for (uint8_t j = 0; j < exp_nlp[i]; ++j) CHECK(batch_res[i].lps[j] == exp_lp[i][j]);
+                if (exp_nfb[i] == 1u) CHECK(batch_res[i].fb_primes[0] == 99991u);
+            }
+        }
+    }
+}
+
 void test_siqs_semiprimes(sbn4::team_view tv) {
     gate::rng g(0x51a5cafe1234ull);
 
@@ -456,6 +575,7 @@ int main() {
 
     test_gf2_lanczos(tv);
     test_filter_purge_merge();
+    test_cofact();
     test_siqs_boundaries();
     test_siqs_semiprimes(tv);
 

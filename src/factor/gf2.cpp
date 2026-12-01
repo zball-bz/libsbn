@@ -5,6 +5,7 @@
 //     and sbn4::team parallel pure-gather SpMV (M*v via CSR + dense strip, M^T*u via CSC + dense strip).
 // Zero heap allocation, zero TLS (contract 01).
 #include "factor/gf2.hpp"
+#include "common/algo.hpp"
 #include "common/check.hpp"
 #include <cstring>
 
@@ -64,24 +65,29 @@ void build_m4r_table(const uint64_t *x, uint64_t tab[8][256]) noexcept {
     }
 }
 
-// out[i] ^= v[i] * x64 for i in [0, n) using Method of Four Russians.
-void mul_Nx64_64x64_acc(const uint64_t *v, const uint64_t *x64, uint64_t *out, uint32_t n) noexcept {
-    uint64_t tab[8][256];
-    build_m4r_table(x64, tab);
-    for (uint32_t i = 0; i < n; ++i) {
-        const uint64_t w = v[i];
-        out[i] ^= tab[0][w & 255u] ^ tab[1][(w >> 8) & 255u] ^ tab[2][(w >> 16) & 255u] ^
-                  tab[3][(w >> 24) & 255u] ^ tab[4][(w >> 32) & 255u] ^ tab[5][(w >> 40) & 255u] ^
-                  tab[6][(w >> 48) & 255u] ^ tab[7][w >> 56];
+[[gnu::always_inline]] inline uint64_t eval_m4r(const uint64_t tab[8][256], uint64_t w) noexcept {
+    return tab[0][w & 255u] ^ tab[1][(w >> 8) & 255u] ^ tab[2][(w >> 16) & 255u] ^ tab[3][(w >> 24) & 255u] ^
+           tab[4][(w >> 32) & 255u] ^ tab[5][(w >> 40) & 255u] ^ tab[6][(w >> 48) & 255u] ^ tab[7][w >> 56];
+}
+
+// Reduce an 8x256 byte-bucket accumulator `c` into 64 rows `out64[0..64)`.
+void reduce_byte_buckets(const uint64_t c[8][256], uint64_t *out64, unsigned nbytes = 8u) noexcept {
+    for (unsigned b = 0; b < nbytes; ++b) {
+        const uint64_t *cb = c[b];
+        for (unsigned bit = 0; bit < 8u; ++bit) {
+            uint64_t acc = 0;
+            for (unsigned j = 0; j < 256u; ++j)
+                if ((j >> bit) & 1u) acc ^= cb[j];
+            out64[8u * b + bit] = acc;
+        }
     }
 }
 
-// out64 = X^T * Y (64x64 over GF(2)), where X and Y are n x 64 matrices.
-// Accumulates into 8x256 byte buckets in L1, then reduces to 64 rows.
-void mul_64xN_Nx64(const uint64_t *x, const uint64_t *y, uint64_t *out64, uint32_t n) noexcept {
-    uint64_t c[8][256];
-    std::memset(c, 0, sizeof(c));
-    for (uint32_t i = 0; i < n; ++i) {
+// Accumulate partial Gram matrix X[lo..hi)^T * Y[lo..hi) into 64 rows `out64[0..64)` using L1-resident `c[8][256]`.
+void gram_slice(const uint64_t *x, const uint64_t *y, uint32_t lo, uint32_t hi, uint64_t c[8][256],
+                uint64_t *out64) noexcept {
+    std::memset(c, 0, 8u * 256u * sizeof(uint64_t));
+    for (uint32_t i = lo; i < hi; ++i) {
         const uint64_t xi = x[i];
         const uint64_t yi = y[i];
         c[0][xi & 255u] ^= yi;
@@ -93,43 +99,87 @@ void mul_64xN_Nx64(const uint64_t *x, const uint64_t *y, uint64_t *out64, uint32
         c[6][(xi >> 48) & 255u] ^= yi;
         c[7][xi >> 56] ^= yi;
     }
-    for (unsigned b = 0; b < 8; ++b) {
-        for (unsigned bit = 0; bit < 8; ++bit) {
-            uint64_t acc = 0;
-            for (unsigned j = 0; j < 256; ++j)
-                if ((j >> bit) & 1u) acc ^= c[b][j];
-            out64[8 * b + bit] = acc;
-        }
+    reduce_byte_buckets(c, out64, 8u);
+}
+
+// Compute equal-NNZ partition `splits[0..width]` over monotone prefix-sum array `ptr[0..count]`.
+void partition_by_nnz(const uint32_t *ptr, uint32_t count, unsigned width, uint32_t *splits) noexcept {
+    splits[0] = 0;
+    splits[width] = count;
+    if (width <= 1u || count == 0u) {
+        for (unsigned r = 1u; r < width; ++r) splits[r] = count;
+        return;
+    }
+    const uint64_t total = ptr[count];
+    for (unsigned r = 1u; r < width; ++r) {
+        const uint32_t target = uint32_t((total * r) / width);
+        const uint32_t *it = algo::lower_bound(ptr, ptr + count + 1u, target);
+        uint32_t idx = uint32_t(it - ptr);
+        if (idx > count) idx = count;
+        splits[r] = idx;
     }
 }
 
-// Compute y[0 .. M.nrows) = M * v[0 .. M.ncols) over GF(2)^64.
-struct spmv_m_job {
-    const gf2_matrix *M;
-    const uint64_t *v;
-    uint64_t *y_sparse;
-};
-
-void spmv_m_worker(void *ctx, unsigned rank, unsigned width) {
-    const auto &job = *static_cast<const spmv_m_job *>(ctx);
-    const gf2_matrix &M = *job.M;
-    const uint32_t sr = M.sparse_rows;
-    const uint32_t lo = uint32_t((uint64_t(sr) * rank) / width);
-    const uint32_t hi = uint32_t((uint64_t(sr) * (rank + 1)) / width);
+// 4x unrolled CSR gather-XOR slice: y_sparse[lo..hi) = M_sparse[lo..hi) * v
+void spmv_m_slice(const gf2_matrix &M, const uint64_t *v, uint64_t *ys, uint32_t lo, uint32_t hi) noexcept {
     const uint32_t *rp = M.row_ptr;
     const uint32_t *rc = M.row_cols;
-    const uint64_t *v = job.v;
-    uint64_t *ys = job.y_sparse;
     for (uint32_t i = lo; i < hi; ++i) {
-        uint64_t acc = 0;
+        uint32_t k = rp[i];
         const uint32_t end = rp[i + 1];
-        for (uint32_t k = rp[i]; k < end; ++k) acc ^= v[rc[k]];
+        uint64_t a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+        for (; k + 4u <= end; k += 4u) {
+            a0 ^= v[rc[k]];
+            a1 ^= v[rc[k + 1u]];
+            a2 ^= v[rc[k + 2u]];
+            a3 ^= v[rc[k + 3u]];
+        }
+        uint64_t acc = (a0 ^ a1) ^ (a2 ^ a3);
+        for (; k < end; ++k) acc ^= v[rc[k]];
         ys[i] = acc;
     }
 }
 
+// 4x unrolled CSC gather-XOR + dense-strip slice: z[lo..hi) = M^T[lo..hi) * u
+void spmv_mt_slice(const gf2_matrix &M, const uint64_t *u_sparse, const uint64_t dense_tab[8][256], unsigned db,
+                   uint64_t *z, uint32_t lo, uint32_t hi) noexcept {
+    const uint32_t *cp = M.col_ptr;
+    const uint32_t *cr = M.col_rows;
+    const uint64_t *dc = M.dense_cols;
+    for (uint32_t j = lo; j < hi; ++j) {
+        uint64_t a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+        if (db > 0u) {
+            const uint64_t m = dc[j];
+            for (unsigned b = 0; b < db; ++b) a0 ^= dense_tab[b][(m >> (8u * b)) & 255u];
+        }
+        uint32_t k = cp[j];
+        const uint32_t end = cp[j + 1];
+        for (; k + 4u <= end; k += 4u) {
+            a0 ^= u_sparse[cr[k]];
+            a1 ^= u_sparse[cr[k + 1u]];
+            a2 ^= u_sparse[cr[k + 2u]];
+            a3 ^= u_sparse[cr[k + 3u]];
+        }
+        uint64_t acc = (a0 ^ a1) ^ (a2 ^ a3);
+        for (; k < end; ++k) acc ^= u_sparse[cr[k]];
+        z[j] = acc;
+    }
+}
+
+// Compute y[0 .. M.nrows) = M * v[0 .. M.ncols) over GF(2)^64 (used outside the main Lanczos loop).
+struct spmv_m_job {
+    const gf2_matrix *M;
+    const uint64_t *v;
+    uint64_t *y_sparse;
+    uint32_t splits[team_max_width + 1u];
+};
+
+void spmv_m_worker(void *ctx, unsigned rank, unsigned /*width*/) {
+    const auto &job = *static_cast<const spmv_m_job *>(ctx);
+    spmv_m_slice(*job.M, job.v, job.y_sparse, job.splits[rank], job.splits[rank + 1u]);
+}
+
 void mul_M_v(const gf2_matrix &M, const exec &e, const uint64_t *v, uint64_t *y) noexcept {
-    // 1. Dense top rows [0 .. M.dense_rows) via byte-bucket accumulation
     if (M.dense_rows > 0) {
         const unsigned nbytes = (M.dense_rows + 7u) / 8u;
         uint64_t c[8][256];
@@ -141,87 +191,55 @@ void mul_M_v(const gf2_matrix &M, const exec &e, const uint64_t *v, uint64_t *y)
             const uint64_t vj = v[j];
             for (unsigned b = 0; b < nbytes; ++b) c[b][(m >> (8u * b)) & 255u] ^= vj;
         }
-        for (unsigned r = 0; r < M.dense_rows; ++r) {
-            const unsigned b = r >> 3;
-            const unsigned bit = r & 7u;
-            uint64_t acc = 0;
-            for (unsigned k = 0; k < 256; ++k)
-                if ((k >> bit) & 1u) acc ^= c[b][k];
-            y[r] = acc;
-        }
+        uint64_t yd[64]{};
+        reduce_byte_buckets(c, yd, nbytes);
+        std::memcpy(y, yd, M.dense_rows * sizeof(uint64_t));
     }
-    // 2. Sparse rows [M.dense_rows .. M.nrows) via CSR pure gather-XOR
     if (M.sparse_rows > 0) {
-        spmv_m_job job{&M, v, y + M.dense_rows};
-        if (M.sparse_nnz >= 131072 && e.team.t && e.team.width > 1) {
+        spmv_m_job job{&M, v, y + M.dense_rows, {}};
+        const unsigned W = (M.sparse_nnz >= 65536u && e.team.t && e.team.width > 1u) ? e.team.width : 1u;
+        partition_by_nnz(M.row_ptr, M.sparse_rows, W, job.splits);
+        if (W > 1u) {
             team_run(e.team, spmv_m_worker, &job);
         } else {
-            spmv_m_worker(&job, 0, 1);
+            spmv_m_slice(M, v, y + M.dense_rows, 0, M.sparse_rows);
         }
     }
 }
 
-// Compute z[0 .. M.ncols) = M^T * u[0 .. M.nrows) over GF(2)^64.
 struct spmv_mt_job {
     const gf2_matrix *M;
     const uint64_t *u_sparse;
     const uint64_t (*dense_tab)[256];
     unsigned dense_bytes;
     uint64_t *z;
+    uint32_t splits[team_max_width + 1u];
 };
 
-void spmv_mt_worker(void *ctx, unsigned rank, unsigned width) {
+void spmv_mt_worker(void *ctx, unsigned rank, unsigned /*width*/) {
     const auto &job = *static_cast<const spmv_mt_job *>(ctx);
-    const gf2_matrix &M = *job.M;
-    const uint32_t nc = M.ncols;
-    const uint32_t lo = uint32_t((uint64_t(nc) * rank) / width);
-    const uint32_t hi = uint32_t((uint64_t(nc) * (rank + 1)) / width);
-    const uint32_t *cp = M.col_ptr;
-    const uint32_t *cr = M.col_rows;
-    const uint64_t *dc = M.dense_cols;
-    const uint64_t *us = job.u_sparse;
-    const unsigned db = job.dense_bytes;
-    uint64_t *z = job.z;
-    for (uint32_t j = lo; j < hi; ++j) {
-        uint64_t acc = 0;
-        if (db > 0) {
-            const uint64_t m = dc[j];
-            for (unsigned b = 0; b < db; ++b) acc ^= job.dense_tab[b][(m >> (8u * b)) & 255u];
-        }
-        const uint32_t end = cp[j + 1];
-        for (uint32_t k = cp[j]; k < end; ++k) acc ^= us[cr[k]];
-        z[j] = acc;
-    }
+    spmv_mt_slice(*job.M, job.u_sparse, job.dense_tab, job.dense_bytes, job.z, job.splits[rank], job.splits[rank + 1u]);
 }
 
 void mul_Mt_u(const gf2_matrix &M, const exec &e, const uint64_t *u, uint64_t *z) noexcept {
     uint64_t tab[8][256];
     unsigned nbytes = 0;
     if (M.dense_rows > 0) {
-        uint64_t u_pad[64];
-        std::memset(u_pad, 0, sizeof(u_pad));
+        uint64_t u_pad[64]{};
         std::memcpy(u_pad, u, M.dense_rows * sizeof(uint64_t));
         nbytes = (M.dense_rows + 7u) / 8u;
-        for (unsigned b = 0; b < nbytes; ++b) {
-            const uint64_t *ub = u_pad + 8 * b;
-            uint64_t *tb = tab[b];
-            tb[0] = 0;
-            for (unsigned k = 0; k < 8; ++k) {
-                const uint64_t uk = ub[k];
-                const unsigned step = 1u << k;
-                for (unsigned j = 0; j < step; ++j) tb[j + step] = tb[j] ^ uk;
-            }
-        }
+        build_m4r_table(u_pad, tab);
     }
-    spmv_mt_job job{&M, u + M.dense_rows, tab, nbytes, z};
-    if (M.sparse_nnz >= 131072 && e.team.t && e.team.width > 1) {
+    spmv_mt_job job{&M, u + M.dense_rows, tab, nbytes, z, {}};
+    const unsigned W = (M.sparse_nnz >= 65536u && e.team.t && e.team.width > 1u) ? e.team.width : 1u;
+    partition_by_nnz(M.col_ptr, M.ncols, W, job.splits);
+    if (W > 1u) {
         team_run(e.team, spmv_mt_worker, &job);
     } else {
-        spmv_mt_worker(&job, 0, 1);
+        spmv_mt_slice(M, u + M.dense_rows, tab, nbytes, z, 0, M.ncols);
     }
 }
 
-// Compute out = M^T * (M * v) using scratch buffer `tmp[M.nrows]`.
 void mul_B_v(const gf2_matrix &M, const exec &e, const uint64_t *v, uint64_t *tmp_rows, uint64_t *out) noexcept {
     mul_M_v(M, e, v, tmp_rows);
     mul_Mt_u(M, e, tmp_rows, out);
@@ -504,6 +522,268 @@ status solve_small_dense_gauss(const gf2_matrix &M, uint64_t *deps, gf2_solve_re
     return ok_status();
 }
 
+struct lanczos_team_ctx {
+    const gf2_matrix *M = nullptr;
+    team_view tv{};
+    unsigned W = 1;
+    uint32_t n = 0;
+    uint32_t r = 0;
+    uint32_t max_iters = 0;
+    unsigned dense_bytes = 0;
+
+    uint32_t row_split[team_max_width + 1u]{};
+    uint32_t col_split[team_max_width + 1u]{};
+    uint32_t vec_split[team_max_width + 1u]{};
+
+    uint64_t *V0 = nullptr;
+    uint64_t *v_buf[3]{};
+    uint64_t *vnext = nullptr;
+    uint64_t *X = nullptr;
+    uint64_t *tmp_r0 = nullptr;
+
+    // Per-rank 64-word partial reductions (allocated in frame: W * 64 uint64_t each, cache-line aligned)
+    uint64_t *part_yd = nullptr;
+    uint64_t *part_t1 = nullptr;
+    uint64_t *part_t2 = nullptr;
+    uint64_t *part_tv0 = nullptr;
+
+    // Shared M4R tables built once per iteration by rank 0 (allocated in frame: 5 * 8 * 256 uint64_t = 80 KB)
+    uint64_t (*tab_dense)[256] = nullptr;
+    uint64_t (*tab_d)[256] = nullptr;
+    uint64_t (*tab_e)[256] = nullptr;
+    uint64_t (*tab_f)[256] = nullptr;
+    uint64_t (*tab_cx)[256] = nullptr;
+
+    // Rank-0 scalar Lanczos state shared for broadcast across barriers
+    uint64_t winv_store[3][64]{};
+    uint64_t vt_v0_store[3][64]{};
+    uint64_t vt_v0_next_store[64]{};
+    uint64_t vt_a_v_store[2][64]{};
+    uint64_t vt_a2_v_store[2][64]{};
+    uint64_t *winv[3]{};
+    uint64_t *vt_v0[3]{};
+    uint64_t *vt_v0_next = nullptr;
+    uint64_t *vt_a_v[2]{};
+    uint64_t *vt_a2_v[2]{};
+    uint32_t s[2][64]{};
+    uint32_t dim1 = 64;
+    uint32_t dim_solved = 0;
+    uint64_t mask0 = ~uint64_t(0);
+    uint64_t mask1 = ~uint64_t(0);
+    bool has_f = false;
+    bool done = false;
+    uint32_t iter = 0;
+};
+
+void lanczos_team_worker(void *p, unsigned rank, unsigned width) {
+    auto &ctx = *static_cast<lanczos_team_ctx *>(p);
+    const gf2_matrix &M = *ctx.M;
+    const bool par = width > 1u;
+    const uint32_t rlo = ctx.row_split[rank];
+    const uint32_t rhi = ctx.row_split[rank + 1u];
+    const uint32_t clo = ctx.col_split[rank];
+    const uint32_t chi = ctx.col_split[rank + 1u];
+    const uint32_t vlo = ctx.vec_split[rank];
+    const uint32_t vhi = ctx.vec_split[rank + 1u];
+    const unsigned db = ctx.dense_bytes;
+
+    // Single L1-resident 16 KB byte-bucket scratch reused sequentially across dense_cols / T1 / T2 / vt_v0.
+    uint64_t local_c[8][256];
+
+    auto barrier = [&]() noexcept {
+        if (par) team_barrier(ctx.tv, rank);
+    };
+
+    for (uint32_t it = 0; it < ctx.max_iters; ++it) {
+        const uint64_t *v0 = ctx.v_buf[0];
+
+        // Phase 1: Parallel y = M * v0 (dense top strip + equal-NNZ CSR sparse rows)
+        if (db > 0u) {
+            std::memset(local_c, 0, db * 256u * sizeof(uint64_t));
+            const uint64_t *dc = M.dense_cols;
+            for (uint32_t j = vlo; j < vhi; ++j) {
+                const uint64_t m = dc[j];
+                const uint64_t vj = v0[j];
+                for (unsigned b = 0; b < db; ++b) local_c[b][(m >> (8u * b)) & 255u] ^= vj;
+            }
+            uint64_t *dst = ctx.part_yd + size_t(rank) * 64u;
+            reduce_byte_buckets(local_c, dst, db);
+        }
+        if (rlo < rhi) spmv_m_slice(M, v0, ctx.tmp_r0 + M.dense_rows, rlo, rhi);
+        barrier();
+
+        // Phase 2: Rank 0 finishes dense-row reduction and builds dense_tab for M^T
+        if (db > 0u) {
+            if (rank == 0u) {
+                uint64_t u_pad[64]{};
+                for (unsigned r_i = 0; r_i < M.dense_rows; ++r_i) {
+                    uint64_t acc = 0;
+                    for (unsigned t = 0; t < width; ++t) acc ^= ctx.part_yd[size_t(t) * 64u + r_i];
+                    u_pad[r_i] = acc;
+                    ctx.tmp_r0[r_i] = acc;
+                }
+                build_m4r_table(u_pad, ctx.tab_dense);
+            }
+            barrier();
+        }
+
+        // Phase 3: Parallel vnext = M^T * tmp_r0 (equal-NNZ CSC) + parallel Gram matrices T1, T2 (, vt_v0)
+        if (clo < chi) spmv_mt_slice(M, ctx.tmp_r0 + M.dense_rows, ctx.tab_dense, db, ctx.vnext, clo, chi);
+        gram_slice(v0, ctx.vnext, clo, chi, local_c, ctx.part_t1 + size_t(rank) * 64u);
+        gram_slice(ctx.vnext, ctx.vnext, clo, chi, local_c, ctx.part_t2 + size_t(rank) * 64u);
+        if (it < 4u) gram_slice(v0, ctx.V0, clo, chi, local_c, ctx.part_tv0 + size_t(rank) * 64u);
+        barrier();
+
+        // Phase 4: Rank 0 reduces 64x64 Gram matrices, runs Montgomery step, builds M4R update tables
+        if (rank == 0u) {
+            uint64_t *t1 = ctx.vt_a_v[0];
+            uint64_t *t2 = ctx.vt_a2_v[0];
+            for (unsigned i = 0; i < 64u; ++i) {
+                uint64_t a1 = 0, a2 = 0;
+                for (unsigned t = 0; t < width; ++t) {
+                    a1 ^= ctx.part_t1[size_t(t) * 64u + i];
+                    a2 ^= ctx.part_t2[size_t(t) * 64u + i];
+                }
+                t1[i] = a1;
+                t2[i] = a2;
+            }
+            if (it < 4u) {
+                for (unsigned i = 0; i < 64u; ++i) {
+                    uint64_t av0 = 0;
+                    for (unsigned t = 0; t < width; ++t) av0 ^= ctx.part_tv0[size_t(t) * 64u + i];
+                    ctx.vt_v0[0][i] = av0;
+                }
+            }
+
+            uint64_t any = 0;
+            for (unsigned i = 0; i < 64u; ++i) any |= t1[i];
+            if (!any) {
+                ctx.done = true;
+                ctx.iter = it;
+            } else {
+                const uint32_t dim0 = find_nonsingular_submatrix(t1, ctx.s[0], ctx.s[1], ctx.dim1, ctx.winv[0]);
+                if (dim0 == 0u) {
+                    ctx.done = true;
+                    ctx.iter = it;
+                } else {
+                    uint64_t m0 = 0;
+                    for (uint32_t i = 0; i < dim0; ++i) m0 |= 1ull << ctx.s[0][i];
+                    ctx.dim_solved += dim0;
+                    if (ctx.dim_solved + 64u < ctx.r && (m0 | ctx.mask1) != ~uint64_t(0)) {
+                        ctx.done = true;
+                        ctx.iter = it;
+                    } else {
+                        ctx.mask0 = m0;
+                        uint64_t d[64], e_mat[64], f_mat[64], f2[64], cx[64];
+
+                        // d = I + winv[0] * (vt_a2_v[0] * S0 + vt_a_v[0])
+                        for (unsigned i = 0; i < 64u; ++i) d[i] = (t2[i] & m0) ^ t1[i];
+                        mul_64x64_64x64(ctx.winv[0], d, d);
+                        for (unsigned i = 0; i < 64u; ++i) d[i] ^= 1ull << i;
+                        build_m4r_table(d, ctx.tab_d);
+                        transpose_64x64(d, d);
+                        mul_64x64_64x64(d, ctx.vt_v0[0], ctx.vt_v0_next);
+
+                        // e = (winv[1] * vt_a_v[0]) * S0
+                        mul_64x64_64x64(ctx.winv[1], t1, e_mat);
+                        for (unsigned i = 0; i < 64u; ++i) e_mat[i] &= m0;
+                        build_m4r_table(e_mat, ctx.tab_e);
+                        transpose_64x64(e_mat, e_mat);
+                        mul_64x64_64x64(e_mat, ctx.vt_v0[1], e_mat);
+                        for (unsigned i = 0; i < 64u; ++i) ctx.vt_v0_next[i] ^= e_mat[i];
+
+                        // f (rare: only when previous step had rank < 64)
+                        ctx.has_f = (ctx.mask1 != ~uint64_t(0));
+                        if (ctx.has_f) {
+                            mul_64x64_64x64(ctx.vt_a_v[1], ctx.winv[1], f_mat);
+                            for (unsigned i = 0; i < 64u; ++i) f_mat[i] ^= 1ull << i;
+                            mul_64x64_64x64(ctx.winv[2], f_mat, f_mat);
+                            for (unsigned i = 0; i < 64u; ++i)
+                                f2[i] = ((ctx.vt_a2_v[1][i] & ctx.mask1) ^ ctx.vt_a_v[1][i]) & m0;
+                            mul_64x64_64x64(f_mat, f2, f_mat);
+                            build_m4r_table(f_mat, ctx.tab_f);
+                            transpose_64x64(f_mat, f_mat);
+                            mul_64x64_64x64(f_mat, ctx.vt_v0[2], f_mat);
+                            for (unsigned i = 0; i < 64u; ++i) ctx.vt_v0_next[i] ^= f_mat[i];
+                        }
+
+                        // cx = winv[0] * vt_v0[0]
+                        mul_64x64_64x64(ctx.winv[0], ctx.vt_v0[0], cx);
+                        build_m4r_table(cx, ctx.tab_cx);
+
+                        ctx.dim1 = dim0;
+                        ctx.iter = it + 1u;
+                    }
+                }
+            }
+        }
+        barrier();
+        if (ctx.done) break;
+
+        // Phase 5: Parallel L1-chunked vector updates:
+        //   vnext = (vnext & mask0) ^ v0*d ^ v1*e (^ v2*f),  X ^= v0*cx
+        // Process in 2048-element (16 KB) L1 chunks keeping at most 2 M4R tables (32 KB) active per sub-loop.
+        const uint64_t *v1 = ctx.v_buf[1];
+        const uint64_t *v2 = ctx.v_buf[2];
+        uint64_t *vn = ctx.vnext;
+        uint64_t *X = ctx.X;
+        const uint64_t m0 = ctx.mask0;
+        const bool has_f = ctx.has_f;
+        const auto *td = ctx.tab_d;
+        const auto *te = ctx.tab_e;
+        const auto *tf = ctx.tab_f;
+        const auto *tcx = ctx.tab_cx;
+
+        for (uint32_t c0 = vlo; c0 < vhi; c0 += 2048u) {
+            const uint32_t c1 = (c0 + 2048u < vhi) ? (c0 + 2048u) : vhi;
+            for (uint32_t i = c0; i < c1; ++i) {
+                const uint64_t w0 = v0[i];
+                vn[i] = (vn[i] & m0) ^ eval_m4r(td, w0);
+                X[i] ^= eval_m4r(tcx, w0);
+            }
+            if (!has_f) {
+                for (uint32_t i = c0; i < c1; ++i) vn[i] ^= eval_m4r(te, v1[i]);
+            } else {
+                for (uint32_t i = c0; i < c1; ++i) vn[i] ^= eval_m4r(te, v1[i]) ^ eval_m4r(tf, v2[i]);
+            }
+        }
+
+        // Rank 0 rotates sliding-window pointers after all ranks finish Phase 5?
+        // Barrier BEFORE rotating pointers is NOT needed if only rank 0 reads/writes ctx pointers AFTER a barrier!
+        barrier();
+        if (rank == 0u) {
+            uint64_t *tv = ctx.v_buf[2];
+            ctx.v_buf[2] = ctx.v_buf[1];
+            ctx.v_buf[1] = ctx.v_buf[0];
+            ctx.v_buf[0] = ctx.vnext;
+            ctx.vnext = tv;
+
+            uint64_t *tw = ctx.winv[2];
+            ctx.winv[2] = ctx.winv[1];
+            ctx.winv[1] = ctx.winv[0];
+            ctx.winv[0] = tw;
+
+            uint64_t *tv0 = ctx.vt_v0[2];
+            ctx.vt_v0[2] = ctx.vt_v0[1];
+            ctx.vt_v0[1] = ctx.vt_v0[0];
+            ctx.vt_v0[0] = ctx.vt_v0_next;
+            ctx.vt_v0_next = tv0;
+
+            uint64_t *ta = ctx.vt_a_v[1];
+            ctx.vt_a_v[1] = ctx.vt_a_v[0];
+            ctx.vt_a_v[0] = ta;
+
+            uint64_t *ta2 = ctx.vt_a2_v[1];
+            ctx.vt_a2_v[1] = ctx.vt_a2_v[0];
+            ctx.vt_a2_v[0] = ta2;
+
+            std::memcpy(ctx.s[1], ctx.s[0], sizeof(ctx.s[0]));
+            ctx.mask1 = ctx.mask0;
+        }
+        barrier();
+    }
+}
+
 }  // namespace
 
 size_t gf2_lanczos_bytes(uint32_t nrows, uint32_t ncols) noexcept {
@@ -514,9 +794,9 @@ size_t gf2_lanczos_bytes(uint32_t nrows, uint32_t ncols) noexcept {
     const size_t rwords = (r + 63u) / 64u;
     size_t gauss_b = (r <= 512 && n <= 512) ? (r * cwords * 8u + r * 4u + n + 4096u) : 0u;
     // Block Lanczos vectors: Y, V0, V[0..2], Vnext, X (7 * ncols * 8) + tmp_rows (2 * nrows * 8)
-    // + extract_kernel_deps: 128 * (cwords + rwords) * 8
+    // + extract_kernel_deps: 128 * (cwords + rwords) * 8 + shared M4R/reduction buffers (256 KB)
     size_t bl_b = 7u * n * sizeof(uint64_t) + 2u * r * sizeof(uint64_t) + 128u * (cwords + rwords) * sizeof(uint64_t) +
-                  65536u;
+                  327680u;
     return bl_b > gauss_b ? bl_b : gauss_b;
 }
 
@@ -554,7 +834,9 @@ status gf2_block_lanczos(const gf2_matrix &M, const exec &e, uint64_t *deps, gf2
 
     uint64_t *Y = e.stack.take<uint64_t>(n);
     uint64_t *V0 = e.stack.take<uint64_t>(n);
-    uint64_t *v_buf[3] = {e.stack.take<uint64_t>(n), e.stack.take<uint64_t>(n), e.stack.take<uint64_t>(n)};
+    uint64_t *v_buf0 = e.stack.take<uint64_t>(n);
+    uint64_t *v_buf1 = e.stack.take<uint64_t>(n);
+    uint64_t *v_buf2 = e.stack.take<uint64_t>(n);
     uint64_t *vnext = e.stack.take<uint64_t>(n);
     uint64_t *X = e.stack.take<uint64_t>(n);
     uint64_t *tmp_r0 = e.stack.take<uint64_t>(r);
@@ -566,132 +848,70 @@ status gf2_block_lanczos(const gf2_matrix &M, const exec &e, uint64_t *deps, gf2
 
     // V0 = B * Y = M^T * (M * Y)
     mul_B_v(M, e, Y, tmp_r0, V0);
-    std::memcpy(v_buf[0], V0, size_t(n) * sizeof(uint64_t));
-    std::memset(v_buf[1], 0, size_t(n) * sizeof(uint64_t));
-    std::memset(v_buf[2], 0, size_t(n) * sizeof(uint64_t));
+    std::memcpy(v_buf0, V0, size_t(n) * sizeof(uint64_t));
+    std::memset(v_buf1, 0, size_t(n) * sizeof(uint64_t));
+    std::memset(v_buf2, 0, size_t(n) * sizeof(uint64_t));
     std::memset(X, 0, size_t(n) * sizeof(uint64_t));
 
-    uint64_t winv_store[3][64]{};
-    uint64_t vt_v0_store[3][64]{};
-    uint64_t vt_v0_next_store[64]{};
-    uint64_t vt_a_v_store[2][64]{};
-    uint64_t vt_a2_v_store[2][64]{};
+    const unsigned W = (M.sparse_nnz >= 65536u && e.team.t && e.team.width > 1u) ? e.team.width : 1u;
 
-    uint64_t *winv[3] = {winv_store[0], winv_store[1], winv_store[2]};
-    uint64_t *vt_v0[3] = {vt_v0_store[0], vt_v0_store[1], vt_v0_store[2]};
-    uint64_t *vt_v0_next = vt_v0_next_store;
-    uint64_t *vt_a_v[2] = {vt_a_v_store[0], vt_a_v_store[1]};
-    uint64_t *vt_a2_v[2] = {vt_a2_v_store[0], vt_a2_v_store[1]};
+    lanczos_team_ctx ctx{};
+    ctx.M = &M;
+    ctx.tv = e.team;
+    ctx.W = W;
+    ctx.n = n;
+    ctx.r = r;
+    ctx.max_iters = (r / 32u) + 256u;
+    ctx.dense_bytes = M.dense_rows ? ((M.dense_rows + 7u) / 8u) : 0u;
 
-    uint32_t s[2][64];
-    for (uint32_t i = 0; i < 64; ++i) s[1][i] = i;
-    uint32_t dim1 = 64;
-    uint64_t mask1 = ~uint64_t(0);
-    uint32_t dim_solved = 0;
-    uint32_t iter = 0;
-    const uint32_t max_iters = (r / 32u) + 256u;
+    partition_by_nnz(M.row_ptr, M.sparse_rows, W, ctx.row_split);
+    partition_by_nnz(M.col_ptr, M.ncols, W, ctx.col_split);
+    for (unsigned k = 0; k <= W; ++k) ctx.vec_split[k] = uint32_t((uint64_t(n) * k) / W);
 
-    uint64_t d[64], e_mat[64], f_mat[64], f2[64];
+    ctx.V0 = V0;
+    ctx.v_buf[0] = v_buf0;
+    ctx.v_buf[1] = v_buf1;
+    ctx.v_buf[2] = v_buf2;
+    ctx.vnext = vnext;
+    ctx.X = X;
+    ctx.tmp_r0 = tmp_r0;
 
-    for (; iter < max_iters; ++iter) {
-        // vnext = B * v[0]
-        mul_B_v(M, e, v_buf[0], tmp_r0, vnext);
+    ctx.part_yd = e.stack.take<uint64_t>(size_t(W) * 64u);
+    ctx.part_t1 = e.stack.take<uint64_t>(size_t(W) * 64u);
+    ctx.part_t2 = e.stack.take<uint64_t>(size_t(W) * 64u);
+    ctx.part_tv0 = e.stack.take<uint64_t>(size_t(W) * 64u);
 
-        // Gram matrices T1 = v[0]^T * B * v[0], T2 = (B * v[0])^T * (B * v[0])
-        mul_64xN_Nx64(v_buf[0], vnext, vt_a_v[0], n);
-        mul_64xN_Nx64(vnext, vnext, vt_a2_v[0], n);
+    auto *tabs = e.stack.take<uint64_t>(5u * 8u * 256u);
+    ctx.tab_dense = reinterpret_cast<uint64_t (*)[256]>(tabs + 0u * 2048u);
+    ctx.tab_d = reinterpret_cast<uint64_t (*)[256]>(tabs + 1u * 2048u);
+    ctx.tab_e = reinterpret_cast<uint64_t (*)[256]>(tabs + 2u * 2048u);
+    ctx.tab_f = reinterpret_cast<uint64_t (*)[256]>(tabs + 3u * 2048u);
+    ctx.tab_cx = reinterpret_cast<uint64_t (*)[256]>(tabs + 4u * 2048u);
 
-        // Termination check: v[0]^T B v[0] == 0
-        uint64_t any = 0;
-        for (unsigned i = 0; i < 64; ++i) any |= vt_a_v[0][i];
-        if (!any) break;
+    for (unsigned i = 0; i < 3u; ++i) {
+        ctx.winv[i] = ctx.winv_store[i];
+        ctx.vt_v0[i] = ctx.vt_v0_store[i];
+    }
+    ctx.vt_v0_next = ctx.vt_v0_next_store;
+    for (unsigned i = 0; i < 2u; ++i) {
+        ctx.vt_a_v[i] = ctx.vt_a_v_store[i];
+        ctx.vt_a2_v[i] = ctx.vt_a2_v_store[i];
+    }
+    for (uint32_t i = 0; i < 64u; ++i) ctx.s[1][i] = i;
 
-        uint32_t dim0 = find_nonsingular_submatrix(vt_a_v[0], s[0], s[1], dim1, winv[0]);
-        if (dim0 == 0) break;
-
-        uint64_t mask0 = 0;
-        for (uint32_t i = 0; i < dim0; ++i) mask0 |= 1ull << s[0][i];
-        dim_solved += dim0;
-
-        if (dim_solved + 64u < r && (mask0 | mask1) != ~uint64_t(0)) break;
-
-        if (mask0 != ~uint64_t(0)) {
-            for (uint32_t i = 0; i < n; ++i) vnext[i] &= mask0;
-        }
-
-        if (iter < 4) mul_64xN_Nx64(v_buf[0], V0, vt_v0[0], n);
-
-        // d = I + winv[0] * (vt_a2_v[0] * S0 + vt_a_v[0])
-        for (unsigned i = 0; i < 64; ++i) d[i] = (vt_a2_v[0][i] & mask0) ^ vt_a_v[0][i];
-        mul_64x64_64x64(winv[0], d, d);
-        for (unsigned i = 0; i < 64; ++i) d[i] ^= 1ull << i;
-        mul_Nx64_64x64_acc(v_buf[0], d, vnext, n);
-        transpose_64x64(d, d);
-        mul_64x64_64x64(d, vt_v0[0], vt_v0_next);
-
-        // e = (winv[1] * vt_a_v[0]) * S0
-        mul_64x64_64x64(winv[1], vt_a_v[0], e_mat);
-        for (unsigned i = 0; i < 64; ++i) e_mat[i] &= mask0;
-        mul_Nx64_64x64_acc(v_buf[1], e_mat, vnext, n);
-        transpose_64x64(e_mat, e_mat);
-        mul_64x64_64x64(e_mat, vt_v0[1], e_mat);
-        for (unsigned i = 0; i < 64; ++i) vt_v0_next[i] ^= e_mat[i];
-
-        // f (only needed when previous step had rank < 64)
-        if (mask1 != ~uint64_t(0)) {
-            mul_64x64_64x64(vt_a_v[1], winv[1], f_mat);
-            for (unsigned i = 0; i < 64; ++i) f_mat[i] ^= 1ull << i;
-            mul_64x64_64x64(winv[2], f_mat, f_mat);
-            for (unsigned i = 0; i < 64; ++i) f2[i] = ((vt_a2_v[1][i] & mask1) ^ vt_a_v[1][i]) & mask0;
-            mul_64x64_64x64(f_mat, f2, f_mat);
-            mul_Nx64_64x64_acc(v_buf[2], f_mat, vnext, n);
-            transpose_64x64(f_mat, f_mat);
-            mul_64x64_64x64(f_mat, vt_v0[2], f_mat);
-            for (unsigned i = 0; i < 64; ++i) vt_v0_next[i] ^= f_mat[i];
-        }
-
-        // X += v[0] * (winv[0] * vt_v0[0])
-        mul_64x64_64x64(winv[0], vt_v0[0], d);
-        mul_Nx64_64x64_acc(v_buf[0], d, X, n);
-
-        // Rotate sliding windows
-        uint64_t *tv = v_buf[2];
-        v_buf[2] = v_buf[1];
-        v_buf[1] = v_buf[0];
-        v_buf[0] = vnext;
-        vnext = tv;
-
-        uint64_t *tw = winv[2];
-        winv[2] = winv[1];
-        winv[1] = winv[0];
-        winv[0] = tw;
-
-        uint64_t *tv0 = vt_v0[2];
-        vt_v0[2] = vt_v0[1];
-        vt_v0[1] = vt_v0[0];
-        vt_v0[0] = vt_v0_next;
-        vt_v0_next = tv0;
-
-        uint64_t *ta = vt_a_v[1];
-        vt_a_v[1] = vt_a_v[0];
-        vt_a_v[0] = ta;
-
-        uint64_t *ta2 = vt_a2_v[1];
-        vt_a2_v[1] = vt_a2_v[0];
-        vt_a2_v[0] = ta2;
-
-        std::memcpy(s[1], s[0], sizeof(s[0]));
-        mask1 = mask0;
-        dim1 = dim0;
+    if (W > 1u) {
+        team_run(e.team, lanczos_team_worker, &ctx);
+    } else {
+        lanczos_team_worker(&ctx, 0, 1);
     }
 
     // X solves B*X = B*Y, so X ^ Y is near ker(B); combine [X ^ Y | v[0]] against M.
     for (uint32_t i = 0; i < n; ++i) X[i] ^= Y[i];
     mul_M_v(M, e, X, tmp_r0);
-    mul_M_v(M, e, v_buf[0], tmp_r1);
+    mul_M_v(M, e, ctx.v_buf[0], tmp_r1);
 
-    out.num_deps = extract_kernel_deps(r, n, X, v_buf[0], tmp_r0, tmp_r1, deps, e.stack);
-    out.iterations = iter;
+    out.num_deps = extract_kernel_deps(r, n, X, ctx.v_buf[0], tmp_r0, tmp_r1, deps, e.stack);
+    out.iterations = ctx.iter;
     out.used_lanczos = true;
     return ok_status();
 }

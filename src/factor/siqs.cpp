@@ -48,7 +48,10 @@ void sieve_worker_fn(void *p, unsigned rank, unsigned /*width*/) {
             break;
         }
         a_poly_rec &ap = sh.a_polys[a_id];
-        if (!init_a_poly(sh, seq, ap, wb)) continue;
+        const uint64_t t0 = sh.prof_enabled ? machine::cycles() : 0u;
+        const bool ok_a = init_a_poly(sh, seq, ap, wb);
+        if (sh.prof_enabled) sh.prof_poly_cycles.fetch_add(machine::cycles() - t0, std::memory_order_relaxed);
+        if (!ok_a) continue;
         sieve_a_poly(sh, uint32_t(a_id), wb);
     }
 }
@@ -66,13 +69,16 @@ size_t siqs_room_for_bits(uint32_t max_kn_bits, const siqs_params &params, unsig
 
     const resolved_config cfg = choose_siqs_config(mock_kn, top_w + 1u, params);
     const size_t fb_n = cfg.fb_size;
+    const size_t fb_pad = (fb_n + 31u) & ~size_t(31u);
+    const size_t med_pad = ((fb_n < 3552u ? fb_n : 3552u) + 31u) & ~size_t(31u);
     const size_t max_rels = cfg.max_rels;
     const size_t max_fb_ids = max_rels * 28u;
     const size_t max_a_polys = cfg.max_a_polys;
 
     // Persistent allocations kept across sieve + filter + LA + sqrt
     size_t persist_b = 0;
-    persist_b += fb_n * (sizeof(uint32_t) * 3u + sizeof(uint64_t) + sizeof(uint8_t)) + 4096u;  // FB SoA
+    persist_b += fb_pad * (sizeof(uint32_t) * 3u + sizeof(uint64_t) + sizeof(uint8_t)) +
+                 med_pad * sizeof(uint16_t) * 2u + 4096u;  // FB SoA + 16-bit Hensel resieve tables
     persist_b += max_a_polys * sizeof(a_poly_rec) + 4096u;
     persist_b += max_rels * sizeof(relation_rec) + max_fb_ids * sizeof(uint32_t) + 4096u;
     persist_b += siqs_shared::kSeenWords * sizeof(std::atomic<uint64_t>) + 4096u;
@@ -81,9 +87,11 @@ size_t siqs_room_for_bits(uint32_t max_kn_bits, const siqs_params &params, unsig
     siqs_shared mock_sh{};
     mock_sh.cfg = cfg;
     mock_sh.cfg.a_factors = kMaxAFactors;
-    mock_sh.cfg.med_end = cfg.fb_size < 4096u ? cfg.fb_size : 4096u;
+    mock_sh.cfg.med_end = uint32_t(fb_n < 3552u ? fb_n : 3552u);
     mock_sh.fb.size = cfg.fb_size;
-    mock_sh.fb.num_slices = cfg.fb_size > 4096u ? ((cfg.fb_size - 4096u + kSlicePrimes - 1u) / kSlicePrimes + 2u) : 0u;
+    mock_sh.fb.padded_size = uint32_t(fb_pad);
+    mock_sh.fb.med_pad = uint32_t(med_pad);
+    mock_sh.fb.num_slices = cfg.fb_size > 1000u ? ((cfg.fb_size - 1000u + kSlicePrimes - 1u) / kSlicePrimes + 4u) : 0u;
     if (mock_sh.fb.num_slices > kMaxSlices) mock_sh.fb.num_slices = kMaxSlices;
     const size_t sieve_phase_b = size_t(team_width) * worker_buf_bytes(mock_sh) + size_t(team_width) * sizeof(frame) + 65536u;
 
@@ -176,12 +184,13 @@ status siqs_run(const exec &e, const core::limb *n, size_t nm, const siqs_params
     }
 
     const unsigned W = (e.team.t && e.team.width > 1u) ? e.team.width : 1u;
-    core::limb kn_limbs[kMaxLimbs]{};
-    const size_t knn = umul_u64(kn_limbs, n, nm, mult);
-    const uint32_t kn_bits = knn ? uint32_t((knn - 1u) * 64u + (64u - unsigned(__builtin_clzll(kn_limbs[knn - 1])))) : 1u;
-    const size_t need_bytes = siqs_room_for_bits(kn_bits, params, W);
+    const uint32_t n_bits = uint32_t((nm - 1u) * 64u + (64u - unsigned(__builtin_clzll(n[nm - 1]))));
+    const size_t need_bytes = siqs_room_for_bits(n_bits, params, W);
     if (e.stack.room() < need_bytes)
         return status{code::insufficient, subject::memory_bytes, 0, need_bytes, e.stack.room()};
+
+    core::limb kn_limbs[kMaxLimbs]{};
+    const size_t knn = umul_u64(kn_limbs, n, nm, mult);
 
     frame_scope top_scope(e.stack);
     siqs_shared sh{};
@@ -189,9 +198,10 @@ status siqs_run(const exec &e, const core::limb *n, size_t nm, const siqs_params
     sh.nm = nm;
     sh.multiplier = mult;
     sh.seed = params.seed ? params.seed : 0x51a57001ull;
+    sh.prof_enabled = (stats != nullptr);
     sh.kn.set_limbs(kn_limbs, knn, false);
 
-    sh.cfg = choose_siqs_config(sh.kn.d, sh.kn.n, params);
+    sh.cfg = choose_siqs_config(n, nm, params);
     sh.cfg.use_q2 = ((sh.kn.d[0] & 7u) == 1u);
 
     // Reserve persistent frame region for FB, A-polys, relation pool, and lp_seen
@@ -223,9 +233,10 @@ status siqs_run(const exec &e, const core::limb *n, size_t nm, const siqs_params
         stats->used_q2 = sh.cfg.use_q2;
     }
 
-    // Initial estimated-relation stopping target (slightly above fb_size + target_excess so first filter usually succeeds!)
-    uint32_t target_est =
-        sh.fb.size + sh.cfg.target_excess + (sh.cfg.use_dlp ? (sh.fb.size / 4u) : (sh.fb.size / 12u)) + 64u;
+    // Initial estimated-relation stopping target calibrated to the split 1LP/2LP cycle estimator so
+    // round 0 triggers right near percolation (~98-102%) with minimal overshoot and 1-2 filter rounds.
+    uint32_t target_est = sh.cfg.use_dlp ? (sh.fb.size + sh.cfg.target_excess)
+                                         : (sh.fb.size + sh.cfg.target_excess + sh.fb.size / 20u);
     sh.target_est_rels.store(target_est, std::memory_order_release);
 
     const size_t wbytes = worker_buf_bytes(sh);
@@ -331,13 +342,13 @@ status siqs_run(const exec &e, const core::limb *n, size_t nm, const siqs_params
             if (!fres.enough_relations) {
                 if (fres.purged_rels == 0u) {
                     // Below giant-component percolation threshold: advance decisively instead of tiny increments.
-                    deficit = sh.fb.size / 6u + sh.cfg.target_excess + 128u;
+                    deficit = sh.fb.size / 7u + sh.cfg.target_excess + 64u;
                 } else if (fres.purged_cols >= fres.purged_rels) {
                     deficit = (fres.purged_cols - fres.purged_rels) + sh.cfg.target_excess + 64u;
                 }
             }
             const uint32_t cur_est = sh.est_cycles.load(std::memory_order_relaxed);
-            uint32_t add = deficit + deficit / 3u;
+            uint32_t add = sh.cfg.use_dlp ? ((deficit * 3u) / 4u + 64u) : (deficit + deficit / 4u);
             if (add < 64u) add = 64u;
             sh.target_est_rels.store(cur_est + add, std::memory_order_release);
         }
@@ -350,6 +361,10 @@ status siqs_run(const exec &e, const core::limb *n, size_t nm, const siqs_params
         stats->lp1_rels = sh.lp1_rels.load(std::memory_order_relaxed);
         stats->lp2_rels = sh.lp2_rels.load(std::memory_order_relaxed);
         stats->deps_tried = total_deps_tried;
+        stats->sieve_poly_cycles = sh.prof_poly_cycles.load(std::memory_order_relaxed);
+        stats->sieve_med_cycles = sh.prof_med_cycles.load(std::memory_order_relaxed);
+        stats->sieve_large_cycles = sh.prof_large_cycles.load(std::memory_order_relaxed);
+        stats->sieve_tdiv_cycles = sh.prof_tdiv_cycles.load(std::memory_order_relaxed);
     }
     out.curves_run = uint32_t(sh.total_b_polys.load(std::memory_order_relaxed));
     return ok_status();

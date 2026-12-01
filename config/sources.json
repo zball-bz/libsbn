@@ -1179,6 +1179,17 @@
    ]
   },
   {
+   "path": "src/factor/avx512/siqs_avx512.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "avx512",
+   "extra_flags": [
+    "-O3",
+    "-falign-functions=64"
+   ]
+  },
+  {
    "path": "src/factor/ecm.cpp",
    "language": "cxx",
    "group": "native",
@@ -1198,6 +1209,17 @@
    "group": "native",
    "layer": "plan",
    "isa": "any"
+  },
+  {
+   "path": "src/factor/cofact.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any",
+   "extra_flags": [
+    "-O3",
+    "-falign-functions=64"
+   ]
   },
   {
    "path": "src/factor/siqs_poly.cpp",

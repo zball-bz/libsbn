@@ -35,8 +35,9 @@ struct resolved_config {
     uint32_t a_fb_hi = 0;
     uint64_t lp1_bound = 0;       // 1LP max prime
     uint64_t lp2_bound = 0;       // 2LP max cofactor (0 if DLP disabled)
-    uint8_t sieve_thresh = 0;     // uint8 log2 threshold for candidate scan
+    uint8_t sieve_thresh = 0;     // base uint8 log2 threshold
     uint8_t spv_fudge = 0;        // log2 allowance for skipped small primes
+    uint8_t block_thresh[128]{};  // per-block parabola-adjusted uint8 log2 thresholds
     uint32_t target_excess = 96;
     uint32_t max_rels = 0;
     uint32_t max_a_polys = 0;
@@ -71,19 +72,31 @@ struct sint {
     }
 };
 
-// SoA Factor Base (aligned for vectorization in Phase 2).
+// SoA Factor Base (64-byte aligned, padded to multiple of 32 for AVX-512 kernels).
 struct factor_base {
     uint32_t size = 0;            // number of FB primes (index 0 is prime 2)
-    uint32_t *prime = nullptr;    // [size]
-    uint32_t *sqrt_kn = nullptr;  // [size]: t_p = sqrt(kN) mod p
-    uint32_t *pinv32 = nullptr;   // [size]: p^-1 mod 2^32 for odd p (exact trial-div & divisibility)
-    uint64_t *barrett_m = nullptr;// [size]: floor((2^64-1)/p) for fast u64 mod p
-    uint8_t *logp = nullptr;      // [size]: rounded log2(p)
+    uint32_t padded_size = 0;     // (size + 31) & ~31
+    uint32_t med_pad = 0;         // (med_end + 31) & ~31
+    uint32_t *prime = nullptr;    // [padded_size]
+    uint32_t *sqrt_kn = nullptr;  // [padded_size]: t_p = sqrt(kN) mod p (0 if p | k)
+    uint32_t *pinv32 = nullptr;   // [padded_size]: p^-1 mod 2^32 for odd p
+    uint64_t *barrett_m = nullptr;// [padded_size]: floor((2^64-1)/p) for fast u64 mod p
+    uint8_t *logp = nullptr;      // [padded_size]: rounded log2(p)
+    uint16_t *pinv16 = nullptr;   // [med_pad]: p^-1 mod 2^16 for 32-lane AVX-512 Hensel resieve
+    uint16_t *qmax16 = nullptr;   // [med_pad]: floor(65535 / p) for active odd primes (0 if disabled)
     uint32_t max_prime = 0;
+
+    // Odd FB primes dividing multiplier k (sqrt_kn == 0; skipped in sieve, checked in trial div)
+    uint32_t k_fac_idx[8]{};
+    uint32_t num_k_facs = 0;
+
+    // 32-bit Hensel exact-divisibility bounds floor(0xffffffff / p) for skipped small primes [0 .. spv_end) (<= 64).
+    uint32_t qmax32[64]{};
 
     // Large prime slice boundaries (primes >= kBlockSize partitioned into <= 65536-prime slices for 32-bit buckets).
     uint32_t num_slices = 0;
     uint32_t slice_start[kMaxSlices + 1]{};
+    uint32_t slice_log_split[kMaxSlices]{};  // first index in slice where logp[i] > slice_log_base[sl]
     uint8_t slice_log_base[kMaxSlices]{};
 };
 
@@ -138,8 +151,15 @@ struct siqs_shared {
     std::atomic<uint32_t> est_cycles{0};
     std::atomic<uint32_t> target_est_rels{0};
 
-    // Lock-free 4M-bit (512 KB) bloom-like seen set for fast online 1LP cycle counting
-    static constexpr uint32_t kSeenWords = 65536u;  // 65536 * 64 = 4,194,304 bits (512 KB)
+    // Optional worker sub-stage cycle accumulators (active only when caller passes `stats != nullptr`)
+    bool prof_enabled = false;
+    std::atomic<uint64_t> prof_poly_cycles{0};
+    std::atomic<uint64_t> prof_med_cycles{0};
+    std::atomic<uint64_t> prof_large_cycles{0};
+    std::atomic<uint64_t> prof_tdiv_cycles{0};
+
+    // Lock-free 33.5M-bit (4 MB) bloom-like seen set for accurate online 1LP/2LP cycle counting up to 100d+
+    static constexpr uint32_t kSeenWords = 524288u;  // 524288 * 64 = 33,554,432 bits (4 MB)
     std::atomic<uint64_t> *lp_seen = nullptr;
 
     // Early direct factor discovery (e.g., Q(x) == 0 or lucky gcd)
@@ -150,15 +170,27 @@ struct siqs_shared {
     uint64_t seed = 0;
 };
 
+// One buffered composite 2LP/3LP cofactor awaiting 8/16-lane AVX-512 IFMA batched splitting.
+struct pending_cofact {
+    nt::u128 cof;
+    int32_t x;
+    uint16_t b_idx;
+    uint16_t fac_off;
+    uint16_t fac_cnt;
+    uint8_t q_neg;
+    uint8_t is_q2;
+};
+
 // Per-worker scratch state (allocated out of worker's dedicated frame slice).
 struct siqs_worker_buf {
     uint8_t *sieve = nullptr;         // [kBlockSize] 64-byte aligned L1 sieve block
-    uint32_t *soln1 = nullptr;        // [fb.size] current poly root 1 in [0, p) (shifted by +M)
-    uint32_t *soln2 = nullptr;        // [fb.size] current poly root 2 in [0, p) (shifted by +M)
-    uint32_t *run1 = nullptr;         // [med_end] running offset inside current block
-    uint32_t *run2 = nullptr;         // [med_end] running offset inside current block
-    uint32_t *b_ainv = nullptr;       // [kMaxAFactors * fb.size] Gray-code root step deltas
-    uint8_t *is_a_fac = nullptr;      // [fb.size] 1 if prime divides current A
+    uint32_t *soln1 = nullptr;        // [fb.padded_size] current poly root 1 in [0, p) (or kDisabledRoot)
+    uint32_t *soln2 = nullptr;        // [fb.padded_size] current poly root 2 in [0, p) (or kDisabledRoot)
+    uint16_t *run1_16 = nullptr;      // [fb.med_pad] 16-bit running offset inside current 32 KB block
+    uint16_t *run2_16 = nullptr;      // [fb.med_pad] 16-bit running offset inside current 32 KB block
+    uint16_t *qmax16_eff = nullptr;   // [fb.med_pad] per-A-poly copy of fb.qmax16 with A-factors zeroed
+    uint32_t *b_ainv = nullptr;       // [a_factors * fb.padded_size] Gray-code root step deltas (0 on disabled)
+    uint8_t *is_a_fac = nullptr;      // [fb.padded_size] 1 if prime divides current A
 
     // Large-prime buckets: [num_slices][num_blocks] flat arrays
     uint32_t *bucket_data = nullptr;
@@ -171,6 +203,10 @@ struct siqs_worker_buf {
     uint32_t *hit_fb = nullptr;       // [64 * 96]
     relation_rec *local_rels = nullptr;  // [512]
     uint32_t *local_fb = nullptr;     // [24576]
+
+    // 64-slot pending composite cofactor batch (for 8/16-lane AVX-512 IFMA ECM)
+    pending_cofact *pend_cof = nullptr;  // [64]
+    uint32_t *pend_fb = nullptr;         // [8192]
 };
 
 // --- Multi-limb signed helpers (siqs_poly.cpp) ---

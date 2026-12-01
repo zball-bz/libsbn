@@ -77,29 +77,33 @@ void filter_bytes(size_t num_rels, uint32_t fb_size, size_t raw_entries, size_t 
     const size_t R = num_rels ? num_rels : 1u;
     const size_t F = size_t(fb_size) + 1u;
     const size_t E = raw_entries > R * 16u ? raw_entries : R * 16u;
-    const size_t max_lp_cols = R * 2u;  // at most 3*R/2 LPs can appear >= 2 times
+    // Post-purge surviving slots S are bounded by ~3.5x FB size (singletons & excess cliques are pruned before merge).
+    const size_t S_est = (R < 4u * F + 4096u) ? R : (4u * F + 4096u);
+    const size_t max_lp_cols = R + (R >> 1) + 64u;
     const size_t max_cols = F + max_lp_cols;
-    const size_t max_merged_nnz = E * 3u + R * 32u;
-    const size_t max_hist = R * 6u + 1024u;
+    const size_t persist_nnz = S_est * 72u + 65536u;
+    const size_t merge_nnz = S_est * 128u + 65536u;
+    const size_t max_hist = S_est * 6u + 4096u;
 
-    persist_bytes = R * sizeof(uint32_t) * 2u                         // slot_orig_rel + col_slot
+    persist_bytes = S_est * sizeof(uint32_t) * 2u                     // slot_orig_rel + col_slot
                     + max_hist * sizeof(merge_op)                     // history
-                    + R * sizeof(uint64_t)                            // dense_cols
-                    + (max_cols + 1u) * sizeof(uint32_t)              // row_ptr
-                    + (R + 1u) * sizeof(uint32_t)                     // col_ptr
-                    + 2u * max_merged_nnz * sizeof(uint32_t)          // row_cols + col_rows
-                    + 65536u;
+                    + S_est * sizeof(uint64_t)                        // dense_cols
+                    + (S_est + F + 1u) * sizeof(uint32_t)             // row_ptr
+                    + (S_est + 1u) * sizeof(uint32_t)                 // col_ptr
+                    + 2u * persist_nnz * sizeof(uint32_t)             // row_cols + col_rows
+                    + 131072u;
 
-    scratch_bytes = (E + R * 8u) * sizeof(uint32_t) * 2u              // odd_fb + rel_cols
-                    + R * sizeof(uint32_t) * 8u                       // ptrs, lens, alive, orig maps
-                    + R * sizeof(uint64_t) * 3u                       // odd_lp
-                    + R * sizeof(hash_rel)                            // dedup sort
-                    + R * 3u * sizeof(lp_entry)                       // LP sort
-                    + max_cols * sizeof(uint32_t) * 5u                // col_deg, col_xor, queue, col_head, remap
-                    + max_merged_nnz * sizeof(uint32_t)               // merge arena
-                    + (max_merged_nnz + E) * sizeof(col_node)         // col_node pool
-                    + max_hist * sizeof(merge_op)                     // temp history
-                    + 262144u;
+    const size_t base_scratch = (E + R * 16u) * sizeof(uint32_t)      // odd_fb_data
+                                + E * sizeof(uint32_t)                // rel_cols
+                                + R * (sizeof(uint32_t) * 5u + sizeof(uint64_t) * 3u + 2u + sizeof(hash_rel))
+                                + max_cols * sizeof(uint32_t) * 3u;   // col_deg, col_xor, queue
+    const size_t step2_peak = R * 3u * sizeof(lp_entry) + 65536u;
+    const size_t step5_peak = S_est * (sizeof(uint32_t) * 4u + 1u)
+                              + merge_nnz * (sizeof(uint32_t) + sizeof(col_node))
+                              + max_hist * sizeof(merge_op)
+                              + max_cols * (sizeof(uint32_t) * 2u + sizeof(col_deg_pair))
+                              + 262144u;
+    scratch_bytes = base_scratch + (step2_peak > step5_peak ? step2_peak : step5_peak) + 262144u;
 }
 
 status filter_run(const relation_source_view &src, const filter_params &params, frame &persist, frame &scratch,
@@ -214,29 +218,32 @@ status filter_run(const relation_source_view &src, const filter_params &params, 
     for (size_t r = 0; r < R; ++r)
         if (alive[r]) lp_total += odd_nlp[r];
 
-    lp_entry *lp_list = scratch.take<lp_entry>(lp_total ? lp_total : 1u);
     uint32_t *rel_lp_col = scratch.take<uint32_t>(R * max_relation_lps);
-    size_t lp_pos = 0;
-    for (size_t r = 0; r < R; ++r) {
-        if (!alive[r]) continue;
-        for (uint8_t k = 0; k < odd_nlp[r]; ++k) {
-            lp_list[lp_pos++] = {odd_lp[r * max_relation_lps + k], uint32_t(r), k};
-        }
-    }
-    algo::sort(lp_list, lp_list + lp_pos);
-
     uint32_t num_lp_cols = 0;
-    for (size_t i = 0; i < lp_pos;) {
-        size_t j = i + 1u;
-        while (j < lp_pos && lp_list[j].lp == lp_list[i].lp) ++j;
-        if (j - i == 1u) {
-            // LP appears only once across entire relation pool -> instant singleton kill!
-            alive[lp_list[i].rel] = 0u;
-        } else {
-            const uint32_t cid = fb_cols + num_lp_cols++;
-            for (size_t k = i; k < j; ++k) rel_lp_col[lp_list[k].rel * max_relation_lps + lp_list[k].slot] = cid;
+    {
+        frame_scope lp_sc(scratch);
+        lp_entry *lp_list = scratch.take<lp_entry>(lp_total ? lp_total : 1u);
+        size_t lp_pos = 0;
+        for (size_t r = 0; r < R; ++r) {
+            if (!alive[r]) continue;
+            for (uint8_t k = 0; k < odd_nlp[r]; ++k) {
+                lp_list[lp_pos++] = {odd_lp[r * max_relation_lps + k], uint32_t(r), k};
+            }
         }
-        i = j;
+        algo::sort(lp_list, lp_list + lp_pos);
+
+        for (size_t i = 0; i < lp_pos;) {
+            size_t j = i + 1u;
+            while (j < lp_pos && lp_list[j].lp == lp_list[i].lp) ++j;
+            if (j - i == 1u) {
+                // LP appears only once across entire relation pool -> instant singleton kill!
+                alive[lp_list[i].rel] = 0u;
+            } else {
+                const uint32_t cid = fb_cols + num_lp_cols++;
+                for (size_t k = i; k < j; ++k) rel_lp_col[lp_list[k].rel * max_relation_lps + lp_list[k].slot] = cid;
+            }
+            i = j;
+        }
     }
 
     const uint32_t total_cols = fb_cols + num_lp_cols;
@@ -319,6 +326,7 @@ status filter_run(const relation_source_view &src, const filter_params &params, 
     const size_t prune_hi = size_t(params.target_excess) + 64u;
     const size_t prune_lo = size_t(params.target_excess) + 32u;
     if (excess > prune_hi) {
+        frame_scope rw_sc(scratch);
         rel_weight *rw = scratch.take<rel_weight>(alive_rels);
         size_t idx = 0;
         for (size_t r = 0; r < R; ++r) {
@@ -350,23 +358,34 @@ status filter_run(const relation_source_view &src, const filter_params &params, 
         if (alive[r]) purged_nnz += rel_ptr[r + 1u] - rel_ptr[r];
     }
 
+    const size_t hist_cap = size_t(S) * 6u + 1024u;
+    const size_t fixed_56 =
+        size_t(S) * (sizeof(uint32_t) * 4u + 1u) +
+        size_t(total_cols) * (sizeof(uint32_t) * 2u + sizeof(col_deg_pair)) +
+        hist_cap * sizeof(merge_op) + 65536u;
+    const size_t min_an_bytes = (purged_nnz + 256u) * (sizeof(uint32_t) + sizeof(col_node));
+    if (scratch.room() < fixed_56 + min_an_bytes) {
+        return status{code::insufficient, subject::memory_bytes, 0, fixed_56 + min_an_bytes, scratch.room()};
+    }
+    const size_t max_an_units = (scratch.room() - fixed_56) / (sizeof(uint32_t) + sizeof(col_node));
+    const size_t want_cap = purged_nnz * 4u + size_t(S) * 32u + 4096u;
+    const size_t arena_cap = want_cap < max_an_units ? want_cap : max_an_units;
+    const size_t node_cap = arena_cap;
+
     uint32_t *slot_orig = scratch.take<uint32_t>(S);
     uint32_t *slot_off = scratch.take<uint32_t>(S);
     uint32_t *slot_len = scratch.take<uint32_t>(S);
     uint8_t *slot_alive = scratch.take<uint8_t>(S);
 
-    const size_t arena_cap = purged_nnz * 4u + size_t(S) * 32u + 4096u;
     uint32_t *arena = scratch.take<uint32_t>(arena_cap);
     size_t arena_used = 0;
 
-    const size_t node_cap = purged_nnz * 4u + size_t(S) * 32u + 4096u;
     col_node *nodes = scratch.take<col_node>(node_cap);
     size_t node_used = 0;
 
     uint32_t *col_head = scratch.take<uint32_t>(total_cols);
     for (uint32_t c = 0; c < total_cols; ++c) col_head[c] = kNil;
 
-    const size_t hist_cap = size_t(S) * 6u + 1024u;
     merge_op *hist = scratch.take<merge_op>(hist_cap);
     size_t hist_len = 0;
 

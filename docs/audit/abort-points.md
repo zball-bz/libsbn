@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 354，precondition 372，trap 10，139 个文件。
+合计：invariant 355，precondition 372，trap 10，139 个文件。
 
 ## src/api/fp.hpp
 
@@ -391,6 +391,7 @@
 
 ## src/factor/siqs_poly.cpp
 
+- invariant: siqs: med_pad within allocated cap
 - invariant: siqs: sqrtmod32 failed for QR
 - invariant: siqs: udivexact odd divisor
 

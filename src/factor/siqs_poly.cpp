@@ -5,6 +5,7 @@
 #include "factor/siqs_internal.hpp"
 #include "common/algo.hpp"
 #include "common/check.hpp"
+#include "factor/avx512/siqs_avx512.hpp"
 #include "nt/prime_sieve.hpp"
 #include "plan/sqrt.hpp"
 #include <cmath>
@@ -274,18 +275,18 @@ resolved_config choose_siqs_config(const core::limb *n, size_t nm, const siqs_pa
         uint32_t M;
         uint32_t lp_mult;
         uint32_t a_fac;
-        uint32_t spv_end;
+        uint32_t spv_min_p;
         bool dlp;
     };
     static constexpr row kTable[] = {
-        {30, 180, 32768, 35, 3, 10, false},    {35, 280, 32768, 40, 4, 12, false},
-        {40, 480, 32768, 50, 4, 14, false},    {45, 780, 32768, 55, 5, 16, false},
-        {50, 1250, 65536, 60, 6, 18, false},   {55, 2200, 65536, 65, 6, 20, true},
-        {60, 3500, 65536, 70, 7, 22, true},    {65, 6200, 98304, 75, 8, 24, true},
-        {70, 11500, 98304, 80, 8, 26, true},   {75, 22000, 131072, 85, 9, 28, true},
-        {80, 44000, 196608, 90, 10, 30, true}, {85, 58000, 262144, 100, 10, 30, true},
-        {90, 72000, 262144, 110, 11, 32, true},{95, 93000, 393216, 120, 11, 32, true},
-        {100, 118000, 393216, 130, 12, 32, true},
+        {30, 180, 32768, 35, 3, 24, false},       {35, 280, 32768, 40, 4, 32, false},
+        {40, 480, 32768, 50, 4, 48, false},       {45, 780, 32768, 55, 5, 64, false},
+        {50, 1250, 32768, 60, 6, 96, false},      {55, 2200, 65536, 65, 6, 128, true},
+        {60, 3500, 65536, 70, 7, 160, true},      {65, 6200, 65536, 75, 8, 192, true},
+        {70, 12000, 98304, 80, 8, 256, true},     {75, 26000, 131072, 90, 9, 256, true},
+        {80, 47000, 163840, 90, 9, 256, true},    {85, 60000, 196608, 100, 10, 256, true},
+        {90, 72000, 229376, 120, 11, 256, true},  {95, 93000, 294912, 140, 11, 256, true},
+        {100, 115500, 327680, 150, 12, 256, true},
     };
     constexpr size_t kN = sizeof(kTable) / sizeof(kTable[0]);
 
@@ -293,8 +294,7 @@ resolved_config choose_siqs_config(const core::limb *n, size_t nm, const siqs_pa
     while (idx + 1u < kN && kTable[idx + 1u].d <= cfg.digits) ++idx;
     const row &lo = kTable[idx];
     const row &hi = kTable[idx + 1u < kN ? idx + 1u : idx];
-    double t = (hi.d > lo.d) ? double(cfg.digits - lo.d) / double(hi.d - lo.d) : 0.0;
-    if (t < 0.0) t = 0.0;
+    double t = (hi.d > lo.d && cfg.digits > lo.d) ? double(cfg.digits - lo.d) / double(hi.d - lo.d) : 0.0;
     if (t > 1.0) t = 1.0;
 
     cfg.fb_size = params.fb_size ? params.fb_size : uint32_t(lo.fb + t * double(hi.fb - lo.fb));
@@ -306,16 +306,15 @@ resolved_config choose_siqs_config(const core::limb *n, size_t nm, const siqs_pa
     cfg.sieve_half = M;
     cfg.num_blocks = (2u * M) / kBlockSize;
     cfg.a_factors = t < 0.5 ? lo.a_fac : hi.a_fac;
-    cfg.spv_end = t < 0.5 ? lo.spv_end : hi.spv_end;
-    if (cfg.spv_end >= cfg.fb_size / 3u) cfg.spv_end = cfg.fb_size / 3u;
-    if (cfg.spv_end < 4u) cfg.spv_end = 4u;
+    // Temporarily store minimum sieved prime cutoff in spv_end; build_factor_base resolves it to FB index.
+    cfg.spv_end = t < 0.5 ? lo.spv_min_p : hi.spv_min_p;
 
     cfg.use_dlp = params.enable_dlp && (t < 0.5 ? lo.dlp : hi.dlp);
 
     // Max relations capacity (1LP/2LP partials + fulls; safely generous so pool never runs dry)
-    const uint32_t rel_mult = cfg.use_dlp ? 14u : 8u;
+    const uint32_t rel_mult = cfg.use_dlp ? (cfg.digits >= 95u ? 24u : (cfg.digits >= 90u ? 20u : 14u)) : 8u;
     cfg.max_rels = cfg.fb_size * rel_mult + 4096u;
-    cfg.max_a_polys = params.max_a_polys ? params.max_a_polys : (cfg.digits <= 55 ? 4096u : (cfg.digits <= 75 ? 16384u : 65536u));
+    cfg.max_a_polys = params.max_a_polys ? params.max_a_polys : (cfg.digits <= 55 ? 4096u : (cfg.digits <= 75 ? 16384u : 32768u));
 
     // lp1_bound / lp2_bound finalized once FB max_prime is known (store multiplier temporarily in lp1_bound).
     cfg.lp1_bound = params.lp_mult ? params.lp_mult : uint64_t(lo.lp_mult + t * double(hi.lp_mult - lo.lp_mult));
@@ -324,11 +323,13 @@ resolved_config choose_siqs_config(const core::limb *n, size_t nm, const siqs_pa
 
 uint32_t choose_multiplier(const core::limb *n, size_t nm, uint32_t &direct_factor) noexcept {
     direct_factor = 0;
-    // Squarefree odd multipliers <= 151
+    // Squarefree odd multipliers <= 255
     static constexpr uint32_t kMults[] = {
         1,   3,   5,   7,   11,  13,  15,  17,  19,  21,  23,  29,  31,  33,  35,  37,  39,  41,  43,  47,  51,  53,
         55,  57,  59,  61,  65,  67,  69,  71,  73,  77,  79,  83,  85,  87,  89,  91,  93,  95,  97,  101, 103, 105,
-        107, 109, 111, 113, 115, 119, 123, 127, 129, 131, 133, 137, 139, 141, 143, 145, 149, 151};
+        107, 109, 111, 113, 115, 119, 123, 127, 129, 131, 133, 137, 139, 141, 143, 145, 149, 151, 155, 157, 159, 161,
+        163, 165, 167, 173, 177, 179, 181, 183, 185, 187, 191, 193, 195, 197, 199, 201, 203, 205, 209, 211, 213, 215,
+        217, 219, 223, 227, 229, 231, 233, 235, 237, 239, 241, 249, 251, 253, 255};
     // First 60 odd primes for Knuth-Schroeppel scoring
     static constexpr uint32_t kPrimes[] = {
         3,   5,   7,   11,  13,  17,  19,  23,  29,  31,  37,  41,  43,  47,  53,  59,  61,  67,  71,  73,
@@ -357,8 +358,8 @@ uint32_t choose_multiplier(const core::limb *n, size_t nm, uint32_t &direct_fact
         double score = -0.5 * std::log(double(k));
         const uint32_t kn8 = (k * n8) & 7u;
         if (kn8 == 1u) {
-            // Extra Q2(x) 2-bit advantage for kN == 1 mod 8
-            score += 2.35 * ln2;
+            // Q2(x) = ((2ax+b)^2 - kN) / (4a): 1 bit smaller range + always even (~3.0 bits vs 0.5 for 3,7 mod 8)
+            score += 3.0 * ln2;
         } else if (kn8 == 5u) {
             score += 1.0 * ln2;
         } else {
@@ -370,7 +371,7 @@ uint32_t choose_multiplier(const core::limb *n, size_t nm, uint32_t &direct_fact
             if (r == 0u) {
                 score += log_p[i] / double(p);
             } else if (nt::jacobi(uint64_t(r), uint64_t(p)) == 1) {
-                score += 2.0 * log_p[i] / double(p);
+                score += 2.0 * log_p[i] / double(p - 1u);
             }
         }
         if (score > best_score) {
@@ -397,13 +398,18 @@ status build_factor_base(siqs_shared &sh, frame &persist, const exec &e, uint32_
     if (!st.ok()) return st;
 
     // Allocate persistent SoA factor base arrays BEFORE opening e.stack scratch scope
-    // (persist may alias e.stack when called from siqs_run).
+    // (persist may alias e.stack when called from siqs_run). Pad to multiple of 32 for AVX-512.
+    const uint32_t max_fb_pad = (target_fb + 31u) & ~31u;
+    // There are exactly 3512 primes < 32768; cap med_pad safely at min(target_fb, 3552) rounded up to 32.
+    const uint32_t max_med_pad = ((target_fb < 3552u ? target_fb : 3552u) + 31u) & ~31u;
     factor_base &fb = sh.fb;
-    fb.prime = persist.take<uint32_t>(target_fb);
-    fb.sqrt_kn = persist.take<uint32_t>(target_fb);
-    fb.pinv32 = persist.take<uint32_t>(target_fb);
-    fb.barrett_m = persist.take<uint64_t>(target_fb);
-    fb.logp = persist.take<uint8_t>(target_fb);
+    fb.prime = persist.take<uint32_t>(max_fb_pad);
+    fb.sqrt_kn = persist.take<uint32_t>(max_fb_pad);
+    fb.pinv32 = persist.take<uint32_t>(max_fb_pad);
+    fb.barrett_m = persist.take<uint64_t>(max_fb_pad);
+    fb.logp = persist.take<uint8_t>(max_fb_pad);
+    fb.pinv16 = persist.take<uint16_t>(max_med_pad);
+    fb.qmax16 = persist.take<uint16_t>(max_med_pad);
 
     const uint64_t raw_cap = nt::prime_count_upper(p_limit) + 64u;
     frame_scope sc(e.stack);
@@ -454,13 +460,57 @@ status build_factor_base(siqs_shared &sh, frame &persist, const exec &e, uint32_
     }
 
     fb.size = count;
+    fb.padded_size = (count + 31u) & ~31u;
     fb.max_prime = fb.prime[count - 1u];
     sh.cfg.fb_size = count;
 
-    // Locate med_end (first prime >= kBlockSize)
+    // Sentinel-fill padding lanes [count .. padded_size)
+    for (uint32_t i = count; i < fb.padded_size; ++i) {
+        fb.prime[i] = 0x7fffffffu;
+        fb.sqrt_kn[i] = 0u;
+        fb.pinv32[i] = 0u;
+        fb.barrett_m[i] = 0u;
+        fb.logp[i] = 0u;
+    }
+
+    // Record odd primes dividing multiplier k (sqrt_kn == 0)
+    fb.num_k_facs = 0;
+    for (uint32_t i = 1u; i < count; ++i) {
+        if (fb.sqrt_kn[i] == 0u && fb.num_k_facs < 8u) fb.k_fac_idx[fb.num_k_facs++] = i;
+    }
+
+    // Locate med_end (first prime >= kBlockSize) and populate 16-bit Hensel resieve tables
     uint32_t med_end = 1u;
     while (med_end < count && fb.prime[med_end] < kBlockSize) ++med_end;
     sh.cfg.med_end = med_end;
+    fb.med_pad = (med_end + 31u) & ~31u;
+    SBN4_INVARIANT(fb.med_pad <= max_med_pad, "siqs: med_pad within allocated cap");
+    fb.pinv16[0] = 0u;
+    fb.qmax16[0] = 0u;
+    for (uint32_t i = 1u; i < med_end; ++i) {
+        const uint32_t p = fb.prime[i];
+        fb.pinv16[i] = uint16_t(fb.pinv32[i]);
+        fb.qmax16[i] = (fb.sqrt_kn[i] != 0u) ? uint16_t(65535u / p) : 0u;
+    }
+    for (uint32_t i = med_end; i < fb.med_pad; ++i) {
+        fb.pinv16[i] = 0u;
+        fb.qmax16[i] = 0u;
+    }
+
+    // Resolve spv_end (previously holding spv_min_p) to actual FB index (capped <= 64 for qmax32[])
+    const uint32_t spv_min_p = sh.cfg.spv_end;
+    uint32_t spv_idx = 1u;
+    while (spv_idx < med_end && fb.prime[spv_idx] < spv_min_p) ++spv_idx;
+    if (spv_idx > 64u) spv_idx = 64u;
+    if (spv_idx < 4u && med_end > 4u) spv_idx = 4u;
+    if (spv_idx >= count / 3u) spv_idx = count / 3u;
+    if (spv_idx >= med_end) spv_idx = med_end > 1u ? (med_end - 1u) : 1u;
+    sh.cfg.spv_end = spv_idx;
+
+    std::memset(fb.qmax32, 0, sizeof(fb.qmax32));
+    for (uint32_t i = 1u; i < spv_idx; ++i) {
+        fb.qmax32[i] = (fb.sqrt_kn[i] != 0u) ? uint32_t(0xffffffffu / fb.prime[i]) : 0u;
+    }
 
     // Partition large primes [med_end .. count) into <= 65536-prime slices with logp span <= 1 bit
     fb.num_slices = 0;
@@ -469,7 +519,10 @@ status build_factor_base(siqs_shared &sh, frame &persist, const exec &e, uint32_
         const uint8_t base_log = fb.logp[s_cur];
         uint32_t s_end = s_cur;
         while (s_end < count && (s_end - s_cur) < kSlicePrimes && fb.logp[s_end] <= base_log + 1u) ++s_end;
+        uint32_t log_split = s_cur;
+        while (log_split < s_end && fb.logp[log_split] == base_log) ++log_split;
         fb.slice_start[fb.num_slices] = s_cur;
+        fb.slice_log_split[fb.num_slices] = log_split;
         fb.slice_log_base[fb.num_slices] = base_log;
         ++fb.num_slices;
         s_cur = s_end;
@@ -481,9 +534,10 @@ status build_factor_base(siqs_shared &sh, frame &persist, const exec &e, uint32_
     uint64_t lp1 = uint64_t(fb.max_prime) * lp_mult;
     if (lp1 > (1ull << 31)) lp1 = 1ull << 31;
     sh.cfg.lp1_bound = lp1;
+    const double dlp_exp =
+        (sh.cfg.bits < 270u) ? 1.75 : ((sh.cfg.bits < 290u) ? 1.80 : ((sh.cfg.bits < 330u) ? 1.90 : 1.95));
     if (sh.cfg.use_dlp) {
-        // Cap 2LP cofactor at min(lp1^2, 2^62) and apply MFB exponent ~1.85 so we don't waste cofactor work
-        double mfb_bits = 1.85 * std::log2(double(lp1));
+        double mfb_bits = dlp_exp * std::log2(double(lp1));
         if (mfb_bits > 62.0) mfb_bits = 62.0;
         sh.cfg.lp2_bound = uint64_t(std::pow(2.0, mfb_bits));
     } else {
@@ -548,23 +602,46 @@ status build_factor_base(siqs_shared &sh, frame &persist, const exec &e, uint32_
     for (uint32_t i = 1u; i < sh.cfg.spv_end; ++i) {
         if (fb.sqrt_kn[i] != 0u) spv_avg += 2.0 * double(fb.logp[i]) / double(fb.prime[i]);
     }
-    // Add prime 2 average contribution (Q2 always divisible by 2 -> ~2.0 bits; standard -> ~1.0 bit)
+    // Add prime 2 average contribution (Q2 always divisible by 2 -> ~2.5 bits; standard -> ~1.0 bit)
     spv_avg += sh.cfg.use_q2 ? 2.5 : 1.0;
-    const double spv_fudge = spv_avg + 9.0;  // ~2.5 std-dev margin so smooth candidates are not missed
-    sh.cfg.spv_fudge = uint8_t(spv_fudge < 40.0 ? spv_fudge : 40.0);
+    // Smooth relations are conditioned on above-average small-prime divisibility (std ~6 bits for p < 256);
+    // with 64-way AVX-512 IFMA batched cofactoring (~1.8 us/cof), generous 2LP margin maximizes yield per poly.
+    const double spv_fudge = spv_avg + (sh.cfg.use_dlp ? 10.5 : 5.5);
+    sh.cfg.spv_fudge = uint8_t(spv_fudge < 46.0 ? spv_fudge : 46.0);
 
-    // Expected log2(|Q(x)|) at typical x ~ M/2:
-    //   standard: log2(M/2 * sqrt(2*kN)/2) = bits(kN)/2 + log2(M) - 1.5
-    //   Q2:       log2(M/2 * sqrt(kN/2)/2) = bits(kN)/2 + log2(M) - 2.5
+    // Peak log2(|Q(x)|) at |x| = M (and x = 0):
+    //   standard: log2(M * sqrt(kN/2)) = bits(kN)/2 + log2(M) - 0.5
+    //   Q2:       log2(M * sqrt(kN/8)) = bits(kN)/2 + log2(M) - 1.5
     const double kn_bits = double(limb_bits(sh.kn.d, sh.kn.n));
     const double log2_M = std::log2(double(sh.cfg.sieve_half));
-    const double q_bits = 0.5 * kn_bits + log2_M - (sh.cfg.use_q2 ? 2.5 : 1.5);
-    const double lp_bits = sh.cfg.use_dlp ? (1.50 * std::log2(double(sh.cfg.lp1_bound)))
+    const double q_peak = 0.5 * kn_bits + log2_M - (sh.cfg.use_q2 ? 1.5 : 0.5);
+    const double lp_bits = sh.cfg.use_dlp ? (dlp_exp * std::log2(double(sh.cfg.lp1_bound)))
                                           : (1.02 * std::log2(double(sh.cfg.lp1_bound)));
-    double thresh = q_bits - lp_bits - double(sh.cfg.spv_fudge);
-    if (thresh < 10.0) thresh = 10.0;
-    if (thresh > 230.0) thresh = 230.0;
-    sh.cfg.sieve_thresh = uint8_t(thresh);
+    double base_thresh = q_peak - lp_bits - double(sh.cfg.spv_fudge);
+    if (base_thresh < 10.0) base_thresh = 10.0;
+    if (base_thresh > 230.0) base_thresh = 230.0;
+    sh.cfg.sieve_thresh = uint8_t(base_thresh);
+
+    // Per-block parabola adjustment: |Q(x)| / |Q_peak| ~= |2*(x/M)^2 - 1|.
+    // Outer blocks (|x| ~ M) get tighter threshold (fewer false positives); root blocks (|x| ~ 0.7M) get looser threshold.
+    const uint32_t nb = sh.cfg.num_blocks <= 128u ? sh.cfg.num_blocks : 128u;
+    for (uint32_t blk = 0; blk < nb; ++blk) {
+        const double t0 = -1.0 + 2.0 * double(blk) / double(nb);
+        const double t1 = -1.0 + 2.0 * double(blk + 1u) / double(nb);
+        double avg_f = 0.0;
+        for (int s_pt = 0; s_pt < 8; ++s_pt) {
+            const double tt = t0 + (t1 - t0) * (double(s_pt) + 0.5) / 8.0;
+            avg_f += std::fabs(2.0 * tt * tt - 1.0);
+        }
+        avg_f *= 0.125;
+        double adj = avg_f > 0.09 ? std::log2(avg_f) : -3.5;
+        if (adj < -3.5) adj = -3.5;
+        if (adj > 0.0) adj = 0.0;
+        double bt = base_thresh + adj;
+        if (bt < 10.0) bt = 10.0;
+        if (bt > 230.0) bt = 230.0;
+        sh.cfg.block_thresh[blk] = uint8_t(std::lround(bt));
+    }
 
     return ok_status();
 }
@@ -579,11 +656,20 @@ bool init_a_poly(const siqs_shared &sh, uint32_t seq, a_poly_rec &ap, siqs_worke
 
     uint64_t rng = sh.seed ^ (uint64_t(seq + 1u) * 0x9e3779b97f4a7c15ull);
     uint32_t chosen[kMaxAFactors];
-    sint a_val;
+    uint32_t best_chosen[kMaxAFactors];
+    sint a_val, best_a;
+    double best_err = 1e30;
 
-    // Try up to 32 random (s-1)-tuples + binary-searched last prime to hit target_a closely.
+    auto top_double = [](const sint &v) -> double {
+        if (v.n == 0) return 0.0;
+        if (v.n == 1) return double(v.d[0]);
+        return std::ldexp(double(v.d[v.n - 1]) + std::ldexp(double(v.d[v.n - 2]), -64), int((v.n - 1) * 64));
+    };
+    const double target_d = top_double(sh.target_a);
+
+    // Evaluate up to 16 random (s-1)-tuples + binary-searched last prime and keep the A closest to target_a!
     bool ok = false;
-    for (int attempt = 0; attempt < 32; ++attempt) {
+    for (int attempt = 0; attempt < 24; ++attempt) {
         a_val.set_u64(1);
         uint32_t picked = 0;
         int guard = 0;
@@ -605,27 +691,17 @@ bool init_a_poly(const siqs_shared &sh, uint32_t seq, a_poly_rec &ap, siqs_worke
         }
         if (picked + 1u < s) continue;
 
-        // Estimate ideal last prime q_last ~ target_a / a_val
-        double num = 0.0, den = 0.0;
         const uint32_t tb = limb_bits(sh.target_a.d, sh.target_a.n);
         const uint32_t ab = limb_bits(a_val.d, a_val.n);
         if (tb + 4u < ab) continue;
-        // High-precision ratio using top 64 bits
-        auto top_double = [](const sint &v) -> double {
-            if (v.n == 0) return 0.0;
-            if (v.n == 1) return double(v.d[0]);
-            return std::ldexp(double(v.d[v.n - 1]) + std::ldexp(double(v.d[v.n - 2]), -64), int((v.n - 1) * 64));
-        };
-        num = top_double(sh.target_a);
-        den = top_double(a_val);
-        double q_want = den > 0.0 ? num / den : 0.0;
+        const double den = top_double(a_val);
+        const double q_want = den > 0.0 ? target_d / den : 0.0;
         if (q_want < double(fb.prime[sh.cfg.spv_end]) * 0.5 || q_want > double(fb.max_prime) * 2.0) continue;
 
         uint32_t q_clamped = q_want > double(fb.max_prime) ? fb.max_prime : uint32_t(q_want);
         uint32_t last_idx = uint32_t(algo::lower_bound(fb.prime + sh.cfg.spv_end, fb.prime + fb.size, q_clamped) - fb.prime);
         if (last_idx >= fb.size) last_idx = fb.size - 1u;
 
-        // Nudge last_idx if duplicate or divides multiplier k
         bool found_last = false;
         for (int delta = 0; delta < 64; ++delta) {
             uint32_t cand = (delta & 1) ? (last_idx > uint32_t(delta >> 1) ? last_idx - uint32_t(delta >> 1) : 1u)
@@ -648,11 +724,20 @@ bool init_a_poly(const siqs_shared &sh, uint32_t seq, a_poly_rec &ap, siqs_worke
             }
         }
         if (found_last) {
-            ok = true;
-            break;
+            const double ratio = top_double(a_val) / target_d;
+            const double err = std::fabs(std::log(ratio > 1e-30 ? ratio : 1e-30));
+            if (!ok || err < best_err) {
+                ok = true;
+                best_err = err;
+                best_a = a_val;
+                std::memcpy(best_chosen, chosen, s * sizeof(uint32_t));
+                if (best_err < 0.025) break;  // within 2.5% of ideal target_a
+            }
         }
     }
     if (!ok) return false;
+    a_val = best_a;
+    std::memcpy(chosen, best_chosen, s * sizeof(uint32_t));
 
     algo::sort(chosen, chosen + s);
     ap.s = uint8_t(s);
@@ -685,17 +770,35 @@ bool init_a_poly(const siqs_shared &sh, uint32_t seq, a_poly_rec &ap, siqs_worke
         ap.b0_plus_a = 1u;
     }
 
-    // Mark A-factor primes in worker buffer
-    std::memset(wb.is_a_fac, 0, fb.size);
-    for (uint32_t v = 0; v < s; ++v) wb.is_a_fac[chosen[v]] = 1u;
-
-    // Precompute initial shifted roots soln1[i], soln2[i] in [0, p) and Gray-code deltas b_ainv[v * fb.size + i].
-    const uint32_t M = sh.cfg.sieve_half;
+    // Mark A-factor primes in worker buffer & prepare per-A-poly qmax16_eff for AVX-512 Hensel resieve
     const uint32_t fb_n = fb.size;
-    for (uint32_t i = sh.cfg.spv_end; i < fb_n; ++i) {
+    const uint32_t fb_pad = fb.padded_size;
+    std::memset(wb.is_a_fac, 0, fb_pad);
+    std::memcpy(wb.qmax16_eff, fb.qmax16, fb.med_pad * sizeof(uint16_t));
+    for (uint32_t v = 0; v < s; ++v) {
+        const uint32_t idx = chosen[v];
+        wb.is_a_fac[idx] = 1u;
+        if (idx < sh.cfg.med_end) wb.qmax16_eff[idx] = 0u;
+    }
+
+    // Prime 2 (index 0) and padding tail [fb_n .. fb_pad) get kDisabledRoot + zero delta.
+    wb.soln1[0] = siqs_avx512::kDisabledRoot;
+    wb.soln2[0] = siqs_avx512::kDisabledRoot;
+    for (uint32_t v = 1u; v < s; ++v) wb.b_ainv[size_t(v) * fb_pad] = 0u;
+    for (uint32_t i = fb_n; i < fb_pad; ++i) {
+        wb.soln1[i] = siqs_avx512::kDisabledRoot;
+        wb.soln2[i] = siqs_avx512::kDisabledRoot;
+        for (uint32_t v = 1u; v < s; ++v) wb.b_ainv[size_t(v) * fb_pad + i] = 0u;
+    }
+
+    // Precompute initial shifted roots soln1[i], soln2[i] in [0, p) and Gray-code deltas b_ainv[v * fb_pad + i]
+    // for ALL odd FB primes [1 .. fb_n), including [1 .. spv_end) for AVX-512 32-bit Hensel small-prime resieve.
+    const uint32_t M = sh.cfg.sieve_half;
+    for (uint32_t i = 1u; i < fb_n; ++i) {
         if (wb.is_a_fac[i] || fb.sqrt_kn[i] == 0u) {
-            wb.soln1[i] = 0u;
-            wb.soln2[i] = 0u;
+            wb.soln1[i] = siqs_avx512::kDisabledRoot;
+            wb.soln2[i] = siqs_avx512::kDisabledRoot;
+            for (uint32_t v = 1u; v < s; ++v) wb.b_ainv[size_t(v) * fb_pad + i] = 0u;
             continue;
         }
         const uint32_t p = fb.prime[i];
@@ -726,7 +829,7 @@ bool init_a_poly(const siqs_shared &sh, uint32_t seq, a_poly_rec &ap, siqs_worke
         const uint32_t mult = ap.is_q2 ? ainv : ((ainv << 1) >= p ? ((ainv << 1) - p) : (ainv << 1));
         for (uint32_t v = 1u; v < s; ++v) {
             const uint32_t bv_mod = uint32_t(umod_barrett32(ap.B[v].d, ap.B[v].n, p, bm));
-            wb.b_ainv[size_t(v) * fb_n + i] = barrett_red64(uint64_t(mult) * bv_mod, p, bm);
+            wb.b_ainv[size_t(v) * fb_pad + i] = barrett_red64(uint64_t(mult) * bv_mod, p, bm);
         }
     }
     return true;
