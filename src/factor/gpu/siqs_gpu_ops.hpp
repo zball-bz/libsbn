@@ -38,6 +38,14 @@ struct siqs_gpu_n_desc {
     uint64_t pmax2_hi = 0;           // high 64 bits of fb.max_prime^2
 };
 
+// Compact 9-SGPR monotone logp lookup table for 32-bit buckets encoding `(rel_idx << 15) | (pos & 0x7fff)`.
+// Decodes exact `fb_logp[med_end_gpu + rel_idx]` in registers with ZERO global memory loads!
+struct siqs_gpu_lp_lut {
+    uint32_t base_lp = 0;
+    uint32_t cut[8]{0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu,
+                    0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu};
+};
+
 // Device-resident Factor Base tables uploaded once per composite N.
 struct siqs_gpu_fb_dev {
     uint32_t fb_size = 0;
@@ -47,10 +55,14 @@ struct siqs_gpu_fb_dev {
     uint32_t tier_b_start = 0;       // first prime >= 1024 (clamped >= tier_a1_start)
     uint32_t tier_b1_start = 0;      // first prime >= 4096 (clamped >= tier_b_start)
     uint32_t tier_c_start = 0;       // first prime >= 32768 (clamped >= tier_b1_start)
+    uint32_t tier_64k_end = 0;       // first prime >= 65536 (clamped >= tier_c_start, <= med_end_gpu)
     uint32_t med_end_gpu = 0;        // first prime >= med_cut (clamped >= tier_c_start)
+    uint32_t med_stride = 0;         // aligned stride >= med_end_gpu for K0c root & blk_rem tables
     uint32_t sieve_half = 0;         // M
     uint32_t total_len = 0;          // 2 * M
     uint32_t num_blocks = 0;         // 2 * M / 32768
+    bool bkt_has_fb_idx = false;     // true when 32-bit buckets store `(rel_idx << 15) | off` (inline K3 resieve!)
+    siqs_gpu_lp_lut lp_lut{};        // monotone logp thresholds for zero-load K3 bucket logp decode
     uint32_t *d_prime = nullptr;     // [fb_stride]
     uint32_t *d_sqrt_kn = nullptr;   // [fb_stride]
     uint32_t *d_pinv32 = nullptr;    // [fb_stride]
@@ -59,6 +71,10 @@ struct siqs_gpu_fb_dev {
     uint64_t *d_barrett_m = nullptr; // [fb_stride]: floor((2^64 - 1) / p)
     uint8_t *d_logp = nullptr;       // [fb_stride]
     uint8_t *d_block_thresh = nullptr; // [num_blocks]
+    // K0c / K3_fast compact L2-resident tables (eliminates 20x repeated Barrett & Gray-code in K3!)
+    uint32_t *d_plog16 = nullptr;    // [med_stride]: (logp << 16) | prime for i < tier_64k_end
+    uint16_t *d_blk_rem16 = nullptr; // [num_blocks * med_stride]: (blk * 32768) % p for i < tier_64k_end
+    uint32_t *d_blk_rem32 = nullptr; // [num_blocks * hi_stride]: (blk * 32768) % p for tier_64k_end <= i < med_end_gpu
     const siqs_gpu_n_desc *d_n = nullptr;  // device-resident per-N descriptor for K6
 };
 
@@ -103,11 +119,16 @@ struct siqs_gpu_chunk_dev {
     uint32_t radix_wgs = 16u;
     uint32_t max_reps_per_b = 256u;
     uint32_t max_hits_per_rep = 40u;
+    uint32_t k6_chunks = 1u;         // number of consecutive chunks batched into one K6 launch (1..4)
     // Scratch buffers (MALL / L2 resident); d_flat_* unused when fused K12 is active
     uint32_t *d_flat_buf = nullptr;  // [b_batch * flat_cap] (optional / legacy 2-pass)
     uint32_t *d_flat_len = nullptr;  // [b_batch]
     uint32_t *d_bkt_data = nullptr;  // [b_batch * num_blocks * bkt_cap]
     uint32_t *d_bkt_len = nullptr;   // [b_batch * num_blocks]
+    // K0c pre-expanded per-B medium-prime roots (L2-resident, shared by 20 K3 blocks + K4a!)
+    uint32_t *d_med_roots16 = nullptr; // [b_batch * med_stride]: (r2 << 16) | r1 for i < tier_64k_end (0xffffffff = disabled)
+    uint32_t *d_med_roots_hi = nullptr;// [b_batch * hi_stride * 2]: (r1, r2) pairs for tier_64k_end <= i < med_end_gpu
+    uint32_t hi_stride = 0u;
     // Uncompacted per-B survivor & exact-resieve hit scratch in VRAM
     uint32_t *d_rep_cnt = nullptr;   // [b_batch]
     uint32_t *d_rep_upos = nullptr;  // [b_batch * max_reps_per_b]
@@ -131,6 +152,8 @@ struct siqs_gpu_ops {
     status (*step_chunk)(const siqs_gpu_fb_dev &fb, const uint32_t *d_delta, bool add_delta, uint32_t *d_soln1,
                          uint32_t *d_soln2, uint32_t *d_bkt_len, uint32_t bkt_len_cnt, uint32_t *d_rep_cnt,
                          uint32_t rep_cnt_n, gpu::stream_t st) noexcept = nullptr;
+    status (*expand_med_roots)(const siqs_gpu_fb_dev &fb, const uint32_t *d_soln1, const uint32_t *d_soln2,
+                               const uint32_t *d_b_ainv, const siqs_gpu_chunk_dev &ck, gpu::stream_t st) noexcept = nullptr;
     status (*fused_bucket)(const siqs_gpu_fb_dev &fb, const uint32_t *d_soln1, const uint32_t *d_soln2,
                            const uint32_t *d_b_ainv, const siqs_gpu_chunk_dev &ck, gpu::stream_t st) noexcept = nullptr;
     status (*flat_scatter)(const siqs_gpu_fb_dev &fb, const uint32_t *d_soln1, const uint32_t *d_soln2,

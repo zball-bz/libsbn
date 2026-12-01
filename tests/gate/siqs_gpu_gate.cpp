@@ -136,7 +136,8 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
     const uint32_t fb_n = sh.fb.size;
     const uint32_t fb_stride = sh.fb.padded_size;
     const uint32_t num_blocks = sh.cfg.num_blocks;
-    const uint32_t med_cut = 49152u;  // force both Tier C [32768..49152) and Large [49152..max_prime] to be active!
+    // Force Tier A0, A1, B0, B1, C0 [32K..64K), C1 [64K..80K), AND Large [80K..max_prime] ALL active simultaneously!
+    const uint32_t med_cut = 81920u;
     uint32_t tier_a1 = uint32_t(algo::lower_bound(sh.fb.prime, sh.fb.prime + fb_n, 256u) - sh.fb.prime);
     if (tier_a1 < sh.cfg.spv_end) tier_a1 = sh.cfg.spv_end;
     uint32_t tier_b = uint32_t(algo::lower_bound(sh.fb.prime, sh.fb.prime + fb_n, 1024u) - sh.fb.prime);
@@ -147,7 +148,14 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
     if (tier_c < tier_b1) tier_c = tier_b1;
     uint32_t med_end_gpu = uint32_t(algo::lower_bound(sh.fb.prime, sh.fb.prime + fb_n, med_cut) - sh.fb.prime);
     if (med_end_gpu < tier_c) med_end_gpu = tier_c;
-    expect(med_end_gpu < fb_n, "equiv: large primes active");
+    uint32_t tier_64k_end = uint32_t(algo::lower_bound(sh.fb.prime, sh.fb.prime + fb_n, 65536u) - sh.fb.prime);
+    if (tier_64k_end < tier_c) tier_64k_end = tier_c;
+    if (tier_64k_end > med_end_gpu) tier_64k_end = med_end_gpu;
+    const uint32_t med_stride = (tier_64k_end + 31u) & ~31u;
+    const uint32_t hi_cnt = med_end_gpu - tier_64k_end;
+    const uint32_t hi_stride = (hi_cnt + 31u) & ~31u;
+    expect(tier_64k_end > tier_c && med_end_gpu > tier_64k_end && med_end_gpu < fb_n,
+           "equiv: Tier C0, Tier C1 (>=64K), and Large primes all active");
 
     siqs_gpu_fb_dev gfb{};
     gfb.fb_size = fb_n;
@@ -157,15 +165,43 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
     gfb.tier_b_start = tier_b;
     gfb.tier_b1_start = tier_b1;
     gfb.tier_c_start = tier_c;
+    gfb.tier_64k_end = tier_64k_end;
     gfb.med_end_gpu = med_end_gpu;
+    gfb.med_stride = med_stride;
     gfb.sieve_half = sh.cfg.sieve_half;
     gfb.total_len = 2u * sh.cfg.sieve_half;
     gfb.num_blocks = num_blocks;
 
-    std::vector<uint32_t> h_qmax32(fb_stride, 0u), h_b32(fb_stride, 0u);
+    // Build zero-load 9-SGPR monotone logp LUT for 32-bit `(rel_idx << 15) | off` buckets
+    gfb.lp_lut.base_lp = uint32_t(sh.fb.logp[med_end_gpu]);
+    for (uint32_t k = 0u; k < 8u; ++k) gfb.lp_lut.cut[k] = 0xffffffffu;
+    for (uint32_t i = med_end_gpu; i < fb_n; ++i) {
+        const uint32_t lp = uint32_t(sh.fb.logp[i]);
+        const uint32_t rel = i - med_end_gpu;
+        for (uint32_t k = 0u; k < 8u; ++k) {
+            if (gfb.lp_lut.cut[k] == 0xffffffffu && lp >= gfb.lp_lut.base_lp + k + 1u) gfb.lp_lut.cut[k] = rel;
+        }
+    }
+    gfb.bkt_has_fb_idx = true;
+
+    std::vector<uint32_t> h_qmax32(fb_stride, 0u), h_b32(fb_stride, 0u), h_plog16(med_stride, 0u),
+        h_blk_rem32(size_t(num_blocks) * hi_stride, 0u);
+    std::vector<uint16_t> h_blk_rem16(size_t(num_blocks) * med_stride, 0u);
     for (uint32_t i = 1u; i < fb_n; ++i) {
         h_qmax32[i] = 0xffffffffu / sh.fb.prime[i];
         h_b32[i] = uint32_t(sh.fb.barrett_m[i] >> 32);
+    }
+    for (uint32_t i = 1u; i < tier_64k_end; ++i) {
+        h_plog16[i] = (uint32_t(sh.fb.logp[i]) << 16u) | sh.fb.prime[i];
+    }
+    for (uint32_t blk = 0u; blk < num_blocks; ++blk) {
+        const uint64_t base = uint64_t(blk) * kBlockSize;
+        for (uint32_t i = 1u; i < tier_64k_end; ++i) {
+            h_blk_rem16[size_t(blk) * med_stride + i] = uint16_t(base % sh.fb.prime[i]);
+        }
+        for (uint32_t hi_i = 0u; hi_i < hi_cnt; ++hi_i) {
+            h_blk_rem32[size_t(blk) * hi_stride + hi_i] = uint32_t(base % sh.fb.prime[tier_64k_end + hi_i]);
+        }
     }
 
     siqs_gpu_a_poly_desc h_ap{};
@@ -193,6 +229,9 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
     expect(gpu::alloc_device(reinterpret_cast<void **>(&gfb.d_barrett_m), fb_stride * 8u).ok(), "alloc d_bm");
     expect(gpu::alloc_device(reinterpret_cast<void **>(&gfb.d_logp), fb_stride).ok(), "alloc d_logp");
     expect(gpu::alloc_device(reinterpret_cast<void **>(&gfb.d_block_thresh), num_blocks).ok(), "alloc d_bt");
+    expect(gpu::alloc_device(reinterpret_cast<void **>(&gfb.d_plog16), med_stride * 4u).ok(), "alloc d_plog16");
+    expect(gpu::alloc_device(reinterpret_cast<void **>(&gfb.d_blk_rem16), size_t(num_blocks) * med_stride * 2u).ok(), "alloc d_brem16");
+    expect(gpu::alloc_device(reinterpret_cast<void **>(&gfb.d_blk_rem32), size_t(num_blocks) * hi_stride * 4u).ok(), "alloc d_brem32");
     expect(gpu::alloc_device(reinterpret_cast<void **>(&d_ap), sizeof(h_ap)).ok(), "alloc d_ap");
     expect(gpu::alloc_device(reinterpret_cast<void **>(&d_nd), sizeof(siqs_gpu_n_desc)).ok(), "alloc d_nd");
     gfb.d_n = d_nd;
@@ -220,6 +259,9 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
     expect(gpu::memcpy_h2d(gfb.d_barrett_m, sh.fb.barrett_m, fb_stride * 8u, stream).ok(), "h2d bm");
     expect(gpu::memcpy_h2d(gfb.d_logp, sh.fb.logp, fb_stride, stream).ok(), "h2d logp");
     expect(gpu::memcpy_h2d(gfb.d_block_thresh, sh.cfg.block_thresh, num_blocks, stream).ok(), "h2d bt");
+    expect(gpu::memcpy_h2d(gfb.d_plog16, h_plog16.data(), med_stride * 4u, stream).ok(), "h2d plog16");
+    expect(gpu::memcpy_h2d(gfb.d_blk_rem16, h_blk_rem16.data(), size_t(num_blocks) * med_stride * 2u, stream).ok(), "h2d brem16");
+    expect(gpu::memcpy_h2d(gfb.d_blk_rem32, h_blk_rem32.data(), size_t(num_blocks) * hi_stride * 4u, stream).ok(), "h2d brem32");
     expect(gpu::memcpy_h2d(d_ap, &h_ap, sizeof(h_ap), stream).ok(), "h2d ap");
     expect(gpu::memcpy_h2d(d_nd, &h_nd, sizeof(h_nd), stream).ok(), "h2d nd");
 
@@ -253,8 +295,11 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
     ck.radix_wgs = 8u;
     ck.max_reps_per_b = max_reps;
     ck.max_hits_per_rep = max_hits;
+    ck.hi_stride = hi_stride;
     expect(gpu::alloc_device(reinterpret_cast<void **>(&ck.d_bkt_data), size_t(B_BATCH) * num_blocks * bkt_cap * 4u).ok(), "bkt_data");
     expect(gpu::alloc_device(reinterpret_cast<void **>(&ck.d_bkt_len), size_t(B_BATCH) * num_blocks * 4u).ok(), "bkt_len");
+    expect(gpu::alloc_device(reinterpret_cast<void **>(&ck.d_med_roots16), size_t(B_BATCH) * med_stride * 4u).ok(), "med_roots16");
+    expect(gpu::alloc_device(reinterpret_cast<void **>(&ck.d_med_roots_hi), size_t(B_BATCH) * hi_stride * 8u).ok(), "med_roots_hi");
     expect(gpu::alloc_device(reinterpret_cast<void **>(&ck.d_rep_cnt), size_t(B_BATCH) * 4u).ok(), "rep_cnt");
     expect(gpu::alloc_device(reinterpret_cast<void **>(&ck.d_rep_upos), size_t(B_BATCH) * max_reps * 4u).ok(), "rep_upos");
     expect(gpu::alloc_device(reinterpret_cast<void **>(&ck.d_rep_hit_cnt), size_t(B_BATCH) * max_reps * 4u).ok(), "rep_hcnt");
@@ -272,6 +317,7 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
     expect(gpu::memset_async(ck.d_bkt_len, 0, size_t(B_BATCH) * num_blocks * 4u, stream).ok(), "zero bkt_len");
     expect(gpu::memset_async(ck.d_rep_cnt, 0, size_t(B_BATCH) * 4u, stream).ok(), "zero rep_cnt");
     expect(gpu::memset_async(aout.d_hdr, 0, 16u, stream).ok(), "zero hdr");
+    expect(ops.expand_med_roots(gfb, d_s1, d_s2, d_ba, ck, stream).ok(), "K0c expand_med_roots");
     expect(ops.fused_bucket(gfb, d_s1, d_s2, d_ba, ck, stream).ok(), "K12 fused_bucket");
     expect(ops.sieve_block_32k(gfb, d_s1, d_s2, d_ba, ck, stream).ok(), "K3 sieve_block_32k");
     expect(ops.resieve_survivors(gfb, d_s1, d_s2, d_ba, ck, stream).ok(), "K4 resieve_survivors");
@@ -289,7 +335,7 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
     expect(gpu::memcpy_d2h(h_facs.data(), aout.d_facs, aout.fac_cap * 4u, stream).ok(), "d2h facs");
     expect(gpu::stream_sync(stream).ok(), "sync K12-K6");
 
-    uint64_t total_surv = 0, bad_div = 0, missed_primes = 0;
+    uint64_t total_surv = 0, bad_div = 0, dup_hits = 0, missed_primes = 0;
     for (uint32_t t = 0; t < B_BATCH; ++t) {
         uint32_t cnt = h_rcnt[t] < max_reps ? h_rcnt[t] : max_reps;
         total_surv += cnt;
@@ -324,6 +370,7 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
             for (uint32_t h = 0; h < hc; ++h) {
                 const uint32_t idx = hp[h];
                 if (idx >= fb_n || umod_u64(q, qn, sh.fb.prime[idx]) != 0u) ++bad_div;
+                else if (seen[idx]) ++dup_hits;
                 else seen[idx] = 1u;
             }
             for (uint32_t i = 1u; i < fb_n; ++i) {
@@ -366,12 +413,13 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
         if (ucmp(prod, pn, q, qn) != 0 || ((cmp < 0) ? 1u : 0u) != rec.q_neg) ++k6_bad;
     }
 
-    std::printf("[equiv] fb=%u total_surv(16B)=%llu bad_div=%llu missed_primes=%llu k6_rels=%u k6_bad=%llu k6_ovf=%u\n",
-                fb_n, (unsigned long long)total_surv, (unsigned long long)bad_div, (unsigned long long)missed_primes,
-                k6_n, (unsigned long long)k6_bad, h_hdr[2]);
+    std::printf("[equiv] fb=%u total_surv(16B)=%llu bad_div=%llu dup_hits=%llu missed_primes=%llu k6_rels=%u k6_bad=%llu k6_ovf=%u\n",
+                fb_n, (unsigned long long)total_surv, (unsigned long long)bad_div, (unsigned long long)dup_hits,
+                (unsigned long long)missed_primes, k6_n, (unsigned long long)k6_bad, h_hdr[2]);
     expect(total_surv > 0u, "K3 produced survivors");
-    expect(bad_div == 0u, "K4 zero false-positive prime hits");
-    expect(missed_primes == 0u, "K4 zero missed odd FB prime hits");
+    expect(bad_div == 0u, "K3+K4a zero false-positive prime hits");
+    expect(dup_hits == 0u, "K3+K4a zero duplicate prime hits");
+    expect(missed_primes == 0u, "K3+K4a zero missed odd FB prime hits");
     expect(k6_n > 0u && k6_bad == 0u && h_hdr[2] == 0u, "K6 exact multi-limb Q(x) factorization matches CPU bit-for-bit");
 
     gpu::free_device(aout.d_hdr);
@@ -379,6 +427,8 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
     gpu::free_device(aout.d_facs);
     gpu::free_device(ck.d_bkt_data);
     gpu::free_device(ck.d_bkt_len);
+    gpu::free_device(ck.d_med_roots16);
+    gpu::free_device(ck.d_med_roots_hi);
     gpu::free_device(ck.d_rep_cnt);
     gpu::free_device(ck.d_rep_upos);
     gpu::free_device(ck.d_rep_hit_cnt);
@@ -391,6 +441,9 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
     gpu::free_device(gfb.d_barrett_m);
     gpu::free_device(gfb.d_logp);
     gpu::free_device(gfb.d_block_thresh);
+    gpu::free_device(gfb.d_plog16);
+    gpu::free_device(gfb.d_blk_rem16);
+    gpu::free_device(gfb.d_blk_rem32);
     gpu::free_device(d_nd);
     gpu::free_device(d_ap);
     gpu::free_device(d_s1);

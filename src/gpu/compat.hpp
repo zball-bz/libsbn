@@ -16,12 +16,15 @@
         hipLaunchKernelGGL(HIP_KERNEL_NAME(fn<t1, t2>), (grid), (block), (smem), (stream), ##__VA_ARGS__)
     #define SBN4_GPU_LAUNCH_T3(fn, t1, t2, t3, grid, block, smem, stream, ...) \
         hipLaunchKernelGGL(HIP_KERNEL_NAME(fn<t1, t2, t3>), (grid), (block), (smem), (stream), ##__VA_ARGS__)
+    #define SBN4_GPU_LAUNCH_T4(fn, t1, t2, t3, t4, grid, block, smem, stream, ...) \
+        hipLaunchKernelGGL(HIP_KERNEL_NAME(fn<t1, t2, t3, t4>), (grid), (block), (smem), (stream), ##__VA_ARGS__)
     using native_stream_t = hipStream_t;
     #define SBN4_GPU_DEV __device__ __forceinline__
     #define SBN4_GPU_HOST_DEV __host__ __device__ __forceinline__
     #define SBN4_GPU_GLOBAL __global__
     #define SBN4_GPU_SHARED __shared__
     #define SBN4_GPU_SYNC() __syncthreads()
+    #define SBN4_GPU_SYNC_OR(pred) __syncthreads_or(pred)
 #elif defined(__CUDACC__)
     #define SBN4_GPU_HIP 0
     #define SBN4_GPU_CUDA 1
@@ -35,12 +38,15 @@
         fn<t1, t2><<<(grid), (block), (smem), (stream)>>>(__VA_ARGS__)
     #define SBN4_GPU_LAUNCH_T3(fn, t1, t2, t3, grid, block, smem, stream, ...) \
         fn<t1, t2, t3><<<(grid), (block), (smem), (stream)>>>(__VA_ARGS__)
+    #define SBN4_GPU_LAUNCH_T4(fn, t1, t2, t3, t4, grid, block, smem, stream, ...) \
+        fn<t1, t2, t3, t4><<<(grid), (block), (smem), (stream)>>>(__VA_ARGS__)
     using native_stream_t = cudaStream_t;
     #define SBN4_GPU_DEV __device__ __forceinline__
     #define SBN4_GPU_HOST_DEV __host__ __device__ __forceinline__
     #define SBN4_GPU_GLOBAL __global__
     #define SBN4_GPU_SHARED __shared__
     #define SBN4_GPU_SYNC() __syncthreads()
+    #define SBN4_GPU_SYNC_OR(pred) __syncthreads_or(pred)
 #else
     #error "gpu/compat.hpp must be compiled with hipcc (ROCm) or nvcc (CUDA)"
 #endif

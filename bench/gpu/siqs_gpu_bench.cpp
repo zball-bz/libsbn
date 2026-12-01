@@ -165,6 +165,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    const bool has_custom = (bg_override > 0) || (blog_override >= 2 && blog_override <= 7) || (med_cut_override >= 32768);
     // Warm up GPU runtime & kernels on c50_0
     {
         core::limb wn[kMaxLimbs]{}, wf[kMaxLimbs]{};
@@ -174,7 +175,7 @@ int main(int argc, char **argv) {
         siqs_params sp{};
         siqs_gpu_params gp{};
         gp.device_id = dev_id;
-        gp.use_custom_profile = true;
+        gp.use_custom_profile = has_custom;
         gp.profile = prof;
         factor_result res{};
         (void)siqs_gpu_run(e, wn, wnm, sp, gp, wf, res);
@@ -205,7 +206,7 @@ int main(int argc, char **argv) {
         siqs_params sp{};
         siqs_gpu_params gp{};
         gp.device_id = dev_id;
-        gp.use_custom_profile = true;
+        gp.use_custom_profile = has_custom;
         gp.profile = prof;
         gp.enable_kernel_timing = kernel_timing;
         gp.use_gpu_la = static_cast<int8_t>(gpu_la_mode);

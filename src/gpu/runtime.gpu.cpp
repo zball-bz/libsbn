@@ -107,8 +107,8 @@ arch_profile default_profile(const device_info &info) noexcept {
     arch_profile p{};
     if (str_contains(info.arch, "gfx1151")) {
         // AMD Radeon 8060S (Strix Halo): 32 MB MALL, unified LPDDR5X, shared TDP with 16C Zen 5
-        p.b_batch_log = 5u;       // B_batch = 32 -> without d_flat_buf, fused bkt_data fits MALL & cuts k0/k6 by 1.8x!
-        p.med_cut = 131072u;      // optimal cut measured on gfx1151 with fused K12 (c90_0: 13.39 s vs 15.27 s)
+        p.b_batch_log = 6u;       // B_batch = 64 up to c90; P3 MALL budget auto-steps to B=32 on c95/c100!
+        p.med_cut = 131072u;      // exact sweet spot measured on gfx1151 across 32K..256K sweep
         p.flat_cap = 262144u;
         p.bucket_cap = 24576u;    // generous cap for Mertens auto-tightening at med_cut=131072 on c100_0+
         p.radix_wgs_per_b = 16u;
