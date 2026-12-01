@@ -670,7 +670,8 @@ status gf2_block_lanczos_gpu(const gf2_matrix &M, const exec &e, uint64_t *deps,
             if (pass_w == 1u && req == 2u) return 2u;
             if (req == 4u || req == 8u) return req;
             if (pass_w == 1u && w_per_pass < 8.0) return 2u;
-            return 4u;  // empirically beats sub=8 by 5-10% across 67K..1M (64 rows/blk, 2 shfl steps)
+            if (pass_w == 4u && w_per_pass >= 10.0) return 8u;  // s256k on >=48 MB L2 (sm_89): sub=8 beats sub=4 on 500K & 1M
+            return 4u;  // empirically beats sub=8 by 5-10% across 67K..1M on s128k (64 rows/blk, 2 shfl steps)
         };
         striped_subw_m = pick_sub(striped_subw_m, pw_m);
         striped_subw_mt = pick_sub(striped_subw_mt, pw_mt);

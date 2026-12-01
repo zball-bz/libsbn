@@ -117,8 +117,8 @@ arch_profile default_profile(const device_info &info) noexcept {
     } else if (str_contains(info.arch, "sm_89") || str_contains(info.arch, "sm_90") ||
                str_contains(info.arch, "sm_100")) {
         // NVIDIA RTX 4090 (Ada sm_89: 128 SM, 72 MB L2, 1 TB/s GDDR6X) & Hopper/Blackwell
-        p.b_batch_log = 7u;       // B_batch = 128 -> saturates 128 SMs across K3/K6 and halves K0/K6 launches
-        p.med_cut = 65536u;       // packed 16-bit K0c+K3 + warp-balanced K12 minimizes K12+K3 on sm_89
+        p.b_batch_log = 6u;       // B_batch = 64 -> keeps 32-bit fb_idx-embedded buckets (~66 MB) inside 72 MB L2 & kills K4b!
+        p.med_cut = 65536u;       // packed 16-bit K0c+K3+K4a_p16 + warp-balanced K12_u32_idx minimizes K12+K3+K4 on sm_89
         p.flat_cap = 262144u;
         p.bucket_cap = 24576u;
         p.radix_wgs_per_b = 16u;

@@ -38,18 +38,22 @@ struct siqs_gpu_n_desc {
     uint64_t pmax2_hi = 0;           // high 64 bits of fb.max_prime^2
 };
 
-// 1-bit-logp large-prime slice descriptor for 16-bit L2-resident bucket pipeline (uint16_t: (dlog<<15)|(pos&0x7fff)).
-inline constexpr uint32_t kMaxGpuSlices = 8u;
+// 1-bit-logp large-prime slice descriptor for L2-resident bucket pipeline:
+//   mode == 1: 16-bit uint16_t entries `(dlog << 15) | (pos & 0x7fff)` in `d_bkt_data16`
+//   mode == 2: 32-bit uint32_t entries `((i - start[s]) << 16) | (dlog << 15) | (pos & 0x7fff)` in `d_bkt_data`
+//              (embeds exact FB prime index so K3 rescans buckets directly on survivor blocks, killing K4b!)
+inline constexpr uint32_t kMaxGpuSlices = 12u;
 
 struct siqs_gpu_slice_desc {
-    uint32_t num_slices = 0;                  // 0 = disabled (use legacy uint32_t buckets)
+    uint32_t num_slices = 0;                  // 0 = disabled (use legacy unsliced uint32_t buckets)
     uint32_t total_ctas = 0;                  // sum of ceil((end - start)/256) across all slices
+    uint32_t mode = 0;                        // 0 = legacy/default u16, 1 = u16 sliced, 2 = u32_idx sliced (+ in-K3 rescan)
     uint32_t start[kMaxGpuSlices]{};          // inclusive FB index start
     uint32_t end[kMaxGpuSlices]{};            // exclusive FB index end
     uint32_t cta_off[kMaxGpuSlices + 1u]{};   // prefix CTA offsets per slice
-    uint32_t bkt_off[kMaxGpuSlices]{};        // element offset (uint16_t) into d_bkt_data16
-    uint32_t bkt_cap[kMaxGpuSlices]{};        // per-(t, blk) uint16_t capacity (multiple of 8)
-    uint8_t base_log[kMaxGpuSlices]{};        // base logp for slice (entries encode base_log + (e >> 15))
+    uint32_t bkt_off[kMaxGpuSlices]{};        // element offset (uint16_t or uint32_t) into bucket buffer
+    uint32_t bkt_cap[kMaxGpuSlices]{};        // per-(t, blk) capacity (multiple of 64)
+    uint8_t base_log[kMaxGpuSlices]{};        // base logp for slice (entries encode base_log + ((e >> 15) & 1))
 };
 
 // Device-resident Factor Base tables uploaded once per composite N.
@@ -113,6 +117,7 @@ struct siqs_gpu_apoly_out {
     uint32_t fac_cap = 0;
     uint32_t a_id = 0;
     uint32_t chunk_idx = 0;
+    uint32_t chunk_b_batch = 0;         // original per-chunk b_batch (0 -> defaults to ck.b_batch)
 };
 
 // Device-resident per-chunk sieve workspace & output survivor/hit buffers.

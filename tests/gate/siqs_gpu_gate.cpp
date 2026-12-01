@@ -406,6 +406,7 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
         }
         sd.cta_off[sd.num_slices] = cta_acc;
         sd.total_ctas = cta_acc;
+        sd.mode = 1u;
         expect(sd.num_slices >= 2u && cur == fb_n, "fast-path: >= 2 1-bit-logp slices built");
         gfb.slices = sd;
 
@@ -508,6 +509,97 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
         expect(surv_mismatch == 0u, "K12_u16 + K0c + K3_fast survivor sets match legacy u32 bit-for-bit");
         expect(bad_div2 == 0u && missed2 == 0u, "K4(split) zero false-positive & zero missed hits");
         expect(h_hdr2[0] == k6_n && h_hdr2[2] == 0u, "K6_fast relation count matches legacy u32 path");
+
+        // 5. Verify Round-2 fb_idx-embedded u32_idx sliced pipeline (K12_u32_idx + K0c + K3_fast<true> + K4a_p16 + K6_fast,
+        //    ZERO K4b!) matches legacy u32 path BIT-FOR-BIT across all 16 B-polys (including Tier C2 soln_p32)!
+        {
+            uint32_t *d_bkt_u32 = nullptr;
+            expect(gpu::alloc_device(reinterpret_cast<void **>(&d_bkt_u32), off_acc * 4u).ok(), "alloc bkt_u32_idx");
+            uint32_t *saved_bkt_data = ck.d_bkt_data;
+            uint16_t *saved_bkt_data16 = ck.d_bkt_data16;
+            ck.d_bkt_data = d_bkt_u32;
+            ck.d_bkt_data16 = nullptr;
+            gfb.slices.mode = 2u;
+
+            expect(gpu::memset_async(ck.d_bkt_len, 0, size_t(sd.num_slices) * B_BATCH * num_blocks * 4u, stream).ok(), "zero blen u32_idx");
+            expect(gpu::memset_async(ck.d_rep_cnt, 0, size_t(B_BATCH) * 4u, stream).ok(), "zero rep_cnt u32_idx");
+            expect(gpu::memset_async(aout.d_hdr, 0, 16u, stream).ok(), "zero hdr u32_idx");
+            expect(ops.fused_bucket(gfb, d_s1, d_s2, d_ba, ck, stream).ok(), "K12_u32_idx fused_bucket");
+            expect(ops.sieve_block_32k(gfb, d_s1, d_s2, d_ba, ck, stream).ok(), "K0c+K3_fast_resieve");
+            expect(ops.resieve_survivors(gfb, d_s1, d_s2, d_ba, ck, stream).ok(), "K4a_p16 resieve_survivors");
+            expect(ops.tdiv_filter(gfb, d_ap, ck, aout, uint32_t(sh.kn.n), stream).ok(), "K6_fast tdiv_filter u32_idx");
+
+            std::vector<uint32_t> h_rcnt3(B_BATCH), h_upos3(B_BATCH * max_reps), h_hcnt3(B_BATCH * max_reps),
+                h_hits3(size_t(B_BATCH) * max_reps * max_hits), h_hdr3(4);
+            expect(gpu::memcpy_d2h(h_rcnt3.data(), ck.d_rep_cnt, B_BATCH * 4u, stream).ok(), "d2h rcnt3");
+            expect(gpu::memcpy_d2h(h_upos3.data(), ck.d_rep_upos, B_BATCH * max_reps * 4u, stream).ok(), "d2h upos3");
+            expect(gpu::memcpy_d2h(h_hcnt3.data(), ck.d_rep_hit_cnt, B_BATCH * max_reps * 4u, stream).ok(), "d2h hcnt3");
+            expect(gpu::memcpy_d2h(h_hits3.data(), ck.d_rep_hits, size_t(B_BATCH) * max_reps * max_hits * 4u, stream).ok(), "d2h hits3");
+            expect(gpu::memcpy_d2h(h_hdr3.data(), aout.d_hdr, 16u, stream).ok(), "d2h hdr3");
+            expect(gpu::stream_sync(stream).ok(), "sync u32_idx K12-K6");
+
+            uint64_t surv_mm3 = 0, bad_div3 = 0, missed3 = 0;
+            for (uint32_t t = 0u; t < B_BATCH; ++t) {
+                const uint32_t c1 = h_rcnt[t] < max_reps ? h_rcnt[t] : max_reps;
+                const uint32_t c3 = h_rcnt3[t] < max_reps ? h_rcnt3[t] : max_reps;
+                if (c1 != c3) {
+                    ++surv_mm3;
+                } else {
+                    std::vector<uint32_t> u1(h_upos.begin() + t * max_reps, h_upos.begin() + t * max_reps + c1);
+                    std::vector<uint32_t> u3(h_upos3.begin() + t * max_reps, h_upos3.begin() + t * max_reps + c3);
+                    std::sort(u1.begin(), u1.end());
+                    std::sort(u3.begin(), u3.end());
+                    if (u1 != u3) ++surv_mm3;
+                }
+                sint cur_b;
+                reconstruct_b(ap_gpu, t, cur_b);
+                const uint32_t check_n = c3 < 12u ? c3 : 12u;
+                for (uint32_t k = 0u; k < check_n; ++k) {
+                    const uint32_t u_pos = h_upos3[t * max_reps + k];
+                    const int32_t x = int32_t(u_pos) - int32_t(sh.cfg.sieve_half);
+                    sint u_val;
+                    smul_i64(u_val, ap_gpu.a, ap_gpu.is_q2 ? (int64_t(x) * 2) : int64_t(x));
+                    sadd(u_val, u_val, cur_b);
+                    core::limb u2[2u * kMaxLimbs], diff[2u * kMaxLimbs], q[kMaxLimbs];
+                    const size_t u2n = umul(u2, u_val.d, u_val.n, u_val.d, u_val.n);
+                    const int cmp = ucmp(u2, u2n, sh.kn.d, sh.kn.n);
+                    if (cmp == 0) continue;
+                    size_t dn = (cmp < 0) ? usub(diff, sh.kn.d, sh.kn.n, u2, u2n) : usub(diff, u2, u2n, sh.kn.d, sh.kn.n);
+                    if (ap_gpu.is_q2) {
+                        for (size_t j = 0; j < dn; ++j) {
+                            const uint64_t lo = diff[j] >> 2;
+                            const uint64_t hi = (j + 1u < dn) ? (diff[j + 1u] << 62) : 0ull;
+                            diff[j] = lo | hi;
+                        }
+                        while (dn > 0 && diff[dn - 1] == 0) --dn;
+                    }
+                    const size_t qn = udivexact(q, diff, dn, ap_gpu.a.d, ap_gpu.a.n);
+                    uint32_t hc = h_hcnt3[t * max_reps + k];
+                    if (hc > max_hits) hc = max_hits;
+                    const uint32_t *hp = h_hits3.data() + size_t(t * max_reps + k) * max_hits;
+                    std::vector<uint8_t> seen(fb_n, 0);
+                    for (uint32_t h = 0u; h < hc; ++h) {
+                        const uint32_t idx = hp[h];
+                        if (idx >= fb_n || umod_u64(q, qn, sh.fb.prime[idx]) != 0u) ++bad_div3;
+                        else seen[idx] = 1u;
+                    }
+                    for (uint32_t i = 1u; i < fb_n; ++i) {
+                        if (wb.is_a_fac[i] || sh.fb.sqrt_kn[i] == 0u) continue;
+                        if (umod_u64(q, qn, sh.fb.prime[i]) == 0u && !seen[i]) ++missed3;
+                    }
+                }
+            }
+            std::printf("[equiv-u32-idx] slices=%u surv_mismatch=%llu bad_div=%llu missed=%llu k6_rels=%u (ref=%u) ovf=%u\n",
+                        sd.num_slices, (unsigned long long)surv_mm3, (unsigned long long)bad_div3,
+                        (unsigned long long)missed3, h_hdr3[0], k6_n, h_hdr3[2]);
+            expect(surv_mm3 == 0u, "K12_u32_idx + K0c + K3_fast_resieve survivor sets match legacy u32 bit-for-bit");
+            expect(bad_div3 == 0u && missed3 == 0u, "K3_fast_resieve + K4a_p16 zero false-positive & zero missed hits");
+            expect(h_hdr3[0] == k6_n && h_hdr3[2] == 0u, "K6_fast relation count (u32_idx) matches legacy u32 path");
+
+            ck.d_bkt_data = saved_bkt_data;
+            ck.d_bkt_data16 = saved_bkt_data16;
+            gpu::free_device(d_bkt_u32);
+        }
 
         ck.d_bkt_len = saved_bkt_len;
         gpu::free_device(d_bkt_len16);

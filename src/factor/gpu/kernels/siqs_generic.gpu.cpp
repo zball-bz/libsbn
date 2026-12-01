@@ -551,6 +551,213 @@ SBN4_GPU_GLOBAL void k12_direct_bucket_u16_kernel(const uint32_t *__restrict__ f
     }
 }
 
+// ============================================================================
+// K12_u32_idx (Sliced 32-bit fb_idx-Embedded L2-Resident Buckets):
+// Each slice has <= 65536 primes and logp in {base_log, base_log+1}.
+// Packed 32-bit bucket entry: ((i - start[sl]) << 16) | ((logp - base_log) << 15) | (pos & 0x7fffu).
+// Enables K3 to rescan large-prime buckets directly on survivor blocks -> 100% eliminates K4b!
+// ============================================================================
+template <uint32_t B_LOG, uint32_t kMaxBlks, uint32_t kLCap>
+SBN4_GPU_GLOBAL void k12_fused_bucket_u32_idx_kernel(const uint32_t *__restrict__ fb_prime,
+                                                     const uint8_t *__restrict__ fb_logp,
+                                                     const uint32_t *__restrict__ soln1,
+                                                     const uint32_t *__restrict__ soln2,
+                                                     const uint32_t *__restrict__ b_ainv, siqs_gpu_slice_desc sd,
+                                                     uint32_t fb_stride, uint32_t total_len, uint32_t num_blocks,
+                                                     uint32_t *__restrict__ bkt_data,
+                                                     uint32_t *__restrict__ bkt_len) {
+    constexpr uint32_t B_BATCH = 1u << B_LOG;
+    SBN4_GPU_SHARED uint32_t s_bkt[kMaxBlks][kLCap];
+    SBN4_GPU_SHARED uint32_t s_cnt[2][kMaxBlks];
+    SBN4_GPU_SHARED uint32_t s_gbase[kMaxBlks];
+
+    const uint32_t tid = threadIdx.x;
+    const uint32_t warp = tid >> 5u;
+    const uint32_t lane = tid & 31u;
+    const uint32_t nwarps = blockDim.x >> 5u;
+
+    const uint32_t y_idx = blockIdx.x;
+    const uint32_t gy = gridDim.x;
+    const uint32_t x_cta = blockIdx.y;
+
+    uint32_t sl = 0u;
+    while (sl + 1u < sd.num_slices && x_cta >= sd.cta_off[sl + 1u]) ++sl;
+    const uint32_t local_cta = x_cta - sd.cta_off[sl];
+    const uint32_t sl_ctas = sd.cta_off[sl + 1u] - sd.cta_off[sl];
+    const uint32_t global_warp = warp * sl_ctas + local_cta;
+    const uint32_t sl_start = sd.start[sl];
+    const uint32_t i = sl_start + (global_warp << 5u) + lane;
+    const uint32_t sl_end = sd.end[sl];
+    const uint32_t base_log = sd.base_log[sl];
+    const uint32_t sl_cap = sd.bkt_cap[sl];
+    const size_t sl_data_off = static_cast<size_t>(sd.bkt_off[sl]);
+    const size_t sl_len_off = static_cast<size_t>(sl) * B_BATCH * num_blocks;
+
+    const bool active = (i < sl_end) && (soln1[i] != kDisabledRoot);
+    const uint32_t t_per_wg = B_BATCH / gy;
+    const uint32_t t_lo = y_idx * t_per_wg;
+    const uint32_t sub_mask = t_per_wg - 1u;
+    const uint32_t b0 = t_lo + (x_cta & sub_mask);
+
+    if (tid < num_blocks) s_cnt[0][tid] = 0u;
+
+    uint32_t p = total_len;
+    uint32_t hi_bits = 0u;
+    uint32_t r1 = total_len;
+    uint32_t r2 = total_len;
+    uint32_t dv[B_LOG];
+#pragma unroll
+    for (uint32_t bit = 0u; bit < B_LOG; ++bit) dv[bit] = 0u;
+
+    if (active) {
+        p = fb_prime[i];
+        hi_bits = ((i - sl_start) << 16u) | ((static_cast<uint32_t>(fb_logp[i]) - base_log) << 15u);
+        r1 = soln1[i];
+        r2 = soln2[i];
+#pragma unroll
+        for (uint32_t bit = 0u; bit < B_LOG; ++bit) {
+            dv[bit] = b_ainv[static_cast<size_t>(bit + 1u) * fb_stride + i];
+        }
+        const uint32_t g0 = b0 ^ (b0 >> 1u);
+#pragma unroll
+        for (uint32_t bit = 0u; bit < B_LOG; ++bit) {
+            if ((g0 & (1u << bit)) != 0u) {
+                r1 += dv[bit];
+                if (r1 >= p) r1 -= p;
+                r2 += dv[bit];
+                if (r2 >= p) r2 -= p;
+            }
+        }
+    }
+    const bool single_hit = (p >= total_len);
+    SBN4_GPU_SYNC();
+
+    for (uint32_t step = 0u; step < t_per_wg; ++step) {
+        const uint32_t cur = step & 1u;
+        const uint32_t t = t_lo + ((b0 - t_lo + step) & sub_mask);
+        uint32_t *__restrict__ blen_row = bkt_len + sl_len_off + static_cast<size_t>(t) * num_blocks;
+        uint32_t *__restrict__ bdata_row = bkt_data + sl_data_off + static_cast<size_t>(t) * num_blocks * sl_cap;
+
+        auto push_pos = [&](uint32_t pos) noexcept {
+            const uint32_t blk = pos >> 15u;
+            const uint32_t packed = hi_bits | (pos & 0x7fffu);
+            const uint32_t slot = atomicAdd(&s_cnt[cur][blk], 1u);
+            if (slot < kLCap) {
+                s_bkt[blk][slot] = packed;
+            } else {
+                const uint32_t gidx = atomicAdd(&blen_row[blk], 1u);
+                if (gidx < sl_cap) bdata_row[static_cast<size_t>(blk) * sl_cap + gidx] = packed;
+            }
+        };
+
+        if (active) {
+            if (single_hit) {
+                if (r1 < total_len) push_pos(r1);
+                if (r2 < total_len) push_pos(r2);
+            } else {
+                for (uint32_t pos = r1; pos < total_len; pos += p) push_pos(pos);
+                for (uint32_t pos = r2; pos < total_len; pos += p) push_pos(pos);
+            }
+        }
+        SBN4_GPU_SYNC();
+
+        if (tid < num_blocks) {
+            uint32_t cnt = s_cnt[cur][tid];
+            if (cnt > kLCap) cnt = kLCap;
+            s_cnt[cur][tid] = cnt;
+            s_gbase[tid] = (cnt > 0u) ? atomicAdd(&blen_row[tid], cnt) : 0u;
+            s_cnt[cur ^ 1u][tid] = 0u;
+        }
+        SBN4_GPU_SYNC();
+
+        for (uint32_t blk = warp; blk < num_blocks; blk += nwarps) {
+            const uint32_t cnt = s_cnt[cur][blk];
+            if (cnt == 0u) continue;
+            const uint32_t gbase = s_gbase[blk];
+            uint32_t *__restrict__ dst = bdata_row + static_cast<size_t>(blk) * sl_cap;
+            for (uint32_t j = lane; j < cnt; j += 32u) {
+                if (gbase + j < sl_cap) dst[gbase + j] = s_bkt[blk][j];
+            }
+        }
+
+        if (step + 1u < t_per_wg) {
+            SBN4_GPU_SYNC();
+            if (active) {
+                const uint32_t next_t = t_lo + ((t - t_lo + 1u) & sub_mask);
+                fast_gray_step<B_LOG>(t, next_t, p, dv, r1, r2);
+            }
+        }
+    }
+}
+
+template <uint32_t B_LOG>
+SBN4_GPU_GLOBAL void k12_direct_bucket_u32_idx_kernel(const uint32_t *__restrict__ fb_prime,
+                                                      const uint8_t *__restrict__ fb_logp,
+                                                      const uint32_t *__restrict__ soln1,
+                                                      const uint32_t *__restrict__ soln2,
+                                                      const uint32_t *__restrict__ b_ainv, siqs_gpu_slice_desc sd,
+                                                      uint32_t fb_stride, uint32_t total_len, uint32_t num_blocks,
+                                                      uint32_t *__restrict__ bkt_data,
+                                                      uint32_t *__restrict__ bkt_len) {
+    constexpr uint32_t B_BATCH = 1u << B_LOG;
+    const uint32_t y_idx = blockIdx.x;
+    const uint32_t gy = gridDim.x;
+    const uint32_t x_cta = blockIdx.y;
+    uint32_t sl = 0u;
+    while (sl + 1u < sd.num_slices && x_cta >= sd.cta_off[sl + 1u]) ++sl;
+    const uint32_t local_cta = x_cta - sd.cta_off[sl];
+    const uint32_t sl_start = sd.start[sl];
+    const uint32_t i = sl_start + local_cta * blockDim.x + threadIdx.x;
+    if (i >= sd.end[sl] || soln1[i] == kDisabledRoot) return;
+
+    const uint32_t base_log = sd.base_log[sl];
+    const uint32_t sl_cap = sd.bkt_cap[sl];
+    const size_t sl_data_off = static_cast<size_t>(sd.bkt_off[sl]);
+    const size_t sl_len_off = static_cast<size_t>(sl) * B_BATCH * num_blocks;
+    const uint32_t t_per_wg = B_BATCH / gy;
+    const uint32_t t_lo = y_idx * t_per_wg;
+    const uint32_t sub_mask = t_per_wg - 1u;
+    const uint32_t b0 = t_lo + (x_cta & sub_mask);
+
+    const uint32_t p = fb_prime[i];
+    const uint32_t hi_bits = ((i - sl_start) << 16u) | ((static_cast<uint32_t>(fb_logp[i]) - base_log) << 15u);
+    uint32_t r1 = soln1[i];
+    uint32_t r2 = soln2[i];
+    uint32_t dv[B_LOG];
+#pragma unroll
+    for (uint32_t bit = 0u; bit < B_LOG; ++bit) dv[bit] = b_ainv[static_cast<size_t>(bit + 1u) * fb_stride + i];
+    const uint32_t g0 = b0 ^ (b0 >> 1u);
+#pragma unroll
+    for (uint32_t bit = 0u; bit < B_LOG; ++bit) {
+        if ((g0 & (1u << bit)) != 0u) {
+            r1 += dv[bit];
+            if (r1 >= p) r1 -= p;
+            r2 += dv[bit];
+            if (r2 >= p) r2 -= p;
+        }
+    }
+
+    for (uint32_t step = 0u; step < t_per_wg; ++step) {
+        const uint32_t t = t_lo + ((b0 - t_lo + step) & sub_mask);
+        uint32_t *__restrict__ blen_row = bkt_len + sl_len_off + static_cast<size_t>(t) * num_blocks;
+        uint32_t *__restrict__ bdata_row = bkt_data + sl_data_off + static_cast<size_t>(t) * num_blocks * sl_cap;
+        for (uint32_t pos = r1; pos < total_len; pos += p) {
+            const uint32_t blk = pos >> 15u;
+            const uint32_t gidx = atomicAdd(&blen_row[blk], 1u);
+            if (gidx < sl_cap) bdata_row[static_cast<size_t>(blk) * sl_cap + gidx] = hi_bits | (pos & 0x7fffu);
+        }
+        for (uint32_t pos = r2; pos < total_len; pos += p) {
+            const uint32_t blk = pos >> 15u;
+            const uint32_t gidx = atomicAdd(&blen_row[blk], 1u);
+            if (gidx < sl_cap) bdata_row[static_cast<size_t>(blk) * sl_cap + gidx] = hi_bits | (pos & 0x7fffu);
+        }
+        if (step + 1u < t_per_wg) {
+            const uint32_t next_t = t_lo + ((t - t_lo + 1u) & sub_mask);
+            fast_gray_step<B_LOG>(t, next_t, p, dv, r1, r2);
+        }
+    }
+}
+
 // Fallback direct scatter for huge >48-block sieves
 template <uint32_t B_LOG>
 SBN4_GPU_GLOBAL void k12_direct_bucket_kernel(const uint32_t *__restrict__ fb_prime,
@@ -1104,10 +1311,17 @@ SBN4_GPU_GLOBAL void k0c_expand_med_roots_kernel(const uint32_t *__restrict__ fb
 }
 
 // ============================================================================
-// K3 Fast: Zero-Barrett, Zero-Gray-Code 32 KB LDS Block Sieve (3-4x faster on sm_89!)
+// K3 Fast: Zero-Barrett, Zero-Gray-Code 32 KB LDS Block Sieve (3 CTAs/SM on sm_89!)
 // Reads L2-resident packed roots (d_soln_p16/p32) + static block remainders (d_blk_rem16/32),
 // interleaves dual-root ATOMS.ADD loops, and runs 128-bit LDS.128 SWAR threshold scan.
+// When `kRescanU32 == true`: reuses `sieve_u32` in-place (EXACT 32,768 B SMEM -> 3 CTAs/SM!)
+// to rescan L2-hot u32_idx large-prime buckets directly on survivor blocks (register fast-path
+// for blk_n == 1/2, 4 KB SMEM bitmap for blk_n >= 3), 100% eliminating K4b!
 // ============================================================================
+template <uint32_t kThreads, bool kRescanU32>
+#if SBN4_GPU_CUDA
+__launch_bounds__(kThreads, 3)
+#endif
 SBN4_GPU_GLOBAL void k3_sieve_block_fast_kernel(
     const uint32_t *__restrict__ fb_plog16, const uint16_t *__restrict__ blk_rem16,
     const uint32_t *__restrict__ fb_prime, const uint8_t *__restrict__ fb_logp,
@@ -1117,8 +1331,8 @@ SBN4_GPU_GLOBAL void k3_sieve_block_fast_kernel(
     uint32_t med64k_end, uint32_t med_end_gpu, uint32_t fb_size, uint32_t med_stride, uint32_t num_blocks,
     uint32_t b_batch, siqs_gpu_slice_desc sd, const uint16_t *__restrict__ bkt_data16,
     const uint32_t *__restrict__ bkt_data, const uint32_t *__restrict__ bkt_len, uint32_t bkt_cap,
-    uint32_t max_reps_per_b, uint32_t *__restrict__ rep_cnt, uint32_t *__restrict__ rep_upos,
-    uint32_t *__restrict__ rep_hit_cnt) {
+    uint32_t max_reps_per_b, uint32_t max_hits_per_rep, uint32_t *__restrict__ rep_cnt,
+    uint32_t *__restrict__ rep_upos, uint32_t *__restrict__ rep_hit_cnt, uint32_t *__restrict__ rep_hits) {
     SBN4_GPU_SHARED alignas(16) uint32_t sieve_u32[kBlockWords];
 
     const uint32_t blk = blockIdx.x;
@@ -1132,7 +1346,7 @@ SBN4_GPU_GLOBAL void k3_sieve_block_fast_kernel(
     {
         uint4 *s4 = reinterpret_cast<uint4 *>(sieve_u32);
         const uint4 z = make_uint4(0u, 0u, 0u, 0u);
-        for (uint32_t k = tid; k < kBlockWords / 4u; k += blockDim.x) s4[k] = z;
+        for (uint32_t k = tid; k < kBlockWords / 4u; k += kThreads) s4[k] = z;
     }
     SBN4_GPU_SYNC();
 
@@ -1154,7 +1368,7 @@ SBN4_GPU_GLOBAL void k3_sieve_block_fast_kernel(
     if (spv_end < tier_a1_start) {
         const uint32_t lane16 = tid & 15u;
         const uint32_t p_grp = tid >> 4u;
-        const uint32_t stride_p = blockDim.x >> 4u;
+        constexpr uint32_t stride_p = kThreads >> 4u;
         for (uint32_t i = spv_end + p_grp; i < tier_a1_start; i += stride_p) {
             uint32_t p, lp, o1, o2;
             if (!get_off16(i, p, lp, o1, o2)) continue;
@@ -1173,16 +1387,16 @@ SBN4_GPU_GLOBAL void k3_sieve_block_fast_kernel(
     }
 
     // 2b. Tier A1: small primes [tier_a1_start .. tier_b_start) (256 <= p < 1024)
-    // Uses 8 thr/prime at blockDim=512 (64 primes/iter -> 86% thread util!) or 4 thr/prime at blockDim=256.
+    // Uses 8 thr/prime at kThreads=512 (64 primes/iter) or 4 thr/prime at kThreads=256.
     {
-        const bool wide = (blockDim.x >= 512u);
-        const uint32_t lane_g = wide ? (tid & 7u) : (tid & 3u);
-        const uint32_t p_grp = wide ? (tid >> 3u) : (tid >> 2u);
-        const uint32_t stride_p = wide ? (blockDim.x >> 3u) : (blockDim.x >> 2u);
+        constexpr uint32_t kShift = (kThreads >= 512u) ? 3u : 2u;
+        constexpr uint32_t stride_p = kThreads >> kShift;
+        const uint32_t lane_g = tid & ((1u << kShift) - 1u);
+        const uint32_t p_grp = tid >> kShift;
         for (uint32_t i = tier_a1_start + p_grp; i < tier_b_start; i += stride_p) {
             uint32_t p, lp, o1, o2;
             if (!get_off16(i, p, lp, o1, o2)) continue;
-            const uint32_t step = wide ? (p << 3u) : (p << 2u);
+            const uint32_t step = p << kShift;
             uint32_t p1 = o1 + lane_g * p;
             uint32_t p2 = o2 + lane_g * p;
             while (p1 < kBlockSize && p2 < kBlockSize) {
@@ -1196,22 +1410,24 @@ SBN4_GPU_GLOBAL void k3_sieve_block_fast_kernel(
         }
     }
 
-    // 3a. Tier B0: [tier_b_start .. tier_b1_start) (1024 <= p < 4096), 2 threads/prime
+    // 3a. Tier B0: [tier_b_start .. tier_b1_start) (1024 <= p < 4096)
+    // Uses 4 thr/prime at kThreads=512 (128 primes/iter, eliminates wave-tail imbalance) or 2 thr/prime at 256.
     {
-        const uint32_t lane2 = tid & 1u;
-        const uint32_t p_grp = tid >> 1u;
-        const uint32_t stride_p = blockDim.x >> 1u;
+        constexpr uint32_t kShift = (kThreads >= 512u) ? 2u : 1u;
+        constexpr uint32_t stride_p = kThreads >> kShift;
+        const uint32_t lane_g = tid & ((1u << kShift) - 1u);
+        const uint32_t p_grp = tid >> kShift;
         for (uint32_t i = tier_b_start + p_grp; i < tier_b1_start; i += stride_p) {
             uint32_t p, lp, o1, o2;
             if (!get_off16(i, p, lp, o1, o2)) continue;
-            const uint32_t step2 = p << 1u;
-            uint32_t p1 = o1 + lane2 * p;
-            uint32_t p2 = o2 + lane2 * p;
+            const uint32_t step = p << kShift;
+            uint32_t p1 = o1 + lane_g * p;
+            uint32_t p2 = o2 + lane_g * p;
             while (p1 < kBlockSize && p2 < kBlockSize) {
                 k3_lds_add_byte(sieve_u32, p1, lp);
                 k3_lds_add_byte(sieve_u32, p2, lp);
-                p1 += step2;
-                p2 += step2;
+                p1 += step;
+                p2 += step;
             }
             if (p1 < kBlockSize) k3_lds_add_byte(sieve_u32, p1, lp);
             if (p2 < kBlockSize) k3_lds_add_byte(sieve_u32, p2, lp);
@@ -1219,7 +1435,7 @@ SBN4_GPU_GLOBAL void k3_sieve_block_fast_kernel(
     }
 
     // 3b. Tier B1: [tier_b1_start .. tier_c_start) (4096 <= p < 32768), 1 thread/prime
-    for (uint32_t i = tier_b1_start + tid; i < tier_c_start; i += blockDim.x) {
+    for (uint32_t i = tier_b1_start + tid; i < tier_c_start; i += kThreads) {
         uint32_t p, lp, o1, o2;
         if (!get_off16(i, p, lp, o1, o2)) continue;
         uint32_t p1 = o1;
@@ -1235,7 +1451,7 @@ SBN4_GPU_GLOBAL void k3_sieve_block_fast_kernel(
     }
 
     // 4a. Tier C1: [tier_c_start .. med64k_end) (32768 <= p < 65536), packed 16-bit roots
-    for (uint32_t i = tier_c_start + tid; i < med64k_end; i += blockDim.x) {
+    for (uint32_t i = tier_c_start + tid; i < med64k_end; i += kThreads) {
         uint32_t p, lp, o1, o2;
         if (!get_off16(i, p, lp, o1, o2)) continue;
         if (o1 < kBlockSize) k3_lds_add_byte(sieve_u32, o1, lp);
@@ -1246,7 +1462,7 @@ SBN4_GPU_GLOBAL void k3_sieve_block_fast_kernel(
     if (med64k_end < med_end_gpu && soln_p32 && blk_rem32) {
         const uint2 *__restrict__ s32_row = soln_p32 + static_cast<size_t>(t) * med_stride;
         const uint32_t *__restrict__ rem32_row = blk_rem32 + static_cast<size_t>(blk) * med_stride;
-        for (uint32_t i = med64k_end + tid; i < med_end_gpu; i += blockDim.x) {
+        for (uint32_t i = med64k_end + tid; i < med_end_gpu; i += kThreads) {
             const uint32_t j = i - med64k_end;
             const uint2 rr = s32_row[j];
             if (rr.x == kDisabledRoot) continue;
@@ -1261,7 +1477,31 @@ SBN4_GPU_GLOBAL void k3_sieve_block_fast_kernel(
     }
 
     // 5. Large-prime bucket drain [med_end_gpu .. fb_size)
-    if (sd.num_slices > 0u && bkt_data16) {
+    if constexpr (kRescanU32) {
+        for (uint32_t sl = 0u; sl < sd.num_slices; ++sl) {
+            const uint32_t sl_cap = sd.bkt_cap[sl];
+            const uint32_t base_log = sd.base_log[sl];
+            const size_t sl_len_off = static_cast<size_t>(sl) * b_batch * num_blocks;
+            uint32_t blen = bkt_len[sl_len_off + static_cast<size_t>(t) * num_blocks + blk];
+            if (blen > sl_cap) blen = sl_cap;
+            const uint32_t *__restrict__ bptr =
+                bkt_data + static_cast<size_t>(sd.bkt_off[sl]) +
+                (static_cast<size_t>(t) * num_blocks + blk) * sl_cap;
+            const uint32_t blen4 = blen >> 2u;
+            const uint4 *__restrict__ bptr4 = reinterpret_cast<const uint4 *>(bptr);
+            for (uint32_t k = tid; k < blen4; k += kThreads) {
+                const uint4 v = bptr4[k];
+                k3_lds_add_byte(sieve_u32, v.x & 0x7fffu, base_log + ((v.x >> 15u) & 1u));
+                k3_lds_add_byte(sieve_u32, v.y & 0x7fffu, base_log + ((v.y >> 15u) & 1u));
+                k3_lds_add_byte(sieve_u32, v.z & 0x7fffu, base_log + ((v.z >> 15u) & 1u));
+                k3_lds_add_byte(sieve_u32, v.w & 0x7fffu, base_log + ((v.w >> 15u) & 1u));
+            }
+            for (uint32_t k = (blen4 << 2u) + tid; k < blen; k += kThreads) {
+                const uint32_t e = bptr[k];
+                k3_lds_add_byte(sieve_u32, e & 0x7fffu, base_log + ((e >> 15u) & 1u));
+            }
+        }
+    } else if (sd.num_slices > 0u && bkt_data16) {
         // 16-bit sliced L2-resident drain: 8 hits per single 128-bit LDG.E.128 load!
         for (uint32_t sl = 0u; sl < sd.num_slices; ++sl) {
             const uint32_t sl_cap = sd.bkt_cap[sl];
@@ -1280,14 +1520,14 @@ SBN4_GPU_GLOBAL void k3_sieve_block_fast_kernel(
                 k3_lds_add_byte(sieve_u32, e0 & 0x7fffu, base_log + (e0 >> 15u));
                 k3_lds_add_byte(sieve_u32, e1 & 0x7fffu, base_log + (e1 >> 15u));
             };
-            for (uint32_t k = tid; k < blen8; k += blockDim.x) {
+            for (uint32_t k = tid; k < blen8; k += kThreads) {
                 const uint4 v = bptr4[k];
                 emit_pair(v.x);
                 emit_pair(v.y);
                 emit_pair(v.z);
                 emit_pair(v.w);
             }
-            for (uint32_t k = (blen8 << 3u) + tid; k < blen; k += blockDim.x) {
+            for (uint32_t k = (blen8 << 3u) + tid; k < blen; k += kThreads) {
                 const uint32_t e = static_cast<uint32_t>(bptr[k]);
                 k3_lds_add_byte(sieve_u32, e & 0x7fffu, base_log + (e >> 15u));
             }
@@ -1299,19 +1539,19 @@ SBN4_GPU_GLOBAL void k3_sieve_block_fast_kernel(
         if ((bkt_cap & 3u) == 0u) {
             const uint32_t blen4 = blen >> 2u;
             const uint4 *__restrict__ bptr4 = reinterpret_cast<const uint4 *>(bptr);
-            for (uint32_t k = tid; k < blen4; k += blockDim.x) {
+            for (uint32_t k = tid; k < blen4; k += kThreads) {
                 const uint4 v = bptr4[k];
                 k3_lds_add_byte(sieve_u32, v.x & 0x7fffu, v.x >> 24u);
                 k3_lds_add_byte(sieve_u32, v.y & 0x7fffu, v.y >> 24u);
                 k3_lds_add_byte(sieve_u32, v.z & 0x7fffu, v.z >> 24u);
                 k3_lds_add_byte(sieve_u32, v.w & 0x7fffu, v.w >> 24u);
             }
-            for (uint32_t k = (blen4 << 2u) + tid; k < blen; k += blockDim.x) {
+            for (uint32_t k = (blen4 << 2u) + tid; k < blen; k += kThreads) {
                 const uint32_t e = bptr[k];
                 k3_lds_add_byte(sieve_u32, e & 0x7fffu, e >> 24u);
             }
         } else {
-            for (uint32_t k = tid; k < blen; k += blockDim.x) {
+            for (uint32_t k = tid; k < blen; k += kThreads) {
                 const uint32_t e = bptr[k];
                 k3_lds_add_byte(sieve_u32, e & 0x7fffu, e >> 24u);
             }
@@ -1319,7 +1559,7 @@ SBN4_GPU_GLOBAL void k3_sieve_block_fast_kernel(
     }
     SBN4_GPU_SYNC();
 
-    // 6. Compact single-copy 128-bit (`uint4` LDS.128) exact SWAR threshold scan (5x smaller I-cache footprint!)
+    // 6. Compact single-copy 128-bit (`uint4` LDS.128) exact SWAR threshold scan
     const uint8_t thresh = fb_block_thresh[blk];
     const bool lo_th = (thresh <= 128u);
     const uint32_t add_mask = static_cast<uint32_t>(lo_th ? (128u - thresh) : (256u - thresh)) * 0x01010101u;
@@ -1328,28 +1568,297 @@ SBN4_GPU_GLOBAL void k3_sieve_block_fast_kernel(
         return lo_th ? ((w | sum) & 0x80808080u) : (sum & (w & 0x80808080u));
     };
     const uint4 *s4 = reinterpret_cast<const uint4 *>(sieve_u32);
-    for (uint32_t k = tid; k < kBlockWords / 4u; k += blockDim.x) {
-        const uint4 v = s4[k];
-        if ((tst(v.x) | tst(v.y) | tst(v.z) | tst(v.w)) != 0u) {
-            const uint32_t ws[4] = {v.x, v.y, v.z, v.w};
-            for (uint32_t j = 0u; j < 4u; ++j) {
-                const uint32_t w = ws[j];
-                if (tst(w) != 0u) {
-                    const uint32_t wb = blk_base + ((k << 4u) | (j << 2u));
-                    for (uint32_t b = 0u; b < 4u; ++b) {
-                        const uint8_t val = static_cast<uint8_t>((w >> (b << 3u)) & 0xffu);
-                        if (val >= thresh) {
-                            const uint32_t slot = atomicAdd(&rep_cnt[t], 1u);
-                            if (slot < max_reps_per_b) {
-                                const uint32_t out_idx = t * max_reps_per_b + slot;
-                                rep_upos[out_idx] = wb + b;
-                                rep_hit_cnt[out_idx] = 0u;
+
+    if constexpr (!kRescanU32) {
+        for (uint32_t k = tid; k < kBlockWords / 4u; k += kThreads) {
+            const uint4 v = s4[k];
+            if ((tst(v.x) | tst(v.y) | tst(v.z) | tst(v.w)) != 0u) {
+                const uint32_t ws[4] = {v.x, v.y, v.z, v.w};
+                for (uint32_t j = 0u; j < 4u; ++j) {
+                    const uint32_t w = ws[j];
+                    if (tst(w) != 0u) {
+                        const uint32_t wb = blk_base + ((k << 4u) | (j << 2u));
+                        for (uint32_t b = 0u; b < 4u; ++b) {
+                            const uint8_t val = static_cast<uint8_t>((w >> (b << 3u)) & 0xffu);
+                            if (val >= thresh) {
+                                const uint32_t slot = atomicAdd(&rep_cnt[t], 1u);
+                                if (slot < max_reps_per_b) {
+                                    const uint32_t out_idx = t * max_reps_per_b + slot;
+                                    rep_upos[out_idx] = wb + b;
+                                    rep_hit_cnt[out_idx] = 0u;
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    } else {
+        // 6b+7. Zero-extra-SMEM survivor capture + L2-hot u32_idx large-prime bucket rescan!
+        // Preserves EXACT 32,768 B SMEM (3 CTAs/SM = 100% Ada occupancy) by accumulating bits in
+        // register mask `my_mask[]`, early-exiting ~60% empty blocks via hardware __syncthreads_count,
+        // and reusing dead `sieve_u32` in-place ONLY on survivor blocks!
+        constexpr uint32_t kIters = (kBlockWords / 4u) / kThreads;
+        constexpr uint32_t kMaskWords = (kIters + 3u) / 4u;
+        uint64_t my_mask[kMaskWords];
+#pragma unroll
+        for (uint32_t m = 0u; m < kMaskWords; ++m) my_mask[m] = 0ull;
+
+        for (uint32_t it = 0u; it < kIters; ++it) {
+            const uint32_t k = tid + it * kThreads;
+            const uint4 v = s4[k];
+            if ((tst(v.x) | tst(v.y) | tst(v.z) | tst(v.w)) != 0u) {
+                uint32_t m16 = 0u;
+                const uint32_t ws[4] = {v.x, v.y, v.z, v.w};
+                for (uint32_t j = 0u; j < 4u; ++j) {
+                    const uint32_t w = ws[j];
+                    if (tst(w) != 0u) {
+                        for (uint32_t b = 0u; b < 4u; ++b) {
+                            if (static_cast<uint8_t>((w >> (b << 3u)) & 0xffu) >= thresh) {
+                                m16 |= (1u << ((j << 2u) | b));
+                            }
+                        }
+                    }
+                }
+                my_mask[it >> 2u] |= (static_cast<uint64_t>(m16) << ((it & 3u) << 4u));
+            }
+        }
+        bool has_any = false;
+#pragma unroll
+        for (uint32_t m = 0u; m < kMaskWords; ++m) has_any = has_any || (my_mask[m] != 0ull);
+        if (__syncthreads_count(has_any ? 1 : 0) == 0) return;
+
+        // `sieve_u32` is now 100% dead after the __syncthreads_count barrier: reuse in-place!
+        // Layout: [0..1023] = 4 KB exact survivor bitmap (blk_n >= 3 only), [1024] = blk_n, [1025..] = (slot<<15)|off
+        if (tid == 0u) sieve_u32[1024u] = 0u;
+        SBN4_GPU_SYNC();
+
+        if (has_any) {
+#pragma unroll
+            for (uint32_t m = 0u; m < kMaskWords; ++m) {
+                uint64_t bits = my_mask[m];
+                while (bits != 0ull) {
+                    const uint32_t bpos = ctz64(bits);
+                    bits &= bits - 1ull;
+                    const uint32_t it = (m << 2u) | (bpos >> 4u);
+                    const uint32_t off = ((tid + it * kThreads) << 4u) | (bpos & 15u);
+                    const uint32_t slot = atomicAdd(&rep_cnt[t], 1u);
+                    if (slot < max_reps_per_b) {
+                        const uint32_t out_idx = t * max_reps_per_b + slot;
+                        rep_upos[out_idx] = blk_base + off;
+                        rep_hit_cnt[out_idx] = 0u;
+                        const uint32_t bs = atomicAdd(&sieve_u32[1024u], 1u);
+                        if (bs < 7167u) sieve_u32[1025u + bs] = (slot << 15u) | off;
+                    }
+                }
+            }
+        }
+        SBN4_GPU_SYNC();
+
+        const uint32_t blk_n = sieve_u32[1024u];
+        if (blk_n == 0u) return;
+
+        auto emit_hit = [&](uint32_t ridx, uint32_t fb_idx) noexcept {
+            const uint32_t hslot = atomicAdd(&rep_hit_cnt[ridx], 1u);
+            if (hslot < max_hits_per_rep) {
+                rep_hits[static_cast<size_t>(ridx) * max_hits_per_rep + hslot] = fb_idx;
+            }
+        };
+
+        if (blk_n == 1u) {
+            // Fast path (~75% of survivor blocks on c100_0): pure register compare, ZERO SMEM bitmap work!
+            const uint32_t pk0 = sieve_u32[1025u];
+            const uint32_t off0 = pk0 & 0x7fffu;
+            const uint32_t ridx0 = t * max_reps_per_b + (pk0 >> 15u);
+            for (uint32_t sl = 0u; sl < sd.num_slices; ++sl) {
+                const uint32_t sl_cap = sd.bkt_cap[sl];
+                const uint32_t sl_start = sd.start[sl];
+                const size_t sl_len_off = static_cast<size_t>(sl) * b_batch * num_blocks;
+                uint32_t blen = bkt_len[sl_len_off + static_cast<size_t>(t) * num_blocks + blk];
+                if (blen > sl_cap) blen = sl_cap;
+                const uint32_t *__restrict__ bptr =
+                    bkt_data + static_cast<size_t>(sd.bkt_off[sl]) +
+                    (static_cast<size_t>(t) * num_blocks + blk) * sl_cap;
+                const uint32_t blen4 = blen >> 2u;
+                const uint4 *__restrict__ bptr4 = reinterpret_cast<const uint4 *>(bptr);
+                for (uint32_t k = tid; k < blen4; k += kThreads) {
+                    const uint4 v = bptr4[k];
+                    const bool hx = ((v.x & 0x7fffu) == off0);
+                    const bool hy = ((v.y & 0x7fffu) == off0);
+                    const bool hz = ((v.z & 0x7fffu) == off0);
+                    const bool hw = ((v.w & 0x7fffu) == off0);
+                    if (hx | hy | hz | hw) {
+                        if (hx) emit_hit(ridx0, sl_start + (v.x >> 16u));
+                        if (hy) emit_hit(ridx0, sl_start + (v.y >> 16u));
+                        if (hz) emit_hit(ridx0, sl_start + (v.z >> 16u));
+                        if (hw) emit_hit(ridx0, sl_start + (v.w >> 16u));
+                    }
+                }
+                for (uint32_t k = (blen4 << 2u) + tid; k < blen; k += kThreads) {
+                    const uint32_t e = bptr[k];
+                    if ((e & 0x7fffu) == off0) emit_hit(ridx0, sl_start + (e >> 16u));
+                }
+            }
+        } else if (blk_n == 2u) {
+            // Fast path (~20% of survivor blocks on c100_0): 2-register compare, ZERO SMEM bitmap work!
+            const uint32_t pk0 = sieve_u32[1025u];
+            const uint32_t pk1 = sieve_u32[1026u];
+            const uint32_t off0 = pk0 & 0x7fffu;
+            const uint32_t off1 = pk1 & 0x7fffu;
+            const uint32_t ridx0 = t * max_reps_per_b + (pk0 >> 15u);
+            const uint32_t ridx1 = t * max_reps_per_b + (pk1 >> 15u);
+            auto chk2 = [&](uint32_t e, uint32_t sl_start) noexcept {
+                const uint32_t pos = e & 0x7fffu;
+                if (pos == off0) emit_hit(ridx0, sl_start + (e >> 16u));
+                else if (pos == off1) emit_hit(ridx1, sl_start + (e >> 16u));
+            };
+            for (uint32_t sl = 0u; sl < sd.num_slices; ++sl) {
+                const uint32_t sl_cap = sd.bkt_cap[sl];
+                const uint32_t sl_start = sd.start[sl];
+                const size_t sl_len_off = static_cast<size_t>(sl) * b_batch * num_blocks;
+                uint32_t blen = bkt_len[sl_len_off + static_cast<size_t>(t) * num_blocks + blk];
+                if (blen > sl_cap) blen = sl_cap;
+                const uint32_t *__restrict__ bptr =
+                    bkt_data + static_cast<size_t>(sd.bkt_off[sl]) +
+                    (static_cast<size_t>(t) * num_blocks + blk) * sl_cap;
+                const uint32_t blen4 = blen >> 2u;
+                const uint4 *__restrict__ bptr4 = reinterpret_cast<const uint4 *>(bptr);
+                for (uint32_t k = tid; k < blen4; k += kThreads) {
+                    const uint4 v = bptr4[k];
+                    const uint32_t px = v.x & 0x7fffu, py = v.y & 0x7fffu, pz = v.z & 0x7fffu, pw = v.w & 0x7fffu;
+                    if ((px == off0) | (px == off1) | (py == off0) | (py == off1) |
+                        (pz == off0) | (pz == off1) | (pw == off0) | (pw == off1)) {
+                        chk2(v.x, sl_start);
+                        chk2(v.y, sl_start);
+                        chk2(v.z, sl_start);
+                        chk2(v.w, sl_start);
+                    }
+                }
+                for (uint32_t k = (blen4 << 2u) + tid; k < blen; k += kThreads) {
+                    chk2(bptr[k], sl_start);
+                }
+            }
+        } else {
+            // General path (blk_n >= 3): 4 KB exact 32768-bit bitmap in `sieve_u32[0..1023]`
+            {
+                uint4 *bm4 = reinterpret_cast<uint4 *>(sieve_u32);
+                const uint4 z = make_uint4(0u, 0u, 0u, 0u);
+                for (uint32_t k = tid; k < 256u; k += kThreads) bm4[k] = z;
+            }
+            SBN4_GPU_SYNC();
+            const uint32_t capped_n = (blk_n < 7167u) ? blk_n : 7167u;
+            for (uint32_t j = tid; j < capped_n; j += kThreads) {
+                const uint32_t off = sieve_u32[1025u + j] & 0x7fffu;
+                atomicOr(&sieve_u32[off >> 5u], 1u << (off & 31u));
+            }
+            SBN4_GPU_SYNC();
+            auto chk_bm = [&](uint32_t e, uint32_t sl_start) noexcept {
+                const uint32_t pos = e & 0x7fffu;
+                if ((sieve_u32[pos >> 5u] & (1u << (pos & 31u))) != 0u) {
+                    for (uint32_t j = 0u; j < capped_n; ++j) {
+                        const uint32_t pk = sieve_u32[1025u + j];
+                        if ((pk & 0x7fffu) == pos) {
+                            emit_hit(t * max_reps_per_b + (pk >> 15u), sl_start + (e >> 16u));
+                            break;
+                        }
+                    }
+                }
+            };
+            for (uint32_t sl = 0u; sl < sd.num_slices; ++sl) {
+                const uint32_t sl_cap = sd.bkt_cap[sl];
+                const uint32_t sl_start = sd.start[sl];
+                const size_t sl_len_off = static_cast<size_t>(sl) * b_batch * num_blocks;
+                uint32_t blen = bkt_len[sl_len_off + static_cast<size_t>(t) * num_blocks + blk];
+                if (blen > sl_cap) blen = sl_cap;
+                const uint32_t *__restrict__ bptr =
+                    bkt_data + static_cast<size_t>(sd.bkt_off[sl]) +
+                    (static_cast<size_t>(t) * num_blocks + blk) * sl_cap;
+                const uint32_t blen4 = blen >> 2u;
+                const uint4 *__restrict__ bptr4 = reinterpret_cast<const uint4 *>(bptr);
+                for (uint32_t k = tid; k < blen4; k += kThreads) {
+                    const uint4 v = bptr4[k];
+                    chk_bm(v.x, sl_start);
+                    chk_bm(v.y, sl_start);
+                    chk_bm(v.z, sl_start);
+                    chk_bm(v.w, sl_start);
+                }
+                for (uint32_t k = (blen4 << 2u) + tid; k < blen; k += kThreads) {
+                    chk_bm(bptr[k], sl_start);
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// K4a_p16 (Zero-Gray-Code, Zero-b_ainv): Exact Hensel Resieve for [1 .. med_end_gpu)
+// Reuses L2-resident per-B roots `soln_p16` / `soln_p32` already computed by K0c!
+// Paired with K12_u32_idx + K3_fast<kThreads, true> (which covers [med_end_gpu .. fb_size)),
+// this completely eliminates K4b and shrinks K4 by >10x!
+// ============================================================================
+SBN4_GPU_GLOBAL void k4a_resieve_p16_kernel(
+    const uint32_t *__restrict__ fb_prime, const uint32_t *__restrict__ fb_pinv32,
+    const uint32_t *__restrict__ fb_qmax32, const uint32_t *__restrict__ soln_p16,
+    const uint2 *__restrict__ soln_p32, uint32_t med64k_end, uint32_t med_end, uint32_t med_stride,
+    uint32_t total_len, uint32_t max_reps_per_b, uint32_t max_hits_per_rep,
+    const uint32_t *__restrict__ rep_cnt, const uint32_t *__restrict__ rep_upos,
+    uint32_t *__restrict__ rep_hit_cnt, uint32_t *__restrict__ rep_hits) {
+    constexpr uint32_t kTile = 256u;
+    SBN4_GPU_SHARED uint32_t s_upos[kTile];
+
+    const uint32_t tid = threadIdx.x;
+    const uint32_t t = blockIdx.y;
+    uint32_t cnt = rep_cnt[t];
+    if (cnt == 0u) return;
+    if (cnt > max_reps_per_b) cnt = max_reps_per_b;
+
+    const uint32_t i = 1u + blockIdx.x * blockDim.x + tid;
+    bool active = (i < med_end);
+    uint32_t p = 1u, pinv32 = 1u, qmax32 = 0u, pr1 = 0u, pr2 = 0u;
+    if (active) {
+        uint32_t r1 = kDisabledRoot, r2 = kDisabledRoot;
+        if (i < med64k_end) {
+            const uint32_t pk = soln_p16[static_cast<size_t>(t) * med_stride + i];
+            if (pk != kDisabledRoot) {
+                r1 = pk & 0xffffu;
+                r2 = pk >> 16u;
+            }
+        } else if (soln_p32) {
+            const uint2 rr = soln_p32[static_cast<size_t>(t) * med_stride + (i - med64k_end)];
+            r1 = rr.x;
+            r2 = rr.y;
+        }
+        if (r1 == kDisabledRoot || (r1 >= total_len && r2 >= total_len)) {
+            active = false;
+        } else {
+            p = fb_prime[i];
+            pinv32 = fb_pinv32[i];
+            qmax32 = fb_qmax32[i];
+            pr1 = p - r1;
+            pr2 = p - r2;
+        }
+    }
+
+    for (uint32_t base = 0u; base < cnt; base += kTile) {
+        const uint32_t tile_n = (cnt - base < kTile) ? (cnt - base) : kTile;
+        const uint32_t rep_row = t * max_reps_per_b + base;
+        if (tid < tile_n) s_upos[tid] = rep_upos[rep_row + tid];
+        SBN4_GPU_SYNC();
+
+        if (active) {
+#pragma unroll 4
+            for (uint32_t k = 0u; k < tile_n; ++k) {
+                const uint32_t u = s_upos[k];
+                if (((u + pr1) * pinv32) <= qmax32 || ((u + pr2) * pinv32) <= qmax32) {
+                    const uint32_t ridx = rep_row + k;
+                    const uint32_t hslot = atomicAdd(&rep_hit_cnt[ridx], 1u);
+                    if (hslot < max_hits_per_rep) {
+                        rep_hits[static_cast<size_t>(ridx) * max_hits_per_rep + hslot] = i;
+                    }
+                }
+            }
+        }
+        if (base + kTile < cnt) SBN4_GPU_SYNC();
     }
 }
 
@@ -2320,8 +2829,11 @@ SBN4_GPU_GLOBAL void k6_tdiv_filter_fast_kernel(const uint32_t *__restrict__ fb_
         s_cnt = cnt;
         if (cnt > 0u) {
             if (blockIdx.y == 0u) atomicAdd(&out_hdr[3], cnt);
-            const uint32_t b_idx = (chunk_idx & 1u) ? (chunk_idx * b_batch + (b_batch - 1u - t))
-                                                    : (chunk_idx * b_batch + t);
+            const uint32_t sub = t / b_batch;
+            const uint32_t lt = t - sub * b_batch;
+            const uint32_t rc = chunk_idx + sub;
+            const uint32_t b_idx = (rc & 1u) ? (rc * b_batch + (b_batch - 1u - lt))
+                                             : (rc * b_batch + lt);
             s_b_idx = b_idx;
             s_is_q2 = ap->is_q2;
             s_a_cnt = ap->s;
@@ -2517,8 +3029,11 @@ SBN4_GPU_GLOBAL void k6_tdiv_filter_kernel(const uint32_t *__restrict__ fb_prime
         s_cnt = cnt;
         if (cnt > 0u) {
             atomicAdd(&out_hdr[3], cnt);
-            const uint32_t b_idx = (chunk_idx & 1u) ? (chunk_idx * b_batch + (b_batch - 1u - t))
-                                                    : (chunk_idx * b_batch + t);
+            const uint32_t sub = t / b_batch;
+            const uint32_t lt = t - sub * b_batch;
+            const uint32_t rc = chunk_idx + sub;
+            const uint32_t b_idx = (rc & 1u) ? (rc * b_batch + (b_batch - 1u - lt))
+                                             : (rc * b_batch + lt);
             s_b_idx = b_idx;
             s_a_inv64 = gpu_binvert64(ap->a_limbs[0]);
 
@@ -2877,15 +3392,60 @@ status launch_fused_bucket_u16_t(const siqs_gpu_fb_dev &fb, const siqs_gpu_slice
     return check_last_launch();
 }
 
+template <uint32_t B_LOG>
+status launch_fused_bucket_u32_idx_t(const siqs_gpu_fb_dev &fb, const siqs_gpu_slice_desc &sd, const uint32_t *d_soln1,
+                                     const uint32_t *d_soln2, const uint32_t *d_b_ainv, const siqs_gpu_chunk_dev &ck,
+                                     dim3 grid, dim3 block, native_stream_t stream) noexcept {
+#if SBN4_GPU_CUDA
+    constexpr uint32_t kCap16 = 320u;
+    constexpr uint32_t kCap24 = 320u;  // 24*320*4+288 = 31.0 KB -> 3 CTAs/SM with 100 KB MaxShared carveout!
+    constexpr uint32_t kCap48 = 160u;
+    static bool carveout_set = false;
+    if (!carveout_set) {
+        (void)cudaFuncSetAttribute(k12_fused_bucket_u32_idx_kernel<B_LOG, 16u, kCap16>,
+                                   cudaFuncAttributePreferredSharedMemoryCarveout, cudaSharedmemCarveoutMaxShared);
+        (void)cudaFuncSetAttribute(k12_fused_bucket_u32_idx_kernel<B_LOG, 24u, kCap24>,
+                                   cudaFuncAttributePreferredSharedMemoryCarveout, cudaSharedmemCarveoutMaxShared);
+        (void)cudaFuncSetAttribute(k12_fused_bucket_u32_idx_kernel<B_LOG, 48u, kCap48>,
+                                   cudaFuncAttributePreferredSharedMemoryCarveout, cudaSharedmemCarveoutMaxShared);
+        carveout_set = true;
+    }
+#else
+    constexpr uint32_t kCap16 = 192u;
+    constexpr uint32_t kCap24 = 128u;
+    constexpr uint32_t kCap48 = 64u;
+#endif
+    if (fb.num_blocks <= 16u) {
+        SBN4_GPU_LAUNCH_T3(k12_fused_bucket_u32_idx_kernel, B_LOG, 16u, kCap16, grid, block, 0, stream, fb.d_prime,
+                           fb.d_logp, d_soln1, d_soln2, d_b_ainv, sd, fb.fb_stride, fb.total_len, fb.num_blocks,
+                           ck.d_bkt_data, ck.d_bkt_len);
+    } else if (fb.num_blocks <= 24u) {
+        SBN4_GPU_LAUNCH_T3(k12_fused_bucket_u32_idx_kernel, B_LOG, 24u, kCap24, grid, block, 0, stream, fb.d_prime,
+                           fb.d_logp, d_soln1, d_soln2, d_b_ainv, sd, fb.fb_stride, fb.total_len, fb.num_blocks,
+                           ck.d_bkt_data, ck.d_bkt_len);
+    } else if (fb.num_blocks <= 48u) {
+        SBN4_GPU_LAUNCH_T3(k12_fused_bucket_u32_idx_kernel, B_LOG, 48u, kCap48, grid, block, 0, stream, fb.d_prime,
+                           fb.d_logp, d_soln1, d_soln2, d_b_ainv, sd, fb.fb_stride, fb.total_len, fb.num_blocks,
+                           ck.d_bkt_data, ck.d_bkt_len);
+    } else {
+        SBN4_GPU_LAUNCH_T(k12_direct_bucket_u32_idx_kernel<B_LOG>, grid, block, 0, stream, fb.d_prime, fb.d_logp,
+                          d_soln1, d_soln2, d_b_ainv, sd, fb.fb_stride, fb.total_len, fb.num_blocks, ck.d_bkt_data,
+                          ck.d_bkt_len);
+    }
+    return check_last_launch();
+}
+
 status op_fused_bucket(const siqs_gpu_fb_dev &fb, const uint32_t *d_soln1, const uint32_t *d_soln2,
                        const uint32_t *d_b_ainv, const siqs_gpu_chunk_dev &ck, gpu::stream_t st) noexcept {
     if (fb.med_end_gpu >= fb.fb_size) return ok_status();
     auto stream = to_native_stream(st);
-    if (fb.slices.num_slices > 0u && fb.slices.total_ctas > 0u && ck.d_bkt_data16) {
+    const bool use_u32_idx = (fb.slices.num_slices > 0u && fb.slices.total_ctas > 0u && fb.slices.mode == 2u && ck.d_bkt_data);
+    const bool use_u16 = (!use_u32_idx && fb.slices.num_slices > 0u && fb.slices.total_ctas > 0u && ck.d_bkt_data16);
+    if (use_u32_idx || use_u16) {
         siqs_gpu_slice_desc sd = fb.slices;
 #if SBN4_GPU_CUDA
         // blockDim=512 (16 warps): halves CTAs & global bkt_len atomics, 3 CTAs/SM = 100% Ada occupancy!
-        // mult=12 with min_t_per_wg=8 saturates all 128 SMs on Slice 0 (gy=8 on c100_0, gy=16 on c90_0/c95_0).
+        // mult=12 with min_t_per_wg=4 saturates all 128 SMs across c70..c100 (gy=8 on c100_0, gy=16 on c90/c95).
         constexpr uint32_t kBdim = 512u;
         uint32_t cta_acc = 0u;
         for (uint32_t s = 0u; s < sd.num_slices; ++s) {
@@ -2904,6 +3464,17 @@ status op_fused_bucket(const siqs_gpu_fb_dev &fb, const uint32_t *d_soln1, const
 #endif
         // Launch grid = (gy, gx) so all gy copies of Slice 0 launch FIRST at t=0!
         const dim3 grid(gy, gx);
+        if (use_u32_idx) {
+            switch (ck.b_batch_log) {
+                case 2u: return launch_fused_bucket_u32_idx_t<2u>(fb, sd, d_soln1, d_soln2, d_b_ainv, ck, grid, block, stream);
+                case 3u: return launch_fused_bucket_u32_idx_t<3u>(fb, sd, d_soln1, d_soln2, d_b_ainv, ck, grid, block, stream);
+                case 4u: return launch_fused_bucket_u32_idx_t<4u>(fb, sd, d_soln1, d_soln2, d_b_ainv, ck, grid, block, stream);
+                case 5u: return launch_fused_bucket_u32_idx_t<5u>(fb, sd, d_soln1, d_soln2, d_b_ainv, ck, grid, block, stream);
+                case 6u: return launch_fused_bucket_u32_idx_t<6u>(fb, sd, d_soln1, d_soln2, d_b_ainv, ck, grid, block, stream);
+                case 7u: return launch_fused_bucket_u32_idx_t<7u>(fb, sd, d_soln1, d_soln2, d_b_ainv, ck, grid, block, stream);
+                default: return status{code::unsupported, subject::domain};
+            }
+        }
         switch (ck.b_batch_log) {
             case 2u: return launch_fused_bucket_u16_t<2u>(fb, sd, d_soln1, d_soln2, d_b_ainv, ck, grid, block, stream);
             case 3u: return launch_fused_bucket_u16_t<3u>(fb, sd, d_soln1, d_soln2, d_b_ainv, ck, grid, block, stream);
@@ -3005,9 +3576,15 @@ template <uint32_t B_LOG>
 status launch_k0c_expand_t(const siqs_gpu_fb_dev &fb, const uint32_t *d_soln1, const uint32_t *d_soln2,
                            const uint32_t *d_b_ainv, const siqs_gpu_chunk_dev &ck, native_stream_t stream) noexcept {
     if (fb.med_end_gpu == 0u) return ok_status();
+#if SBN4_GPU_CUDA
+    const uint32_t gx = (fb.med_end_gpu + 127u) / 128u;
+    const uint32_t gy = (ck.b_batch >= 16u) ? 16u : ck.b_batch;
+    const dim3 block(128u);
+#else
     const uint32_t gx = (fb.med_end_gpu + 255u) / 256u;
     const uint32_t gy = (ck.b_batch >= 8u) ? 8u : ck.b_batch;
     const dim3 block(256u);
+#endif
     const dim3 grid(gx, gy);
     uint2 *soln_p32 = reinterpret_cast<uint2 *>(ck.d_soln_p32);
     SBN4_GPU_LAUNCH_T(k0c_expand_med_roots_kernel<B_LOG>, grid, block, 0, stream, fb.d_prime, d_soln1, d_soln2,
@@ -3030,10 +3607,13 @@ status launch_sieve_block_t(const siqs_gpu_fb_dev &fb, const uint32_t *d_soln1, 
 status op_sieve_block_32k(const siqs_gpu_fb_dev &fb, const uint32_t *d_soln1, const uint32_t *d_soln2,
                           const uint32_t *d_b_ainv, const siqs_gpu_chunk_dev &ck, gpu::stream_t st) noexcept {
 #if SBN4_GPU_CUDA
+    constexpr uint32_t kFastThreads = 512u;
     static bool carveout_configured = false;
     if (!carveout_configured) {
-        (void)cudaFuncSetAttribute(k3_sieve_block_fast_kernel, cudaFuncAttributePreferredSharedMemoryCarveout,
-                                   cudaSharedmemCarveoutMaxShared);
+        (void)cudaFuncSetAttribute(k3_sieve_block_fast_kernel<kFastThreads, false>,
+                                   cudaFuncAttributePreferredSharedMemoryCarveout, cudaSharedmemCarveoutMaxShared);
+        (void)cudaFuncSetAttribute(k3_sieve_block_fast_kernel<kFastThreads, true>,
+                                   cudaFuncAttributePreferredSharedMemoryCarveout, cudaSharedmemCarveoutMaxShared);
         (void)cudaFuncSetAttribute(k3_sieve_block_kernel<2u>, cudaFuncAttributePreferredSharedMemoryCarveout,
                                    cudaSharedmemCarveoutMaxShared);
         (void)cudaFuncSetAttribute(k3_sieve_block_kernel<3u>, cudaFuncAttributePreferredSharedMemoryCarveout,
@@ -3048,6 +3628,8 @@ status op_sieve_block_32k(const siqs_gpu_fb_dev &fb, const uint32_t *d_soln1, co
                                    cudaSharedmemCarveoutMaxShared);
         carveout_configured = true;
     }
+#else
+    constexpr uint32_t kFastThreads = 256u;
 #endif
     auto stream = to_native_stream(st);
     // Fast precomputed-root path (eliminates 20x redundant Gray-code + Barrett mod across all block CTAs!)
@@ -3063,19 +3645,28 @@ status op_sieve_block_32k(const siqs_gpu_fb_dev &fb, const uint32_t *d_soln1, co
             default: return status{code::unsupported, subject::domain};
         }
         if (!st0.ok()) return st0;
-#if SBN4_GPU_CUDA
-        const dim3 block(512u);  // 3 CTAs/SM x 512 = 1536 thr/SM = 48 warps/SM (100% Ada max occupancy!)
-#else
-        const dim3 block(256u);
-#endif
+        const dim3 block(kFastThreads);
         const dim3 grid(fb.num_blocks, ck.b_batch);
         const uint2 *soln_p32 = reinterpret_cast<const uint2 *>(ck.d_soln_p32);
-        SBN4_GPU_LAUNCH(k3_sieve_block_fast_kernel, grid, block, 0, stream, fb.d_plog16, fb.d_blk_rem16, fb.d_prime,
-                        fb.d_logp, fb.d_blk_rem32, fb.d_block_thresh, ck.d_soln_p16, soln_p32, fb.spv_end,
-                        fb.tier_a1_start, fb.tier_b_start, fb.tier_b1_start, fb.tier_c_start, fb.med64k_end,
-                        fb.med_end_gpu, fb.fb_size, fb.med_stride, fb.num_blocks, ck.b_batch, fb.slices,
-                        ck.d_bkt_data16, ck.d_bkt_data, ck.d_bkt_len, ck.bkt_cap, ck.max_reps_per_b, ck.d_rep_cnt,
-                        ck.d_rep_upos, ck.d_rep_hit_cnt);
+        const bool rescan_u32 =
+            (fb.slices.num_slices > 0u && fb.slices.mode == 2u && ck.d_bkt_data && ck.d_rep_hits != nullptr);
+        if (rescan_u32) {
+            SBN4_GPU_LAUNCH_T2(k3_sieve_block_fast_kernel, kFastThreads, true, grid, block, 0, stream, fb.d_plog16,
+                               fb.d_blk_rem16, fb.d_prime, fb.d_logp, fb.d_blk_rem32, fb.d_block_thresh, ck.d_soln_p16,
+                               soln_p32, fb.spv_end, fb.tier_a1_start, fb.tier_b_start, fb.tier_b1_start,
+                               fb.tier_c_start, fb.med64k_end, fb.med_end_gpu, fb.fb_size, fb.med_stride, fb.num_blocks,
+                               ck.b_batch, fb.slices, ck.d_bkt_data16, ck.d_bkt_data, ck.d_bkt_len, ck.bkt_cap,
+                               ck.max_reps_per_b, ck.max_hits_per_rep, ck.d_rep_cnt, ck.d_rep_upos, ck.d_rep_hit_cnt,
+                               ck.d_rep_hits);
+        } else {
+            SBN4_GPU_LAUNCH_T2(k3_sieve_block_fast_kernel, kFastThreads, false, grid, block, 0, stream, fb.d_plog16,
+                               fb.d_blk_rem16, fb.d_prime, fb.d_logp, fb.d_blk_rem32, fb.d_block_thresh, ck.d_soln_p16,
+                               soln_p32, fb.spv_end, fb.tier_a1_start, fb.tier_b_start, fb.tier_b1_start,
+                               fb.tier_c_start, fb.med64k_end, fb.med_end_gpu, fb.fb_size, fb.med_stride, fb.num_blocks,
+                               ck.b_batch, fb.slices, ck.d_bkt_data16, ck.d_bkt_data, ck.d_bkt_len, ck.bkt_cap,
+                               ck.max_reps_per_b, ck.max_hits_per_rep, ck.d_rep_cnt, ck.d_rep_upos, ck.d_rep_hit_cnt,
+                               ck.d_rep_hits);
+        }
         return check_last_launch();
     }
 
@@ -3132,6 +3723,24 @@ status op_resieve_survivors(const siqs_gpu_fb_dev &fb, const uint32_t *d_soln1, 
                             const uint32_t *d_b_ainv, const siqs_gpu_chunk_dev &ck, gpu::stream_t st) noexcept {
     if (fb.fb_size <= 1u) return ok_status();
     auto stream = to_native_stream(st);
+    // When large primes [med_end_gpu .. fb_size) were already rescanned inside K3 (slices.mode == 2)
+    // or all primes fit inside [0 .. med_end_gpu), run ONLY zero-Gray-code K4a_p16 over [1 .. med_end_gpu)!
+    const bool use_k4a_p16 =
+        ck.d_soln_p16 && fb.med_stride > 0u &&
+        ((fb.slices.mode == 2u && fb.slices.num_slices > 0u && ck.d_bkt_data) || (fb.med_end_gpu >= fb.fb_size));
+    if (use_k4a_p16) {
+        const uint32_t med_end = (fb.med_end_gpu < fb.fb_size) ? fb.med_end_gpu : fb.fb_size;
+        if (med_end <= 1u) return ok_status();
+        const uint32_t n_med = med_end - 1u;
+        const dim3 block(256u);
+        const dim3 grid((n_med + 255u) / 256u, ck.b_batch);
+        const uint2 *soln_p32 = reinterpret_cast<const uint2 *>(ck.d_soln_p32);
+        SBN4_GPU_LAUNCH(k4a_resieve_p16_kernel, grid, block, 0, stream, fb.d_prime, fb.d_pinv32, fb.d_qmax32,
+                        ck.d_soln_p16, soln_p32, fb.med64k_end, med_end, fb.med_stride, fb.total_len,
+                        ck.max_reps_per_b, ck.max_hits_per_rep, ck.d_rep_cnt, ck.d_rep_upos, ck.d_rep_hit_cnt,
+                        ck.d_rep_hits);
+        return check_last_launch();
+    }
     switch (ck.b_batch_log) {
         case 2u: return launch_resieve_pair<2u>(fb, d_soln1, d_soln2, d_b_ainv, ck, stream);
         case 3u: return launch_resieve_pair<3u>(fb, d_soln1, d_soln2, d_b_ainv, ck, stream);
@@ -3147,19 +3756,20 @@ status op_tdiv_filter(const siqs_gpu_fb_dev &fb, const siqs_gpu_a_poly_desc *d_a
                       const siqs_gpu_apoly_out &out, uint32_t kn_n, gpu::stream_t st) noexcept {
     if (!fb.d_n || !out.d_hdr) return ok_status();
     auto stream = to_native_stream(st);
+    const uint32_t chunk_b = out.chunk_b_batch ? out.chunk_b_batch : ck.b_batch;
     if (kn_n <= 6u) {
         const uint32_t gy = (ck.b_batch < ck.multiprocessors) ? 2u : 1u;
         const dim3 block(64u);
         const dim3 grid(ck.b_batch, gy);
         SBN4_GPU_LAUNCH(k6_tdiv_filter_fast_kernel, grid, block, 0, stream, fb.d_prime, fb.d_pinv32, fb.sieve_half,
-                        d_ap, fb.d_n, out.a_id, out.chunk_idx, ck.b_batch, ck.max_reps_per_b, ck.max_hits_per_rep,
+                        d_ap, fb.d_n, out.a_id, out.chunk_idx, chunk_b, ck.max_reps_per_b, ck.max_hits_per_rep,
                         ck.d_rep_cnt, ck.d_rep_upos, ck.d_rep_hit_cnt, ck.d_rep_hits, out.rel_cap, out.fac_cap,
                         out.d_hdr, out.d_rels, out.d_facs);
     } else {
         const dim3 block(64u);
         const dim3 grid(ck.b_batch);
         SBN4_GPU_LAUNCH_T(k6_tdiv_filter_kernel<18u>, grid, block, 0, stream, fb.d_prime, fb.d_pinv32, fb.sieve_half,
-                          d_ap, fb.d_n, out.a_id, out.chunk_idx, ck.b_batch, ck.max_reps_per_b, ck.max_hits_per_rep,
+                          d_ap, fb.d_n, out.a_id, out.chunk_idx, chunk_b, ck.max_reps_per_b, ck.max_hits_per_rep,
                           ck.d_rep_cnt, ck.d_rep_upos, ck.d_rep_hit_cnt, ck.d_rep_hits, out.rel_cap, out.fac_cap,
                           out.d_hdr, out.d_rels, out.d_facs);
     }
