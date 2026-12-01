@@ -9,9 +9,10 @@ import os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ISA_DIRS = {'x86_64', 'avx512', 'avx2'}
+GPU_ISA_DIRS = {'prim', 'arch'}
 
 # layer ranks (an include must not go to a higher rank); gen/ is data, included by its users
-RANK = {'common': 0, 'cpu': 1, 'team': 1, 'core': 2, 'nt': 3, 'plan': 4, 'poly': 5, 'region': 5, 'factor': 6, 'api': 7, 'series': 8, 'ball': 9, 'partitions': 9, 'special': 9, 'cxx': 10}
+RANK = {'common': 0, 'cpu': 1, 'team': 1, 'gpu': 1, 'core': 2, 'nt': 3, 'plan': 4, 'poly': 5, 'region': 5, 'factor': 6, 'api': 7, 'series': 8, 'ball': 9, 'partitions': 9, 'special': 9, 'cxx': 10}
 ALLOWED_UP = {}   # (from, to) pairs the layout allows above the ranks: none
 
 ARCH = [
@@ -37,6 +38,7 @@ ALLOWED_SYS_HEADERS = {
     'time.h', 'type_traits', 'unistd.h', 'utility', 'x86intrin.h',
 }
 ALLOWED_CXX_HEADERS = ALLOWED_SYS_HEADERS | {'compare', 'mimalloc.h', 'string', 'string_view'}
+ALLOWED_GPU_HEADERS = ALLOWED_SYS_HEADERS | {'hip/hip_runtime.h', 'cuda_runtime.h', 'cuda.h'}
 COMMENT = re.compile(r'//[^\n]*|/\*.*?\*/', re.S)
 # contract 02 "一套状态码": the public layers' headers return one status type (sbn4::status, common/status.hpp) and declare
 # no other
@@ -65,9 +67,12 @@ def check():
             p = os.path.join(root, f)
             rel = os.path.relpath(p, ROOT)
             parts = rel.split('/')
+            in_gpu = 'gpu' in parts[:-1]
             in_isa = next((d for d in parts[:-1] if d in ISA_DIRS), None)
-            asm = f.endswith(('.s', '.S'))
-            if not f.endswith(('.s', '.S', '.cpp', '.hpp', '.h', '.inc', '.c')):
+            if in_isa is None and in_gpu:
+                in_isa = next((d for d in parts[:-1] if d in GPU_ISA_DIRS), None)
+            asm = f.endswith(('.s', '.S', '.ptx'))
+            if not f.endswith(('.s', '.S', '.ptx', '.cpp', '.hpp', '.h', '.inc', '.c')):
                 continue
             raw = open(p, errors='replace').read()
             s = strip_comments(raw, asm)
@@ -100,10 +105,10 @@ def check():
                         out.append((rel, f'include upwards ({me} -> {to}): {inc}'))
                     if me != 'cxx' and ('mimalloc' in inc or inc.startswith('third_party/') or '/third_party/' in inc):
                         out.append((rel, f'disallowed quoted third_party/mimalloc include in non-cxx src/: "{inc}"'))
-                allowed = ALLOWED_CXX_HEADERS if me == 'cxx' else ALLOWED_SYS_HEADERS
+                allowed = ALLOWED_CXX_HEADERS if me == 'cxx' else (ALLOWED_GPU_HEADERS if in_gpu else ALLOWED_SYS_HEADERS)
                 for hdr in SYS_INCLUDE.findall(s):
                     if hdr not in allowed:
-                        scope = 'cxx/' if me == 'cxx' else 'non-cxx src/'
+                        scope = 'cxx/' if me == 'cxx' else ('gpu/' if in_gpu else 'non-cxx src/')
                         out.append((rel, f'disallowed system header in {scope}: <{hdr}>'))
     # the build table's isa matches each file's directory
     import json

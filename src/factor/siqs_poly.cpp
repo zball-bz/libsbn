@@ -646,7 +646,7 @@ status build_factor_base(siqs_shared &sh, frame &persist, const exec &e, uint32_
     return ok_status();
 }
 
-bool init_a_poly(const siqs_shared &sh, uint32_t seq, a_poly_rec &ap, siqs_worker_buf &wb) noexcept {
+bool init_a_poly_params(const siqs_shared &sh, uint32_t seq, a_poly_rec &ap, sint &b0_out) noexcept {
     const factor_base &fb = sh.fb;
     const uint32_t s = sh.cfg.a_factors;
     const uint32_t ilo = sh.cfg.a_fb_lo;
@@ -747,8 +747,7 @@ bool init_a_poly(const siqs_shared &sh, uint32_t seq, a_poly_rec &ap, siqs_worke
     for (uint32_t v = 0; v < s; ++v) ap.fb_idx[v] = chosen[v];
 
     // Compute B_0 .. B_{s-1}
-    sint b0;
-    b0.zero();
+    b0_out.zero();
     for (uint32_t v = 0; v < s; ++v) {
         const uint32_t idx = chosen[v];
         const uint32_t qv = fb.prime[idx];
@@ -763,12 +762,21 @@ bool init_a_poly(const siqs_shared &sh, uint32_t seq, a_poly_rec &ap, siqs_worke
         core::limb bv[kMaxLimbs];
         size_t bvn = umul_u64(bv, av, avn, gamma);
         ap.B[v].set_limbs(bv, bvn, false);
-        sadd(b0, b0, ap.B[v]);
+        sadd(b0_out, b0_out, ap.B[v]);
     }
-    if (ap.is_q2 && ((b0.n == 0) || ((b0.d[0] & 1u) == 0u))) {
-        sadd(b0, b0, ap.a);
+    if (ap.is_q2 && ((b0_out.n == 0) || ((b0_out.d[0] & 1u) == 0u))) {
+        sadd(b0_out, b0_out, ap.a);
         ap.b0_plus_a = 1u;
     }
+    return true;
+}
+
+bool init_a_poly(const siqs_shared &sh, uint32_t seq, a_poly_rec &ap, siqs_worker_buf &wb) noexcept {
+    sint b0;
+    if (!init_a_poly_params(sh, seq, ap, b0)) return false;
+
+    const factor_base &fb = sh.fb;
+    const uint32_t s = ap.s;
 
     // Mark A-factor primes in worker buffer & prepare per-A-poly qmax16_eff for AVX-512 Hensel resieve
     const uint32_t fb_n = fb.size;
@@ -776,7 +784,7 @@ bool init_a_poly(const siqs_shared &sh, uint32_t seq, a_poly_rec &ap, siqs_worke
     std::memset(wb.is_a_fac, 0, fb_pad);
     std::memcpy(wb.qmax16_eff, fb.qmax16, fb.med_pad * sizeof(uint16_t));
     for (uint32_t v = 0; v < s; ++v) {
-        const uint32_t idx = chosen[v];
+        const uint32_t idx = ap.fb_idx[v];
         wb.is_a_fac[idx] = 1u;
         if (idx < sh.cfg.med_end) wb.qmax16_eff[idx] = 0u;
     }

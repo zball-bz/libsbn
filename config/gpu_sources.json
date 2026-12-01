@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "note": "Optional dual-backend GPU module (ROCm HIP / NVIDIA CUDA). Completely isolated from pure-CPU libsbn4.a.",
+  "gpu_sources": [
+    {
+      "path": "src/gpu/runtime.gpu.cpp",
+      "kind": "gpu",
+      "note": "Dual-backend HIP/CUDA runtime & Level-2 external Code Object loader."
+    },
+    {
+      "path": "src/factor/gpu/kernels/siqs_generic.gpu.cpp",
+      "kind": "gpu",
+      "note": "Single-source SIQS (K0..K4) and GF(2)^64 CSR SpMV kernels with Level-1 prims and Level-2 dispatch hooks."
+    },
+    {
+      "path": "src/factor/gpu/siqs_gpu_driver.cpp",
+      "kind": "host",
+      "note": "Pure C++ host heterogeneous GPU+CPU SIQS driver (double-buffered GPU sieve + CPU 64-way IFMA cofact)."
+    }
+  ],
+  "gates": [
+    {
+      "name": "siqs_gpu_gate",
+      "path": "tests/gate/siqs_gpu_gate.cpp",
+      "timeout_s": 30
+    }
+  ]
+}

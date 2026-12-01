@@ -8,10 +8,11 @@
     "src/common/*",
     "src/cpu/*",
     "src/team/*",
+    "src/gpu/*",
     "src/region/*",
     "src/gen/entries.hpp"
    ],
-   "implementations": "Not a function family: status, frame, checks and plan shapes (common), the CPU check, the team runtime, the memory region, and the entry specification generated from spec/entries.json."
+   "implementations": "Not a function family: status, frame, checks and plan shapes (common), the CPU check, the team runtime, the optional dual-backend GPU runtime/primitives/code-object loader (gpu), the memory region, and the entry specification generated from spec/entries.json."
   },
   {
    "name": "linear word kernels",

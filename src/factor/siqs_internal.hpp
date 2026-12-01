@@ -230,6 +230,7 @@ void reconstruct_b(const a_poly_rec &ap, uint32_t b_idx, sint &b_out) noexcept;
 resolved_config choose_siqs_config(const core::limb *n, size_t nm, const siqs_params &params) noexcept;
 uint32_t choose_multiplier(const core::limb *n, size_t nm, uint32_t &direct_factor) noexcept;
 status build_factor_base(siqs_shared &sh, frame &persist, const exec &e, uint32_t &direct_factor) noexcept;
+bool init_a_poly_params(const siqs_shared &sh, uint32_t seq, a_poly_rec &ap, sint &b0_out) noexcept;
 bool init_a_poly(const siqs_shared &sh, uint32_t seq, a_poly_rec &ap, siqs_worker_buf &wb) noexcept;
 
 // --- Sieving & Trial Division (siqs_sieve.cpp) ---
