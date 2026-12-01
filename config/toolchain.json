@@ -9,7 +9,7 @@
     "version_pin": "21.1.8"
   },
   "common_flags": ["-O2", "-g", "-Wall", "-Wextra", "-Werror", "-Isrc", "-ffunction-sections"],
-  "common_flags_note": "-ffunction-sections: one section per function, the same code; lets bench/ab/ab.py link every timed process with its own shuffled layout (lld --shuffle-sections), and lets users drop unused functions with --gc-sections.",
+  "common_flags_note": "-O2 default; individual hot template/kernel TUs may opt into -O3 via extra_flags in config/sources.json when verified by bh and gates. -ffunction-sections lets bench/ab/ab.py shuffle layouts and users apply --gc-sections.",
   "cxx_flags": ["-std=c++20", "-fno-exceptions", "-fno-rtti"],
   "groups": {
     "native": {
@@ -31,7 +31,7 @@
     }
   },
   "locks": {
-    "note": "Compiles must never overlap bh timing, which holds both v3 locks (L52 first, then LM).",
+    "note": "Host benchmark mutual-exclusion locks matching ~/.config/bh/host.json (skipped automatically if parent dirs do not exist on another host).",
     "order": ["/home/dev/bigint/libsbn_v3-u52/build/benchmark.lock",
               "/home/dev/bigint/libsbn_v3/build/benchmark.lock"]
   },

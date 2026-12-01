@@ -5,14 +5,16 @@
   python3 -B tools/build.py lib   [--variant native|checked|asan|tsan|pic|qtime]
   python3 -B tools/build.py check [--variant ...] [--only NAME ...]
   python3 -B tools/build.py extended [--variant ...] [--only NAME ...]
+  python3 -B tools/build.py audit [--update]
 
-It takes the two v3 benchmark locks (L52, then LM) so a compile never overlaps bh
-timing, pins itself to the build CPUs, checks the toolchain pin, compiles with a
-dependency cache, archives build/<variant>/libsbn4.a, checks that the core, planned
-and common objects carry no thread-local relocations (contract 01), and for `check`
-builds and runs the gates, each within its time budget (config/tests.json, 5 s); for
-`extended` the extended layer (config/extended.json: the contracts' 扩展层, owner
-2026-11-07: at most 60 s a test and 10 min in all, run by hand, never during timing).
+It takes the host benchmark locks (matching ~/.config/bh/host.json) so a compile
+never overlaps bh timing, pins itself to the build CPUs, checks the toolchain pin,
+compiles with a dependency cache, archives build/<variant>/libsbn4.a, checks that
+the core, planned and common objects carry no thread-local relocations (contract 01),
+and for `check` builds and runs the gates, each within its time budget
+(config/tests.json, 5 s); for `extended` the extended layer (config/extended.json:
+at most 60 s a test and 10 min in all, run by hand, never during timing); for `audit`
+checks (or with `--update` regenerates) the audit documents in config/sources.json.
 """
 import argparse
 import concurrent.futures
@@ -50,6 +52,8 @@ def sha256(path):
 def take_locks(paths, timeout):
     held = []
     for p in paths:
+        if not Path(p).parent.is_dir():
+            continue
         f = open(p, 'a')
         start = time.monotonic()
         try:
@@ -321,17 +325,32 @@ def ndjson(b, archive, out, only=None):
             print(f'layouts {exe}.L1 .. .L{d["layouts"]}')
 
 
+def run_audits(update=False):
+    manifest = json.loads((ROOT / 'config/sources.json').read_text())
+    if subprocess.run([sys.executable, '-B', 'tools/check_layout.py', '--strict'], cwd=ROOT).returncode:
+        raise SystemExit('audit failed: tools/check_layout.py --strict')
+    for tool in manifest.get('audits', []):
+        cmd = [sys.executable, '-B', tool] + ([] if update else ['--check'])
+        if subprocess.run(cmd, cwd=ROOT).returncode:
+            raise SystemExit(f'audit failed: {tool}')
+    print('audit: ok')
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('target', choices=['lib', 'check', 'extended', 'bench', 'ndjson'])
+    ap.add_argument('target', choices=['lib', 'check', 'extended', 'bench', 'ndjson', 'audit'])
     ap.add_argument('--out', help='ndjson: directory for the timers')
     ap.add_argument('--variant', choices=sorted(VARIANTS), default='native')
     ap.add_argument('--only', action='append')
     ap.add_argument('--lock-timeout', type=float, default=900)
     ap.add_argument('--build-only', action='store_true', help='check: build the gates without running them')
+    ap.add_argument('--update', action='store_true', help='audit: regenerate audit documents instead of --check')
     ap.add_argument('--locks-held', action='store_true',
                     help='the caller (bh try) already holds both benchmark locks, in order')
     args = ap.parse_args()
+    if args.target == 'audit':
+        run_audits(update=args.update)
+        return 0
     cfg = json.loads((ROOT / 'config/toolchain.json').read_text())
     held = [] if args.locks_held else take_locks(cfg['locks']['order'], args.lock_timeout)
     os.sched_setaffinity(0, set(cfg['build_cpus']))

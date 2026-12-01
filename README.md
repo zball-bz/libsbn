@@ -48,10 +48,8 @@ python3 -B tools/build.py lib --variant native
 python3 -B tools/build.py check --variant native
 python3 -B tools/build.py check --variant checked
 
-# 静态分层、无堆/头文件白名单与审计表校验
-python3 -B tools/check_layout.py --strict
-python3 -B tools/abort_points.py --check
-python3 -B tools/implementations.py --check
+# 静态分层、无堆/头文件白名单与按需审计表校验
+python3 -B tools/build.py audit
 ```
 
 ### 运行示例（独立多常数 / π 基准程序）
@@ -76,9 +74,10 @@ clang++ -O2 -std=c++20 -fno-exceptions -fno-rtti -Isrc \
 
 ## 文档索引
 
+- [AGENTS.md](AGENTS.md)：仓库权威工程规范、构建/门禁/审计与 `bh` 测速纪律
+- [docs/README.md](docs/README.md)：文档总索引（区分现行规范与历史归档）
 - [docs/roadmap.md](docs/roadmap.md)：各阶段进展与后续路线图
 - [docs/contracts/README.md](docs/contracts/README.md)：核心契约（01–08）
-- [docs/working-notes.md](docs/working-notes.md)：整库设计决策与约束记录
 - [CHANGELOG.md](CHANGELOG.md)：版本变更日志
 - [bench/runs/2026-11-24_milestone/README.md](bench/runs/2026-11-24_milestone/README.md)：里程碑基准跑分记录
 

@@ -23,9 +23,8 @@
 | 07 | 配方、执行器与作业 API | 未开始 |
 | 08 | 公开接口（C++ 的 Integer、Ball 与作业；C ABI） | 草稿 v5（2026-11-06），见 08-interface.md：条款全部定下（v5：值不放值栈、一层赋值代理）（数学错误只返回 status、运算符除数为零或全精确操作数的不精确运算 abort、mimalloc 放进 third_party、C ABI 推迟、CBall 阶段 3、运算符精度取较小者），等 C++ 类型的试点验证 |
 
-01 到 05 定完后，做试点切片：Integer 乘法从头到尾跑通，在 bh 上对比 v3。验证通过才算定稿。试点计划见 `../pilot.md`（主人已同意）。第 1–6 步已完成（单线程），结果见同一文件的"结果"一节。
+## 执行与演进说明
 
-流程：
-1. Claude 起草，把要主人决定的点列成选项，并写明倾向。
-2. 主人拍板，结论记入 `../working-notes.md`。
-3. 难度最大的几份可以请 Codex 独立出一稿对照。
+- 契约 01–04 的核心工程不变量（零堆分配、零 TLS、显式 `frame`、统一 `sbn4::status`、ISA 目录隔离、数值误差界）是强约束，由构建与门禁自动守卫。
+- 契约 05 的计划结构上界与无 padding 检查适用于显式注册 `SBN4_PLAN_SHAPE` 的运算计划；新增规划模块优先采用**单源布局 / dry-run 报价**（避免脆弱的手写镜像报价），并允许按实测在 `bh` 上验证阈值。
+- 审计文档（`docs/audit/abort-points.md`、`docs/audit/implementations.md`）由 `python3 -B tools/build.py audit` 按需校验/更新，不再阻断日常增量编译。

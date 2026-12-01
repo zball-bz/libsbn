@@ -70,6 +70,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--check', action='store_true')
     args = ap.parse_args()
+    if not V3.is_dir() or not GMP.is_dir():
+        sys.exit(f'provenance donor trees not present ({V3}, {GMP}); skipping/cannot verify upstream GMP import')
     record = []
     stale = []
     for v3_name, donor_rel in IMPORTS:
