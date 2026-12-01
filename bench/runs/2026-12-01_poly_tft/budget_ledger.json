@@ -1,0 +1,79 @@
+{
+ "poly_eval_512-v4-1201poly3": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_eval_512-v4-1201poly3",
+    "spent_s": 4.79,
+    "t": 1796053023.3130887
+   }
+  ],
+  "total_s": 120.0
+ },
+ "poly_eval_precomp_512-v4-1201poly3": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_eval_precomp_512-v4-1201poly3",
+    "spent_s": 4.14,
+    "t": 1796053053.647674
+   }
+  ],
+  "total_s": 120.0
+ },
+ "poly_mul_1024-v4-1201poly3": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_mul_1024-v4-1201poly3",
+    "spent_s": 3.38,
+    "t": 1796052985.8607516
+   }
+  ],
+  "total_s": 90.0
+ },
+ "poly_mul_256-v4-1201poly3": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_mul_256-v4-1201poly3",
+    "spent_s": 2.99,
+    "t": 1796052947.7882113
+   }
+  ],
+  "total_s": 60.0
+ },
+ "poly_mul_512-v4-1201poly3": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_mul_512-v4-1201poly3",
+    "spent_s": 3.61,
+    "t": 1796052966.560968
+   }
+  ],
+  "total_s": 90.0
+ },
+ "poly_mul_64-v4-1201poly3": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_mul_64-v4-1201poly3",
+    "spent_s": 2.97,
+    "t": 1796052928.908135
+   }
+  ],
+  "total_s": 60.0
+ },
+ "poly_roots_512-v4-1201poly3": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_roots_512-v4-1201poly3",
+    "spent_s": 3.0,
+    "t": 1796053004.7779028
+   }
+  ],
+  "total_s": 90.0
+ }
+}

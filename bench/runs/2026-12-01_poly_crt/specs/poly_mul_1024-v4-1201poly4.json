@@ -1,0 +1,74 @@
+{
+  "name": "poly_mul_1024-v4-1201poly4",
+  "operations": [
+    "poly_mul_1024"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_poly_v4",
+  "impls": {
+    "v4.poly_mul_1024": {
+      "lib": "libsbn",
+      "ver": "v4-1201poly4",
+      "code": "fc792a5e80e93169",
+      "desc": "libsbn v4 poly (1201poly4): poly_mul_1024 with vectorized 1-digit Montgomery Explicit-CRT + 64-coeff tiled 4-prime power-table Multi-Mod + 8x8 transpose + 128B stride stagger + refitted 2D dispatch",
+      "arena": false,
+      "model": [
+        [
+          4,
+          2.2e-06
+        ],
+        [
+          16,
+          9.1e-06
+        ],
+        [
+          64,
+          2.6e-05
+        ],
+        [
+          256,
+          0.00011
+        ],
+        [
+          1024,
+          0.00048
+        ]
+      ],
+      "min": 4,
+      "max": 1024
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh",
+      "protocol": "fresh_operation",
+      "workers": 1,
+      "cpuset": "w1",
+      "impls": [
+        "v4.poly_mul_1024"
+      ]
+    }
+  ],
+  "grid": {
+    "min": 4,
+    "max": 1024,
+    "octave_steps": 8
+  },
+  "inputs": 4,
+  "target_ns": 1000000,
+  "warm_ns": 1000000,
+  "large_s": 0.01,
+  "proc_s": 18,
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261130,
+  "budget_s": 90,
+  "method_key": "poly_mul_1024-v4-1201poly3",
+  "method_budget_s": 90,
+  "tags": [
+    "v4-poly",
+    "v4-poly-tft"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8
+}

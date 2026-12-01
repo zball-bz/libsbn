@@ -1,0 +1,73 @@
+{
+  "name": "poly_inv_512-flint",
+  "operations": [
+    "poly_inv_512"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_poly_v4",
+  "impls": {
+    "flint.poly_inv_512": {
+      "lib": "flint",
+      "ver": "3.7.0-dev-gmpzen3",
+      "code": "flint-3.7.0-dev-657a283-gmpzen3",
+      "desc": "FLINT 3.7.0-dev (GMP 6.3.0 zen3): fmpz_mod_poly_inv_series over 512-bit odd N",
+      "arena": false,
+      "model": [
+        [
+          4,
+          2.8e-07
+        ],
+        [
+          16,
+          4e-06
+        ],
+        [
+          64,
+          5.8e-05
+        ],
+        [
+          256,
+          0.00031
+        ],
+        [
+          1024,
+          0.00145
+        ]
+      ],
+      "min": 4,
+      "max": 1024
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh",
+      "protocol": "fresh_operation",
+      "workers": 1,
+      "cpuset": "w1",
+      "impls": [
+        "flint.poly_inv_512"
+      ]
+    }
+  ],
+  "grid": {
+    "min": 4,
+    "max": 1024,
+    "octave_steps": 8
+  },
+  "inputs": 4,
+  "target_ns": 1000000,
+  "warm_ns": 1000000,
+  "large_s": 0.01,
+  "proc_s": 18,
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261130,
+  "budget_s": 90,
+  "method_key": "poly_inv_512-flint",
+  "method_budget_s": 90,
+  "tags": [
+    "v4-poly"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8
+}

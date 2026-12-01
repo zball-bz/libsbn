@@ -1152,6 +1152,28 @@
    "support": [
     "allocation_watch"
    ]
+  },
+  {
+   "name": "poly_gate",
+   "sources": [
+    {
+     "path": "tests/gate/poly_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
+  },
+  {
+   "name": "ecm_factor_gate",
+   "sources": [
+    {
+     "path": "tests/gate/ecm_factor_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
   }
  ]
 }

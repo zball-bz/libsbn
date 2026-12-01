@@ -1,0 +1,200 @@
+{
+ "poly_eval_512-flint": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_eval_512-flint",
+    "spent_s": 9.9,
+    "t": 1796044554.7477243
+   }
+  ],
+  "total_s": 120.0
+ },
+ "poly_eval_512-v4-1130poly": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_eval_512-v4-1130poly",
+    "spent_s": 5.61,
+    "t": 1796044580.1914475
+   }
+  ],
+  "total_s": 120.0
+ },
+ "poly_eval_precomp_512-flint": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_eval_precomp_512-flint",
+    "spent_s": 9.16,
+    "t": 1796044601.3391593
+   }
+  ],
+  "total_s": 120.0
+ },
+ "poly_eval_precomp_512-v4-1130poly": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_eval_precomp_512-v4-1130poly",
+    "spent_s": 4.68,
+    "t": 1796044626.0294206
+   }
+  ],
+  "total_s": 120.0
+ },
+ "poly_inv_512-flint": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_inv_512-flint",
+    "spent_s": 3.54,
+    "t": 1796044478.3701324
+   }
+  ],
+  "total_s": 90.0
+ },
+ "poly_inv_512-v4-1130poly": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_inv_512-v4-1130poly",
+    "spent_s": 2.78,
+    "t": 1796044497.437978
+   }
+  ],
+  "total_s": 90.0
+ },
+ "poly_mul_1024-flint": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_mul_1024-flint",
+    "spent_s": 4.32,
+    "t": 1796044400.9185028
+   }
+  ],
+  "total_s": 90.0
+ },
+ "poly_mul_1024-v4-1130poly": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_mul_1024-v4-1130poly",
+    "spent_s": 3.37,
+    "t": 1796044420.7697551
+   }
+  ],
+  "total_s": 90.0
+ },
+ "poly_mul_2048-flint": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_mul_2048-flint",
+    "spent_s": 4.18,
+    "t": 1796044439.684409
+   }
+  ],
+  "total_s": 90.0
+ },
+ "poly_mul_2048-v4-1130poly": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_mul_2048-v4-1130poly",
+    "spent_s": 3.37,
+    "t": 1796044459.4712222
+   }
+  ],
+  "total_s": 90.0
+ },
+ "poly_mul_256-flint": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_mul_256-flint",
+    "spent_s": 3.42,
+    "t": 1796044324.3338468
+   }
+  ],
+  "total_s": 60.0
+ },
+ "poly_mul_256-v4-1130poly": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_mul_256-v4-1130poly",
+    "spent_s": 3.0,
+    "t": 1796044343.428417
+   }
+  ],
+  "total_s": 60.0
+ },
+ "poly_mul_512-flint": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_mul_512-flint",
+    "spent_s": 4.42,
+    "t": 1796044361.9654121
+   }
+  ],
+  "total_s": 90.0
+ },
+ "poly_mul_512-v4-1130poly": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_mul_512-v4-1130poly",
+    "spent_s": 3.46,
+    "t": 1796044381.926044
+   }
+  ],
+  "total_s": 90.0
+ },
+ "poly_mul_64-flint": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_mul_64-flint",
+    "spent_s": 3.0,
+    "t": 1796044263.724607
+   }
+  ],
+  "total_s": 60.0
+ },
+ "poly_mul_64-v4-1130poly": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_mul_64-v4-1130poly",
+    "spent_s": 2.97,
+    "t": 1796044282.2485232
+   }
+  ],
+  "total_s": 60.0
+ },
+ "poly_roots_512-flint": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_roots_512-flint",
+    "spent_s": 4.46,
+    "t": 1796044515.750859
+   }
+  ],
+  "total_s": 90.0
+ },
+ "poly_roots_512-v4-1130poly": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "poly_roots_512-v4-1130poly",
+    "spent_s": 3.38,
+    "t": 1796044535.7588198
+   }
+  ],
+  "total_s": 90.0
+ }
+}

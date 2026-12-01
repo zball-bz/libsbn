@@ -1,0 +1,77 @@
+{
+  "name": "poly_mul_64-v4-1130poly",
+  "operations": [
+    "poly_mul_64"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_poly_v4",
+  "impls": {
+    "v4.poly_mul_64": {
+      "lib": "libsbn",
+      "ver": "v4-1130poly",
+      "code": "2f8666a873673209",
+      "desc": "libsbn v4 poly (1130poly): sbn4::poly_mul over 64-bit odd N (delayed-REDC word64 -> 3-prime AVX-512 IFMA p48 CRT-NTT/TFT)",
+      "arena": false,
+      "model": [
+        [
+          4,
+          4e-08
+        ],
+        [
+          16,
+          4e-07
+        ],
+        [
+          64,
+          1e-06
+        ],
+        [
+          256,
+          4.5e-06
+        ],
+        [
+          1024,
+          1.9e-05
+        ],
+        [
+          4096,
+          8.2e-05
+        ]
+      ],
+      "min": 4,
+      "max": 4096
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh",
+      "protocol": "fresh_operation",
+      "workers": 1,
+      "cpuset": "w1",
+      "impls": [
+        "v4.poly_mul_64"
+      ]
+    }
+  ],
+  "grid": {
+    "min": 4,
+    "max": 4096,
+    "octave_steps": 8
+  },
+  "inputs": 4,
+  "target_ns": 1000000,
+  "warm_ns": 1000000,
+  "large_s": 0.01,
+  "proc_s": 18,
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261130,
+  "budget_s": 60,
+  "method_key": "poly_mul_64-v4-1130poly",
+  "method_budget_s": 60,
+  "tags": [
+    "v4-poly"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8
+}

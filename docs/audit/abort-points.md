@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 330，precondition 365，trap 10，126 个文件。
+合计：invariant 349，precondition 372，trap 10，136 个文件。
 
 ## src/api/fp.hpp
 
@@ -181,12 +181,15 @@
 
 ## src/core/mont/mont.cpp
 
+- invariant: core::mont::pow: n in [1, 16]
 - precondition: core::mont::init: odd M > 1, 1 <= n <= max_limbs, top limb nonzero
 
 ## src/core/mont/x86_64/cios.cpp
 
 - invariant: mul_cios: n in [1, 16]
+- invariant: mul_u52_redc_13_16: n in [13, 16]
 - invariant: redc: n in [1, 16]
+- invariant: sqr_redc_5_16: n in [5, 16]
 
 ## src/core/ntt48/avx512/emit.hpp
 
@@ -360,6 +363,26 @@
 - precondition: Integer gcdext: x and y distinct
 - precondition: Integer to_string: base 2..64
 - trap: abort: precondition, every build (contract 08): an operator's divisor is not zero
+
+## src/factor/avx512/ecm_edwards8.cpp
+
+- invariant: mont8_ladder_pair: k >= 1
+
+## src/factor/ecm_stage2_poly.cpp
+
+- invariant: mont ladder_pair: k >= 1
+
+## src/factor/factor_common.cpp
+
+- invariant: encode_wnaf: positive odd top digit
+- invariant: encode_wnaf: skip fits uint16_t
+- invariant: prime_power_chunk: sieve cap
+- invariant: stage1_wnaf_build: chunk cap
+
+## src/factor/pm1.cpp
+
+- invariant: pm1: wheel baby count
+- invariant: pm1_giant: monotonic j
 
 ## src/nt/buckets.hpp
 
@@ -865,6 +888,39 @@
 - precondition: sqrt execute: r for the remainder
 - precondition: sqrt execute: s and r overlap neither each other nor a
 - precondition: sqrt query: na >= 1
+
+## src/poly/avx512/crt_ifma.cpp
+
+- invariant: batch8_product_roots: wide_setup_same
+- invariant: batch8_product_roots_dispatch: D in 2..20
+- invariant: crt_gemm_dispatch: cnt in 1..10
+- invariant: u52_mul_window_aos_dispatch: unsupported bucket
+- precondition: p48_crt_init: D <= 32
+
+## src/poly/mul_ks.cpp
+
+- invariant: ks2: P(+) >= P(-)
+- invariant: ks2: P(+) >= \|P(-)\|
+- invariant: mulmid_ks: guard limb error in [-1, 1]
+- precondition: mulmid_ks_exec: na >= nb >= 1
+
+## src/poly/mul_small.cpp
+
+- precondition: mulmid_small_dispatch: na >= nb >= 1
+
+## src/poly/multipoint.cpp
+
+- invariant: poly_product_tree_build: exact layout
+
+## src/poly/ops.cpp
+
+- precondition: crt_ntt_mulmid: na >= nb >= 1
+
+## src/poly/ring.hpp
+
+- precondition: poly::mod_ring: modulus >= 2
+- precondition: poly::mod_ring: normalized modulus
+- precondition: poly::mod_ring::mul_small range
 
 ## src/series/cancel/cancel.cpp
 

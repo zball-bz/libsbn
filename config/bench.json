@@ -131,6 +131,52 @@
    ],
    "wrap_allocations": true,
    "layouts": 8
+  },
+  {
+   "name": "perf_mod_v4",
+   "group": "native",
+   "sources": [
+    "bench/perf/harness.cpp",
+    "bench/ops/mod.cpp",
+    {
+     "path": "bench/ops/mod_comp.cpp",
+     "includes": [
+      "/home/dev/bigint/libsbn_v3/experiments/.work/flint37_gmpzen3_2026-10-07/install/include",
+      "/home/dev/bigint/libsbn_v3/experiments/.work/gmp630_zen3_2026-10-07/install/include"
+     ]
+    },
+    "tests/support/allocation_watch.cpp"
+   ],
+   "wrap_allocations": true,
+   "layouts": 8,
+   "link_archives": [
+    "/home/dev/bigint/libsbn_v3/experiments/.work/flint37_gmpzen3_2026-10-07/install/lib/libflint.a",
+    "/usr/lib/x86_64-linux-gnu/libmpfr.a",
+    "/home/dev/bigint/libsbn_v3/experiments/.work/gmp630_zen3_2026-10-07/install/lib/libgmp.a"
+   ]
+  },
+  {
+   "name": "perf_poly_v4",
+   "group": "native",
+   "sources": [
+    "bench/perf/harness.cpp",
+    "bench/ops/poly.cpp",
+    {
+     "path": "bench/ops/poly_comp.cpp",
+     "includes": [
+      "/home/dev/bigint/libsbn_v3/experiments/.work/flint37_gmpzen3_2026-10-07/install/include",
+      "/home/dev/bigint/libsbn_v3/experiments/.work/gmp630_zen3_2026-10-07/install/include"
+     ]
+    },
+    "tests/support/allocation_watch.cpp"
+   ],
+   "wrap_allocations": true,
+   "layouts": 8,
+   "link_archives": [
+    "/home/dev/bigint/libsbn_v3/experiments/.work/flint37_gmpzen3_2026-10-07/install/lib/libflint.a",
+    "/usr/lib/x86_64-linux-gnu/libmpfr.a",
+    "/home/dev/bigint/libsbn_v3/experiments/.work/gmp630_zen3_2026-10-07/install/lib/libgmp.a"
+   ]
   }
  ],
  "ndjson": [

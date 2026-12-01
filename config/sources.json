@@ -1079,6 +1079,113 @@
    "isa": "any"
   },
   {
+   "path": "src/poly/crt_portable.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/poly/avx512/ntt1d_p48.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "avx512",
+   "extra_flags": [
+    "-O3",
+    "-falign-functions=64",
+    "-Wno-deprecated-anon-enum-enum-conversion",
+    "-Wno-unused-parameter",
+    "-Wno-unused-function",
+    "-Wno-unused-variable"
+   ]
+  },
+  {
+   "path": "src/poly/avx512/crt_ifma.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "avx512",
+   "extra_flags": [
+    "-O3",
+    "-falign-functions=64"
+   ]
+  },
+  {
+   "path": "src/poly/mul_small.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/poly/mul_ks.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/poly/ops.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/poly/multipoint.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/factor/factor_common.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/factor/pm1.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/factor/ecm_curves.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/factor/ecm_stage2_poly.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/factor/avx512/ecm_edwards8.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "avx512",
+   "extra_flags": [
+    "-O3",
+    "-falign-functions=64"
+   ]
+  },
+  {
+   "path": "src/factor/ecm.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
    "path": "src/cxx/integer.cpp",
    "language": "cxx",
    "group": "native",
@@ -1120,7 +1227,6 @@
   }
  ],
  "generators": [
-  "tools/import_gmp_asm.py",
   "tools/generate_mul_basecase.py",
   "tools/generate_mont_cios.py",
   "tools/generate_mulmid_basecase.py",
@@ -1153,7 +1259,13 @@
   "tools/gen_pq_roots.py",
   "tools/gen_radix_recip.py",
   "tools/gen_radix_bounds.py",
+  "tools/poly/gen_p48_primes.py"
+ ],
+ "audits": [
   "tools/abort_points.py",
   "tools/implementations.py"
+ ],
+ "provenance": [
+  "tools/import_gmp_asm.py"
  ]
 }

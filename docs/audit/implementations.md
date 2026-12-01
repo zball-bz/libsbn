@@ -3,7 +3,7 @@
 src/ 下每个源文件恰好属于 config/families.json 的一个家族；每个家族写明它按函数、按级有哪些实现，并点出同一函数的
 第二份实现（现在没有）。新文件不归类，构建就失败。
 
-22 个家族，371 个文件。
+24 个家族，395 个文件。
 
 ## infrastructure（21 个文件）
 
@@ -71,6 +71,12 @@ Multi-limb Montgomery rings (S tier generated ADX/BMI2 ASM mul/sqr/redc n=2..8 a
 
 `core/mont/avx512/ring8_wide.hpp`, `core/mont/backend.hpp`, `core/mont/mont.cpp`, `core/mont/mont.hpp`, `core/mont/ring8_wide.hpp`, `core/mont/x86_64/cios.cpp`, `core/mont/x86_64/mont_cios.S`, `plan/mod.cpp`, `plan/mod.hpp`, `plan/mod_prime.inc`, `plan/mod_roots.inc`
 
+## modular polynomials（12 个文件）
+
+Univariate modular polynomial arithmetic over (Z/NZ)[x] (composite or prime N >= 2, zero heap allocation, zero TLS): coarse-grained extensible ntt_port interface (p48_ifma AVX-512 IFMA 1D NTT/TFT/ITFT + 64-prime p48 bank + streaming Multi-Mod & zero-spill 10-digit GEMM Explicit-CRT + batch-8 ring8_wide leaves, and portable scalar fallback), delayed-REDC small/Karatsuba basecases, Harvey KS2 / guarded KS1 for huge moduli (> 1520 bits), Newton + fused-spectrum mulmid inv_series, monic divrem/rem, subproduct tree with precomputed inv_root, and Bostan-Lecerf-Schost Tellegen multipoint evaluation.
+
+`poly/avx512/crt_ifma.cpp`, `poly/avx512/ntt1d_p48.cpp`, `poly/avx512/p48_internal.hpp`, `poly/crt_portable.cpp`, `poly/gen/p48_primes.hpp`, `poly/mul_ks.cpp`, `poly/mul_small.cpp`, `poly/multipoint.cpp`, `poly/ntt_port.hpp`, `poly/ops.cpp`, `poly/poly.hpp`, `poly/ring.hpp`
+
 ## radix conversion（28 个文件）
 
 Base conversion both ways (bases 2..64, decimal specialised): leaves (word, AVX-512), divide-and-conquer trees with planned powers, the reciprocal and logarithm tables (generated).
@@ -95,17 +101,23 @@ The measured tuning table (default compiled in, a binary file at run time) and t
 
 `gen/znver5/tuning_default.hpp`, `plan/tune.cpp`, `plan/tune.hpp`, `plan/tuning.cpp`, `plan/tuning.hpp`
 
-## public interface（8 个文件）
+## public interface（10 个文件）
 
 One header per operation, inline forwarders to the plan layer (docs/design/layout.md 2.1).
 
-`api/div.hpp`, `api/fp.hpp`, `api/gcd.hpp`, `api/mod.hpp`, `api/mul.hpp`, `api/mulmid.hpp`, `api/radix.hpp`, `api/sqrt.hpp`
+`api/div.hpp`, `api/factor.hpp`, `api/fp.hpp`, `api/gcd.hpp`, `api/mod.hpp`, `api/mul.hpp`, `api/mulmid.hpp`, `api/poly.hpp`, `api/radix.hpp`, `api/sqrt.hpp`
 
 ## number theory（23 个文件）
 
 Word number theory (Montgomery arithmetic, Miller-Rabin, kronecker, modular inverse and square/cube/k-th roots: nt/word.hpp, the only copies; series uses them), factorization (trial division, ECM lanes), the prime and polynomial sieves.
 
 `nt/avx512/lanes.hpp`, `nt/avx512/sieve.hpp`, `nt/avx512/trial.hpp`, `nt/backend.hpp`, `nt/buckets.hpp`, `nt/ecm_lanes.hpp`, `nt/factor.hpp`, `nt/factor_tune.hpp`, `nt/factor_word.cpp`, `nt/gen/ecm_tables.hpp`, `nt/gen/sieve_wheel.hpp`, `nt/hrr.cpp`, `nt/hrr.hpp`, `nt/lane_moduli.hpp`, `nt/lanes.hpp`, `nt/poly_sieve.cpp`, `nt/poly_sieve.hpp`, `nt/prime_lanes.hpp`, `nt/prime_sieve.cpp`, `nt/prime_sieve.hpp`, `nt/prime_word.cpp`, `nt/word.cpp`, `nt/word.hpp`
+
+## general factorization（10 个文件）
+
+Pollard P-1 and General EECM/ECM (BBLP Theorem 5.3 a = +1 Edwards Stage 1 in 8-lane AVX-512 IFMA ring8_wide plus arbitrary-precision fallback, birational map to Montgomery x-only, dual-tier Stage 2 with 8-lane SIMD affine BSGS and src/poly/ Bostan-Lecerf-Schost multipoint evaluation with two-level zero-collision factor fallback).
+
+`factor/avx512/ecm_edwards8.cpp`, `factor/ecm.cpp`, `factor/ecm.hpp`, `factor/ecm_curves.cpp`, `factor/ecm_internal.hpp`, `factor/ecm_stage2_poly.cpp`, `factor/factor_common.cpp`, `factor/factor_common.hpp`, `factor/pm1.cpp`, `factor/pm1.hpp`
 
 ## binary splitting and constants（54 个文件）
 
