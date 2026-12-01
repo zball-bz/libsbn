@@ -132,7 +132,7 @@ int main(int argc, char **argv) {
     }
     gpu::arch_profile prof = gpu::default_profile(info);
     if (bg_override > 0) prof.bg_cpu_threads = uint32_t(bg_override);
-    if (blog_override >= 2 && blog_override <= 6) prof.b_batch_log = uint32_t(blog_override);
+    if (blog_override >= 2 && blog_override <= 7) prof.b_batch_log = uint32_t(blog_override);
     if (med_cut_override >= 32768) prof.med_cut = uint32_t(med_cut_override);
 
     const double tsc_ghz = calibrate_tsc_ghz();
@@ -189,7 +189,7 @@ int main(int argc, char **argv) {
     json += "  \"cases\": [\n";
 
     std::printf("%-8s %7s %7s %6s %6s %6s | %6s %6s %6s %6s %6s | %7s %7s\n", "case", "wall_s", "sieve_s", "filt_s",
-                "la_s", "sqrt_s", "k0_s", "k1_s", "k2_s", "k3_s", "k4_s", "tdiv_s", "us/poly");
+                "la_s", "sqrt_s", "k0_s", "k12_s", "k3_s", "k4_s", "k6_s", "tdiv_s", "us/poly");
 
     bool first_json = true;
     int fails = 0;
@@ -225,24 +225,26 @@ int main(int argc, char **argv) {
 
         std::printf("%-8s %7.3f %7.3f %6.3f %6.3f %6.3f | %6.3f %6.3f %6.3f %6.3f %6.3f | %7.3f %7.2f %s\n", c.name,
                     wall_s, sieve_s, filt_s, la_s, sqrt_s, st_gpu.k0_ms * 1e-3, st_gpu.k1_ms * 1e-3,
-                    st_gpu.k2_ms * 1e-3, st_gpu.k3_ms * 1e-3, st_gpu.k4_ms * 1e-3, st_gpu.cpu_tdiv_wall_ms * 1e-3,
+                    st_gpu.k3_ms * 1e-3, st_gpu.k4_ms * 1e-3, st_gpu.k6_ms * 1e-3, st_gpu.cpu_tdiv_wall_ms * 1e-3,
                     us_poly, ok ? "OK" : "FAIL");
         std::fflush(stdout);
 
-        char buf[1024];
+        char buf[1280];
         std::snprintf(
             buf, sizeof(buf),
             "%s    {\"name\":\"%s\",\"digits\":%d,\"bits\":%d,\"ok\":%s,\"wall_s\":%.4f,\"fb_s\":%.4f,"
             "\"sieve_s\":%.4f,\"filter_s\":%.4f,\"la_s\":%.4f,\"sqrt_s\":%.4f,\"k0_s\":%.4f,\"k1_s\":%.4f,"
-            "\"k2_s\":%.4f,\"k3_s\":%.4f,\"k4_s\":%.4f,\"tdiv_wall_s\":%.4f,\"us_per_poly\":%.3f,"
-            "\"k\":%u,\"q2\":%d,\"fb\":%u,\"M\":%u,\"a_polys\":%u,\"b_polys\":%u,\"full\":%u,\"lp1\":%u,"
-            "\"lp2\":%u,\"mat_r\":%u,\"mat_c\":%u,\"la_it\":%u,\"survivors\":%llu,\"rep_ovf\":%llu}",
+            "\"k2_s\":%.4f,\"k3_s\":%.4f,\"k4_s\":%.4f,\"k6_s\":%.4f,\"gpu_kern_s\":%.4f,\"tdiv_wall_s\":%.4f,"
+            "\"us_per_poly\":%.3f,\"k\":%u,\"q2\":%d,\"fb\":%u,\"M\":%u,\"a_polys\":%u,\"b_polys\":%u,"
+            "\"full\":%u,\"lp1\":%u,\"lp2\":%u,\"mat_r\":%u,\"mat_c\":%u,\"la_it\":%u,\"survivors\":%llu,"
+            "\"filt_rels\":%llu,\"rep_ovf\":%llu}",
             first_json ? "" : ",\n", c.name, c.digits, c.bits, ok ? "true" : "false", wall_s, fb_s, sieve_s, filt_s,
             la_s, sqrt_s, st_gpu.k0_ms * 1e-3, st_gpu.k1_ms * 1e-3, st_gpu.k2_ms * 1e-3, st_gpu.k3_ms * 1e-3,
-            st_gpu.k4_ms * 1e-3, st_gpu.cpu_tdiv_wall_ms * 1e-3, us_poly, st_cpu.multiplier, st_cpu.used_q2 ? 1 : 0,
-            st_cpu.fb_size, st_cpu.sieve_half, st_cpu.a_polys, st_cpu.b_polys, st_cpu.full_rels, st_cpu.lp1_rels,
-            st_cpu.lp2_rels, st_cpu.matrix_rows, st_cpu.matrix_cols, st_cpu.lanczos_iters,
-            (unsigned long long)st_gpu.gpu_survivors, (unsigned long long)st_gpu.gpu_rep_overflows);
+            st_gpu.k4_ms * 1e-3, st_gpu.k6_ms * 1e-3, st_gpu.gpu_kernel_total_ms * 1e-3, st_gpu.cpu_tdiv_wall_ms * 1e-3,
+            us_poly, st_cpu.multiplier, st_cpu.used_q2 ? 1 : 0, st_cpu.fb_size, st_cpu.sieve_half, st_cpu.a_polys,
+            st_cpu.b_polys, st_cpu.full_rels, st_cpu.lp1_rels, st_cpu.lp2_rels, st_cpu.matrix_rows, st_cpu.matrix_cols,
+            st_cpu.lanczos_iters, (unsigned long long)st_gpu.gpu_survivors,
+            (unsigned long long)st_gpu.gpu_filtered_rels, (unsigned long long)st_gpu.gpu_rep_overflows);
         json += buf;
         first_json = false;
     }

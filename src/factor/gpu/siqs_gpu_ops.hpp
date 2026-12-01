@@ -15,6 +15,8 @@ struct siqs_gpu_a_poly_desc {
     uint32_t is_q2 = 0;              // 1 if kN == 1 (mod 8) Q2 polynomial
     uint32_t a_n = 0;                // limb count of A
     uint32_t b0_n = 0;               // limb count of b0
+    uint32_t b0_plus_a = 0;          // 1 if Q2 shifted b0 += a to enforce odd b0 (for GPU reconstruct_b)
+    uint32_t pad0 = 0;
     uint32_t fb_idx[16]{};           // FB indices of A's prime factors
     uint32_t b_n[16]{};              // limb counts of B[0..s-1]
     uint64_t a_limbs[18]{};          // A limbs
@@ -22,13 +24,29 @@ struct siqs_gpu_a_poly_desc {
     uint64_t B_limbs[16][18]{};      // B[0..s-1] limbs (positive)
 };
 
+// Device-resident per-N constants uploaded once per composite N for GPU K6 exact trial division & cofactor filter.
+struct siqs_gpu_n_desc {
+    uint32_t kn_n = 0;               // limb count of k * N
+    uint32_t num_k_facs = 0;         // count of odd FB primes dividing multiplier k (<= 8)
+    uint32_t use_dlp = 0;            // 1 if 2LP cofactorization is enabled
+    uint32_t pad0 = 0;
+    uint32_t k_fac_idx[8]{};         // FB indices of odd primes dividing k
+    uint64_t kn_limbs[18]{};         // k * N limbs
+    uint64_t lp1_bound = 0;          // 1LP max prime bound
+    uint64_t lp2_bound = 0;          // 2LP max composite cofactor bound
+    uint64_t pmax2_lo = 0;           // low 64 bits of fb.max_prime^2
+    uint64_t pmax2_hi = 0;           // high 64 bits of fb.max_prime^2
+};
+
 // Device-resident Factor Base tables uploaded once per composite N.
 struct siqs_gpu_fb_dev {
     uint32_t fb_size = 0;
     uint32_t fb_stride = 0;          // aligned stride for soln / b_ainv rows
     uint32_t spv_end = 0;
-    uint32_t tier_b_start = 0;       // first prime >= 1024 (clamped >= spv_end)
-    uint32_t tier_c_start = 0;       // first prime >= 32768 (clamped >= tier_b_start)
+    uint32_t tier_a1_start = 0;      // first prime >= 256 (clamped >= spv_end)
+    uint32_t tier_b_start = 0;       // first prime >= 1024 (clamped >= tier_a1_start)
+    uint32_t tier_b1_start = 0;      // first prime >= 4096 (clamped >= tier_b_start)
+    uint32_t tier_c_start = 0;       // first prime >= 32768 (clamped >= tier_b1_start)
     uint32_t med_end_gpu = 0;        // first prime >= med_cut (clamped >= tier_c_start)
     uint32_t sieve_half = 0;         // M
     uint32_t total_len = 0;          // 2 * M
@@ -41,11 +59,43 @@ struct siqs_gpu_fb_dev {
     uint64_t *d_barrett_m = nullptr; // [fb_stride]: floor((2^64 - 1) / p)
     uint8_t *d_logp = nullptr;       // [fb_stride]
     uint8_t *d_block_thresh = nullptr; // [num_blocks]
+    const siqs_gpu_n_desc *d_n = nullptr;  // device-resident per-N descriptor for K6
+};
+
+// Compact 32-byte valid relation emitted by GPU K6 (exact trial division + SPRP-2 cofactor filter).
+// Discards ~96% non-smooth survivors on GPU, cutting PCIe D2H traffic by ~100x.
+struct siqs_gpu_rel_rec {
+    uint64_t cof;       // remaining odd cofactor (1=full, <=lp1=1LP, <=lp2 composite=2LP, 0=direct factor)
+    uint32_t a_id;
+    int32_t x;
+    uint32_t fac_off;   // offset into d_facs[]
+    uint16_t b_idx;
+    uint16_t fac_cnt;
+    uint8_t kind;       // 0=full, 1=1LP, 2=2LP composite candidate, 3=direct factor (u^2 == kN)
+    uint8_t q_neg;
+    uint8_t is_q2;
+    uint8_t pad;
+};
+static_assert(sizeof(siqs_gpu_rel_rec) == 32u, "siqs_gpu_rel_rec must be 32 bytes");
+
+// Whole-A-poly GPU relation accumulation buffer (accumulated across ALL chunks of an A-polynomial!).
+// Contiguous layout in one DMA buffer:
+//   [0..16B)                         hdr[4]: {rel_cnt, fac_cnt, ovf_cnt, surv_cnt}
+//   [32B .. 32B + rel_cap*32B)       siqs_gpu_rel_rec rels[rel_cap]
+//   [+fac_cap*4B)                    uint32_t facs[fac_cap]
+struct siqs_gpu_apoly_out {
+    uint32_t *d_hdr = nullptr;          // [4]
+    siqs_gpu_rel_rec *d_rels = nullptr; // [rel_cap]
+    uint32_t *d_facs = nullptr;         // [fac_cap]
+    uint32_t rel_cap = 0;
+    uint32_t fac_cap = 0;
+    uint32_t a_id = 0;
+    uint32_t chunk_idx = 0;
 };
 
 // Device-resident per-chunk sieve workspace & output survivor/hit buffers.
 struct siqs_gpu_chunk_dev {
-    uint32_t b_batch_log = 4;        // active B_LOG for this chunk (2..6)
+    uint32_t b_batch_log = 4;        // active B_LOG for this chunk (2..7)
     uint32_t b_batch = 16;           // 1u << b_batch_log
     uint32_t multiprocessors = 20u;  // device CU/SM count for adaptive grid.y occupancy scaling
     uint32_t flat_cap = 262144u;
@@ -53,8 +103,8 @@ struct siqs_gpu_chunk_dev {
     uint32_t radix_wgs = 16u;
     uint32_t max_reps_per_b = 256u;
     uint32_t max_hits_per_rep = 40u;
-    // Scratch buffers (MALL / L2 resident)
-    uint32_t *d_flat_buf = nullptr;  // [b_batch * flat_cap]
+    // Scratch buffers (MALL / L2 resident); d_flat_* unused when fused K12 is active
+    uint32_t *d_flat_buf = nullptr;  // [b_batch * flat_cap] (optional / legacy 2-pass)
     uint32_t *d_flat_len = nullptr;  // [b_batch]
     uint32_t *d_bkt_data = nullptr;  // [b_batch * num_blocks * bkt_cap]
     uint32_t *d_bkt_len = nullptr;   // [b_batch * num_blocks]
@@ -63,29 +113,26 @@ struct siqs_gpu_chunk_dev {
     uint32_t *d_rep_upos = nullptr;  // [b_batch * max_reps_per_b]
     uint32_t *d_rep_hit_cnt = nullptr; // [b_batch * max_reps_per_b]
     uint32_t *d_rep_hits = nullptr;  // [b_batch * max_reps_per_b * max_hits_per_rep]
-    // Compacted single-DMA output buffer (filled by parallel K5 compact_survivors, grid=(b_batch,1)):
-    //   [0] total_reps, [1] total_hits, [2] overflow_reps, [3] reserved (zeroed before K5)
-    //   [4 .. 68)   b_base[0..63] (per-B start index into meta/hit_off/hit_cnt)
-    //   [68 .. 132) b_cnt[0..63]  (per-B compacted survivor count)
-    //   [132 .. 132+pack_max_reps)          meta_upos[total_reps]
-    //   [+pack_max_reps .. +pack_max_reps)  hit_off[total_reps]
-    //   [+pack_max_reps .. +pack_max_reps)  hit_cnt[total_reps]
-    //   [+pack_max_hits)                    hits[total_hits]
+    // Legacy K5 single-chunk compacted output buffer (supports up to B=128)
     uint32_t *d_pack = nullptr;
     uint32_t pack_max_reps = 0u;
     uint32_t pack_max_hits = 0u;
 };
 
-inline constexpr uint32_t kGpuPackHeaderWords = 132u;
+inline constexpr uint32_t kGpuPackHeaderWords = 260u;  // 4 + 128 + 128
 
 // Level-2 Per-GPU Operator Dispatch Table:
 // Each operator defaults to the single-source C++20/prim kernel and can be selectively overridden at runtime
 // by loading a hand-tuned per-GPU assembly Code Object (.hsaco on ROCm, .cubin/.ptx on CUDA Driver API).
 struct siqs_gpu_ops {
     status (*init_a_poly)(const siqs_gpu_fb_dev &fb, const siqs_gpu_a_poly_desc *d_ap, uint32_t s, uint32_t *d_soln1,
-                          uint32_t *d_soln2, uint32_t *d_b_ainv, gpu::stream_t st) noexcept = nullptr;
+                          uint32_t *d_soln2, uint32_t *d_b_ainv, uint32_t *d_bkt_len, uint32_t bkt_len_cnt,
+                          uint32_t *d_rep_cnt, uint32_t rep_cnt_n, uint32_t *d_hdr4, gpu::stream_t st) noexcept = nullptr;
     status (*step_chunk)(const siqs_gpu_fb_dev &fb, const uint32_t *d_delta, bool add_delta, uint32_t *d_soln1,
-                         uint32_t *d_soln2, gpu::stream_t st) noexcept = nullptr;
+                         uint32_t *d_soln2, uint32_t *d_bkt_len, uint32_t bkt_len_cnt, uint32_t *d_rep_cnt,
+                         uint32_t rep_cnt_n, gpu::stream_t st) noexcept = nullptr;
+    status (*fused_bucket)(const siqs_gpu_fb_dev &fb, const uint32_t *d_soln1, const uint32_t *d_soln2,
+                           const uint32_t *d_b_ainv, const siqs_gpu_chunk_dev &ck, gpu::stream_t st) noexcept = nullptr;
     status (*flat_scatter)(const siqs_gpu_fb_dev &fb, const uint32_t *d_soln1, const uint32_t *d_soln2,
                            const uint32_t *d_b_ainv, const siqs_gpu_chunk_dev &ck, gpu::stream_t st) noexcept = nullptr;
     status (*radix_bucket)(const siqs_gpu_fb_dev &fb, const siqs_gpu_chunk_dev &ck, gpu::stream_t st) noexcept = nullptr;
@@ -93,18 +140,25 @@ struct siqs_gpu_ops {
                               const uint32_t *d_b_ainv, const siqs_gpu_chunk_dev &ck, gpu::stream_t st) noexcept = nullptr;
     status (*resieve_survivors)(const siqs_gpu_fb_dev &fb, const uint32_t *d_soln1, const uint32_t *d_soln2,
                                 const uint32_t *d_b_ainv, const siqs_gpu_chunk_dev &ck, gpu::stream_t st) noexcept = nullptr;
+    status (*tdiv_filter)(const siqs_gpu_fb_dev &fb, const siqs_gpu_a_poly_desc *d_ap, const siqs_gpu_chunk_dev &ck,
+                          const siqs_gpu_apoly_out &out, uint32_t kn_n, gpu::stream_t st) noexcept = nullptr;
     status (*compact_survivors)(const siqs_gpu_chunk_dev &ck, gpu::stream_t st) noexcept = nullptr;
     status (*gf2_spmv)(const uint32_t *d_row_ptr, const uint32_t *d_col_idx, uint32_t nrows, const uint64_t *d_x,
                        uint64_t *d_y, gpu::stream_t st) noexcept = nullptr;
 
     // Optional Level-2 loaded per-GPU assembly Code Object & resolved entry points
     gpu::module_t arch_mod = nullptr;
+    gpu::func_t fn_fused_bucket_b4 = nullptr;
+    gpu::func_t fn_fused_bucket_b5 = nullptr;
+    gpu::func_t fn_fused_bucket_b6 = nullptr;
     gpu::func_t fn_flat_scatter_b4 = nullptr;
     gpu::func_t fn_flat_scatter_b5 = nullptr;
     gpu::func_t fn_sieve_block_b4 = nullptr;
     gpu::func_t fn_sieve_block_b5 = nullptr;
+    gpu::func_t fn_sieve_block_b6 = nullptr;
     gpu::func_t fn_resieve_b4 = nullptr;
     gpu::func_t fn_resieve_b5 = nullptr;
+    gpu::func_t fn_resieve_b6 = nullptr;
     gpu::func_t fn_gf2_spmv = nullptr;
 };
 

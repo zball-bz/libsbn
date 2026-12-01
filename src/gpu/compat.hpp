@@ -14,6 +14,8 @@
         hipLaunchKernelGGL(fn_expr, (grid), (block), (smem), (stream), ##__VA_ARGS__)
     #define SBN4_GPU_LAUNCH_T2(fn, t1, t2, grid, block, smem, stream, ...) \
         hipLaunchKernelGGL(HIP_KERNEL_NAME(fn<t1, t2>), (grid), (block), (smem), (stream), ##__VA_ARGS__)
+    #define SBN4_GPU_LAUNCH_T3(fn, t1, t2, t3, grid, block, smem, stream, ...) \
+        hipLaunchKernelGGL(HIP_KERNEL_NAME(fn<t1, t2, t3>), (grid), (block), (smem), (stream), ##__VA_ARGS__)
     using native_stream_t = hipStream_t;
     #define SBN4_GPU_DEV __device__ __forceinline__
     #define SBN4_GPU_HOST_DEV __host__ __device__ __forceinline__
@@ -31,6 +33,8 @@
         fn_expr<<<(grid), (block), (smem), (stream)>>>(__VA_ARGS__)
     #define SBN4_GPU_LAUNCH_T2(fn, t1, t2, grid, block, smem, stream, ...) \
         fn<t1, t2><<<(grid), (block), (smem), (stream)>>>(__VA_ARGS__)
+    #define SBN4_GPU_LAUNCH_T3(fn, t1, t2, t3, grid, block, smem, stream, ...) \
+        fn<t1, t2, t3><<<(grid), (block), (smem), (stream)>>>(__VA_ARGS__)
     using native_stream_t = cudaStream_t;
     #define SBN4_GPU_DEV __device__ __forceinline__
     #define SBN4_GPU_HOST_DEV __host__ __device__ __forceinline__
@@ -68,8 +72,28 @@ SBN4_GPU_DEV uint32_t shfl32(uint32_t v, int src_lane) noexcept {
 #endif
 }
 
+SBN4_GPU_DEV uint32_t shfl_xor32(uint32_t v, int lane_mask) noexcept {
+#if SBN4_GPU_CUDA
+    return __shfl_xor_sync(0xffffffffu, v, lane_mask);
+#else
+    return __shfl_xor(v, lane_mask, 32);
+#endif
+}
+
+SBN4_GPU_DEV uint64_t shfl_xor64(uint64_t v, int lane_mask) noexcept {
+    const uint32_t lo = shfl_xor32(static_cast<uint32_t>(v), lane_mask);
+    const uint32_t hi = shfl_xor32(static_cast<uint32_t>(v >> 32u), lane_mask);
+    return (static_cast<uint64_t>(hi) << 32u) | static_cast<uint64_t>(lo);
+}
+
 SBN4_GPU_DEV uint32_t ffs32(uint32_t x) noexcept { return static_cast<uint32_t>(__ffs(static_cast<int>(x))); }
 SBN4_GPU_DEV uint32_t ctz32(uint32_t x) noexcept { return ffs32(x) - 1u; }
+SBN4_GPU_DEV uint32_t ctz64(uint64_t x) noexcept {
+    return static_cast<uint32_t>(__ffsll(static_cast<long long>(x))) - 1u;
+}
+SBN4_GPU_DEV uint32_t clz64(uint64_t x) noexcept {
+    return static_cast<uint32_t>(__clzll(static_cast<long long>(x)));
+}
 SBN4_GPU_DEV uint32_t popc32(uint32_t x) noexcept { return static_cast<uint32_t>(__popc(x)); }
 SBN4_GPU_DEV uint32_t umulhi32(uint32_t a, uint32_t b) noexcept { return __umulhi(a, b); }
 SBN4_GPU_DEV uint64_t umulhi64(uint64_t a, uint64_t b) noexcept {

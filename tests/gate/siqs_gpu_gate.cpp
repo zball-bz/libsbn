@@ -136,10 +136,14 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
     const uint32_t fb_stride = sh.fb.padded_size;
     const uint32_t num_blocks = sh.cfg.num_blocks;
     const uint32_t med_cut = 49152u;  // force both Tier C [32768..49152) and Large [49152..max_prime] to be active!
+    uint32_t tier_a1 = uint32_t(algo::lower_bound(sh.fb.prime, sh.fb.prime + fb_n, 256u) - sh.fb.prime);
+    if (tier_a1 < sh.cfg.spv_end) tier_a1 = sh.cfg.spv_end;
     uint32_t tier_b = uint32_t(algo::lower_bound(sh.fb.prime, sh.fb.prime + fb_n, 1024u) - sh.fb.prime);
-    if (tier_b < sh.cfg.spv_end) tier_b = sh.cfg.spv_end;
+    if (tier_b < tier_a1) tier_b = tier_a1;
+    uint32_t tier_b1 = uint32_t(algo::lower_bound(sh.fb.prime, sh.fb.prime + fb_n, 4096u) - sh.fb.prime);
+    if (tier_b1 < tier_b) tier_b1 = tier_b;
     uint32_t tier_c = uint32_t(algo::lower_bound(sh.fb.prime, sh.fb.prime + fb_n, kBlockSize) - sh.fb.prime);
-    if (tier_c < tier_b) tier_c = tier_b;
+    if (tier_c < tier_b1) tier_c = tier_b1;
     uint32_t med_end_gpu = uint32_t(algo::lower_bound(sh.fb.prime, sh.fb.prime + fb_n, med_cut) - sh.fb.prime);
     if (med_end_gpu < tier_c) med_end_gpu = tier_c;
     expect(med_end_gpu < fb_n, "equiv: large primes active");
@@ -148,7 +152,9 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
     gfb.fb_size = fb_n;
     gfb.fb_stride = fb_stride;
     gfb.spv_end = sh.cfg.spv_end;
+    gfb.tier_a1_start = tier_a1;
     gfb.tier_b_start = tier_b;
+    gfb.tier_b1_start = tier_b1;
     gfb.tier_c_start = tier_c;
     gfb.med_end_gpu = med_end_gpu;
     gfb.sieve_half = sh.cfg.sieve_half;
@@ -166,6 +172,7 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
     h_ap.is_q2 = ap_gpu.is_q2;
     h_ap.a_n = uint32_t(ap_gpu.a.n);
     h_ap.b0_n = uint32_t(b0_gpu.n);
+    h_ap.b0_plus_a = ap_gpu.b0_plus_a;
     for (size_t i = 0; i < ap_gpu.a.n; ++i) h_ap.a_limbs[i] = ap_gpu.a.d[i];
     for (size_t i = 0; i < b0_gpu.n; ++i) h_ap.b0_limbs[i] = b0_gpu.d[i];
     for (uint32_t v = 0; v < ap_gpu.s; ++v) {
@@ -175,6 +182,7 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
     }
 
     siqs_gpu_a_poly_desc *d_ap = nullptr;
+    siqs_gpu_n_desc *d_nd = nullptr;
     uint32_t *d_s1 = nullptr, *d_s2 = nullptr, *d_ba = nullptr;
     expect(gpu::alloc_device(reinterpret_cast<void **>(&gfb.d_prime), fb_stride * 4u).ok(), "alloc d_prime");
     expect(gpu::alloc_device(reinterpret_cast<void **>(&gfb.d_sqrt_kn), fb_stride * 4u).ok(), "alloc d_sqrt");
@@ -185,9 +193,23 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
     expect(gpu::alloc_device(reinterpret_cast<void **>(&gfb.d_logp), fb_stride).ok(), "alloc d_logp");
     expect(gpu::alloc_device(reinterpret_cast<void **>(&gfb.d_block_thresh), num_blocks).ok(), "alloc d_bt");
     expect(gpu::alloc_device(reinterpret_cast<void **>(&d_ap), sizeof(h_ap)).ok(), "alloc d_ap");
+    expect(gpu::alloc_device(reinterpret_cast<void **>(&d_nd), sizeof(siqs_gpu_n_desc)).ok(), "alloc d_nd");
+    gfb.d_n = d_nd;
     expect(gpu::alloc_device(reinterpret_cast<void **>(&d_s1), fb_stride * 4u).ok(), "alloc d_s1");
     expect(gpu::alloc_device(reinterpret_cast<void **>(&d_s2), fb_stride * 4u).ok(), "alloc d_s2");
     expect(gpu::alloc_device(reinterpret_cast<void **>(&d_ba), size_t(ap_gpu.s) * fb_stride * 4u).ok(), "alloc d_ba");
+
+    siqs_gpu_n_desc h_nd{};
+    h_nd.kn_n = uint32_t(sh.kn.n);
+    h_nd.num_k_facs = sh.fb.num_k_facs;
+    h_nd.use_dlp = sh.cfg.use_dlp ? 1u : 0u;
+    for (uint32_t kf = 0; kf < sh.fb.num_k_facs; ++kf) h_nd.k_fac_idx[kf] = sh.fb.k_fac_idx[kf];
+    for (size_t i = 0; i < sh.kn.n; ++i) h_nd.kn_limbs[i] = sh.kn.d[i];
+    h_nd.lp1_bound = sh.cfg.lp1_bound;
+    h_nd.lp2_bound = sh.cfg.lp2_bound;
+    const nt::u128 pmax2 = nt::u128(sh.fb.max_prime) * nt::u128(sh.fb.max_prime);
+    h_nd.pmax2_lo = uint64_t(pmax2);
+    h_nd.pmax2_hi = uint64_t(pmax2 >> 64);
 
     expect(gpu::memcpy_h2d(gfb.d_prime, sh.fb.prime, fb_stride * 4u, stream).ok(), "h2d prime");
     expect(gpu::memcpy_h2d(gfb.d_sqrt_kn, sh.fb.sqrt_kn, fb_stride * 4u, stream).ok(), "h2d sqrt");
@@ -198,8 +220,10 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
     expect(gpu::memcpy_h2d(gfb.d_logp, sh.fb.logp, fb_stride, stream).ok(), "h2d logp");
     expect(gpu::memcpy_h2d(gfb.d_block_thresh, sh.cfg.block_thresh, num_blocks, stream).ok(), "h2d bt");
     expect(gpu::memcpy_h2d(d_ap, &h_ap, sizeof(h_ap), stream).ok(), "h2d ap");
+    expect(gpu::memcpy_h2d(d_nd, &h_nd, sizeof(h_nd), stream).ok(), "h2d nd");
 
-    expect(ops.init_a_poly(gfb, d_ap, ap_gpu.s, d_s1, d_s2, d_ba, stream).ok(), "K0 init_a_poly");
+    expect(ops.init_a_poly(gfb, d_ap, ap_gpu.s, d_s1, d_s2, d_ba, nullptr, 0u, nullptr, 0u, nullptr, stream).ok(),
+           "K0 init_a_poly");
 
     std::vector<uint32_t> g_s1(fb_n), g_s2(fb_n), g_ba(size_t(ap_gpu.s) * fb_stride);
     expect(gpu::memcpy_d2h(g_s1.data(), d_s1, fb_n * 4u, stream).ok(), "d2h s1");
@@ -217,19 +241,17 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
     expect(s_mismatch == 0u, "K0 soln1/soln2 matches CPU init_a_poly bit-for-bit");
     expect(ba_mismatch == 0u, "K0 b_ainv matches CPU init_a_poly bit-for-bit");
 
-    // 3. Run K1 + K2 + K3 + K4 on chunk 0 (B_LOG = 4, 16 B-polys) and verify exact divisibility on ALL survivors!
+    // 3. Run Fused K12 + K3 + K4 + K6 on chunk 0 (B_LOG = 4, 16 B-polys) and verify exact divisibility & K6 output!
     const uint32_t B_LOG = 4u, B_BATCH = 16u;
-    const uint32_t flat_cap = 131072u, bkt_cap = 8192u, max_reps = 512u, max_hits = 64u;
+    const uint32_t bkt_cap = 8192u, max_reps = 512u, max_hits = 64u;
     siqs_gpu_chunk_dev ck{};
     ck.b_batch_log = B_LOG;
     ck.b_batch = B_BATCH;
-    ck.flat_cap = flat_cap;
+    ck.multiprocessors = info.multiprocessors;
     ck.bkt_cap = bkt_cap;
     ck.radix_wgs = 8u;
     ck.max_reps_per_b = max_reps;
     ck.max_hits_per_rep = max_hits;
-    expect(gpu::alloc_device(reinterpret_cast<void **>(&ck.d_flat_buf), size_t(B_BATCH) * flat_cap * 4u).ok(), "flat_buf");
-    expect(gpu::alloc_device(reinterpret_cast<void **>(&ck.d_flat_len), size_t(B_BATCH) * 4u).ok(), "flat_len");
     expect(gpu::alloc_device(reinterpret_cast<void **>(&ck.d_bkt_data), size_t(B_BATCH) * num_blocks * bkt_cap * 4u).ok(), "bkt_data");
     expect(gpu::alloc_device(reinterpret_cast<void **>(&ck.d_bkt_len), size_t(B_BATCH) * num_blocks * 4u).ok(), "bkt_len");
     expect(gpu::alloc_device(reinterpret_cast<void **>(&ck.d_rep_cnt), size_t(B_BATCH) * 4u).ok(), "rep_cnt");
@@ -237,21 +259,34 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
     expect(gpu::alloc_device(reinterpret_cast<void **>(&ck.d_rep_hit_cnt), size_t(B_BATCH) * max_reps * 4u).ok(), "rep_hcnt");
     expect(gpu::alloc_device(reinterpret_cast<void **>(&ck.d_rep_hits), size_t(B_BATCH) * max_reps * max_hits * 4u).ok(), "rep_hits");
 
-    expect(gpu::memset_async(ck.d_flat_len, 0, size_t(B_BATCH) * 4u, stream).ok(), "zero flat_len");
+    siqs_gpu_apoly_out aout{};
+    aout.rel_cap = 2048u;
+    aout.fac_cap = 2048u * 32u;
+    aout.a_id = 0u;
+    aout.chunk_idx = 0u;
+    expect(gpu::alloc_device(reinterpret_cast<void **>(&aout.d_hdr), 16u).ok(), "alloc hdr");
+    expect(gpu::alloc_device(reinterpret_cast<void **>(&aout.d_rels), aout.rel_cap * sizeof(siqs_gpu_rel_rec)).ok(), "alloc rels");
+    expect(gpu::alloc_device(reinterpret_cast<void **>(&aout.d_facs), aout.fac_cap * 4u).ok(), "alloc facs");
+
     expect(gpu::memset_async(ck.d_bkt_len, 0, size_t(B_BATCH) * num_blocks * 4u, stream).ok(), "zero bkt_len");
     expect(gpu::memset_async(ck.d_rep_cnt, 0, size_t(B_BATCH) * 4u, stream).ok(), "zero rep_cnt");
-    expect(ops.flat_scatter(gfb, d_s1, d_s2, d_ba, ck, stream).ok(), "K1 flat_scatter");
-    expect(ops.radix_bucket(gfb, ck, stream).ok(), "K2 radix_bucket");
+    expect(gpu::memset_async(aout.d_hdr, 0, 16u, stream).ok(), "zero hdr");
+    expect(ops.fused_bucket(gfb, d_s1, d_s2, d_ba, ck, stream).ok(), "K12 fused_bucket");
     expect(ops.sieve_block_32k(gfb, d_s1, d_s2, d_ba, ck, stream).ok(), "K3 sieve_block_32k");
     expect(ops.resieve_survivors(gfb, d_s1, d_s2, d_ba, ck, stream).ok(), "K4 resieve_survivors");
+    expect(ops.tdiv_filter(gfb, d_ap, ck, aout, uint32_t(sh.kn.n), stream).ok(), "K6 tdiv_filter");
 
     std::vector<uint32_t> h_rcnt(B_BATCH), h_upos(B_BATCH * max_reps), h_hcnt(B_BATCH * max_reps),
-        h_hits(size_t(B_BATCH) * max_reps * max_hits);
+        h_hits(size_t(B_BATCH) * max_reps * max_hits), h_hdr(4), h_facs(aout.fac_cap);
+    std::vector<siqs_gpu_rel_rec> h_rels(aout.rel_cap);
     expect(gpu::memcpy_d2h(h_rcnt.data(), ck.d_rep_cnt, B_BATCH * 4u, stream).ok(), "d2h rcnt");
     expect(gpu::memcpy_d2h(h_upos.data(), ck.d_rep_upos, B_BATCH * max_reps * 4u, stream).ok(), "d2h upos");
     expect(gpu::memcpy_d2h(h_hcnt.data(), ck.d_rep_hit_cnt, B_BATCH * max_reps * 4u, stream).ok(), "d2h hcnt");
     expect(gpu::memcpy_d2h(h_hits.data(), ck.d_rep_hits, size_t(B_BATCH) * max_reps * max_hits * 4u, stream).ok(), "d2h hits");
-    expect(gpu::stream_sync(stream).ok(), "sync K1-K4");
+    expect(gpu::memcpy_d2h(h_hdr.data(), aout.d_hdr, 16u, stream).ok(), "d2h hdr");
+    expect(gpu::memcpy_d2h(h_rels.data(), aout.d_rels, aout.rel_cap * sizeof(siqs_gpu_rel_rec), stream).ok(), "d2h rels");
+    expect(gpu::memcpy_d2h(h_facs.data(), aout.d_facs, aout.fac_cap * 4u, stream).ok(), "d2h facs");
+    expect(gpu::stream_sync(stream).ok(), "sync K12-K6");
 
     uint64_t total_surv = 0, bad_div = 0, missed_primes = 0;
     for (uint32_t t = 0; t < B_BATCH; ++t) {
@@ -259,7 +294,6 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
         total_surv += cnt;
         sint cur_b;
         reconstruct_b(ap_gpu, t, cur_b);
-        // Verify first 12 survivors per B-poly exhaustively against ALL 6000 FB primes!
         const uint32_t check_n = cnt < 12u ? cnt : 12u;
         for (uint32_t k = 0; k < check_n; ++k) {
             const uint32_t u_pos = h_upos[t * max_reps + k];
@@ -291,21 +325,57 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
                 if (idx >= fb_n || umod_u64(q, qn, sh.fb.prime[idx]) != 0u) ++bad_div;
                 else seen[idx] = 1u;
             }
-            // Verify K4 missed ZERO active odd FB primes dividing Q(x)!
             for (uint32_t i = 1u; i < fb_n; ++i) {
                 if (wb.is_a_fac[i] || sh.fb.sqrt_kn[i] == 0u) continue;
                 if (umod_u64(q, qn, sh.fb.prime[i]) == 0u && !seen[i]) ++missed_primes;
             }
         }
     }
-    std::printf("[equiv] fb=%u total_surv(16B)=%llu bad_div=%llu missed_primes=%llu\n", fb_n,
-                (unsigned long long)total_surv, (unsigned long long)bad_div, (unsigned long long)missed_primes);
+
+    // Verify EVERY relation emitted by GPU K6 reconstructs exact |Q(x)| == prod(fb[fac_ids]) * cof!
+    uint64_t k6_bad = 0;
+    const uint32_t k6_n = h_hdr[0] < aout.rel_cap ? h_hdr[0] : aout.rel_cap;
+    for (uint32_t r = 0; r < k6_n; ++r) {
+        const siqs_gpu_rel_rec &rec = h_rels[r];
+        if (rec.kind == 3u) continue;
+        sint cur_b, u_val;
+        reconstruct_b(ap_gpu, rec.b_idx, cur_b);
+        smul_i64(u_val, ap_gpu.a, ap_gpu.is_q2 ? (int64_t(rec.x) * 2) : int64_t(rec.x));
+        sadd(u_val, u_val, cur_b);
+        core::limb u2[2u * kMaxLimbs], diff[2u * kMaxLimbs], q[kMaxLimbs], prod[2u * kMaxLimbs];
+        const size_t u2n = umul(u2, u_val.d, u_val.n, u_val.d, u_val.n);
+        const int cmp = ucmp(u2, u2n, sh.kn.d, sh.kn.n);
+        size_t dn = (cmp < 0) ? usub(diff, sh.kn.d, sh.kn.n, u2, u2n) : usub(diff, u2, u2n, sh.kn.d, sh.kn.n);
+        if (ap_gpu.is_q2) {
+            for (size_t j = 0; j < dn; ++j) {
+                const uint64_t lo = diff[j] >> 2;
+                const uint64_t hi = (j + 1u < dn) ? (diff[j + 1u] << 62) : 0ull;
+                diff[j] = lo | hi;
+            }
+            while (dn > 0 && diff[dn - 1] == 0) --dn;
+        }
+        const size_t qn = udivexact(q, diff, dn, ap_gpu.a.d, ap_gpu.a.n);
+        prod[0] = rec.cof;
+        size_t pn = rec.cof ? 1u : 0u;
+        for (uint32_t f = 0; f < rec.fac_cnt; ++f) {
+            core::limb nxt[2u * kMaxLimbs];
+            pn = umul_u64(nxt, prod, pn, sh.fb.prime[h_facs[rec.fac_off + f]]);
+            std::memcpy(prod, nxt, pn * sizeof(core::limb));
+        }
+        if (ucmp(prod, pn, q, qn) != 0 || ((cmp < 0) ? 1u : 0u) != rec.q_neg) ++k6_bad;
+    }
+
+    std::printf("[equiv] fb=%u total_surv(16B)=%llu bad_div=%llu missed_primes=%llu k6_rels=%u k6_bad=%llu k6_ovf=%u\n",
+                fb_n, (unsigned long long)total_surv, (unsigned long long)bad_div, (unsigned long long)missed_primes,
+                k6_n, (unsigned long long)k6_bad, h_hdr[2]);
     expect(total_surv > 0u, "K3 produced survivors");
     expect(bad_div == 0u, "K4 zero false-positive prime hits");
     expect(missed_primes == 0u, "K4 zero missed odd FB prime hits");
+    expect(k6_n > 0u && k6_bad == 0u && h_hdr[2] == 0u, "K6 exact multi-limb Q(x) factorization matches CPU bit-for-bit");
 
-    gpu::free_device(ck.d_flat_buf);
-    gpu::free_device(ck.d_flat_len);
+    gpu::free_device(aout.d_hdr);
+    gpu::free_device(aout.d_rels);
+    gpu::free_device(aout.d_facs);
     gpu::free_device(ck.d_bkt_data);
     gpu::free_device(ck.d_bkt_len);
     gpu::free_device(ck.d_rep_cnt);
@@ -320,6 +390,7 @@ void test_cpu_gpu_exact_equivalence(team *tm) {
     gpu::free_device(gfb.d_barrett_m);
     gpu::free_device(gfb.d_logp);
     gpu::free_device(gfb.d_block_thresh);
+    gpu::free_device(d_nd);
     gpu::free_device(d_ap);
     gpu::free_device(d_s1);
     gpu::free_device(d_s2);
@@ -360,16 +431,17 @@ void test_e2e_factorizations(team *tm) {
         siqs_gpu_stats st_gpu{};
         status st = siqs_gpu_run(e, n, nm, sp, gp, fac, res, &st_cpu, &st_gpu);
         const bool ok = st.ok() && res.found && divides_exact(n, nm, fac, res.factor_limbs);
-        std::printf("[e2e %s] ok=%d q2=%d fb=%u a=%u b=%u rels=%u+%u+%u wall_sieve=%.1fms (k0=%.1f k1=%.1f k2=%.1f k3=%.1f k4=%.1f tdiv=%.1f)\n",
+        std::printf("[e2e %s] ok=%d q2=%d fb=%u a=%u b=%u rels=%u+%u+%u wall_sieve=%.1fms (k0=%.1f k12=%.1f k3=%.1f k4=%.1f k6=%.1f tdiv=%.1f ovf=%llu)\n",
                     c.name, ok ? 1 : 0, st_cpu.used_q2 ? 1 : 0, st_cpu.fb_size, st_cpu.a_polys, st_cpu.b_polys,
                     st_cpu.full_rels, st_cpu.lp1_rels, st_cpu.lp2_rels, st_gpu.gpu_sieve_wall_ms, st_gpu.k0_ms,
-                    st_gpu.k1_ms, st_gpu.k2_ms, st_gpu.k3_ms, st_gpu.k4_ms, st_gpu.cpu_tdiv_wall_ms);
-        expect(ok, c.name);
+                    st_gpu.k1_ms, st_gpu.k3_ms, st_gpu.k4_ms, st_gpu.k6_ms, st_gpu.cpu_tdiv_wall_ms,
+                    (unsigned long long)st_gpu.gpu_rep_overflows);
+        expect(ok && st_gpu.gpu_rep_overflows == 0u, c.name);
     }
 }
 
 void test_gf2_spmv() {
-    const uint32_t nrows = 8192u, ncols = 8192u, avg_w = 32u;
+    const uint32_t nrows = 8195u, ncols = 8195u, avg_w = 32u;  // non-multiple-of-4 rows exercises partial warp guard
     std::vector<uint32_t> row_ptr(nrows + 1u, 0u);
     std::vector<uint32_t> col_idx;
     col_idx.reserve(size_t(nrows) * avg_w);

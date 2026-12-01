@@ -6,11 +6,12 @@
 
 namespace sbn4::gpu::prim {
 
-// True fire-and-forget PTX `red.shared.add.u32` (no return register, no return-path latency!).
+// True fire-and-forget PTX `red.shared.add.u32` (no return register, no global-memory clobber so ptxas
+// can overlap LDG.E.128 / global loads across loop iterations; __syncthreads() orders shared memory).
 SBN4_GPU_DEV void lds_add_u32_noret(uint32_t *smem_ptr, uint32_t val) noexcept {
 #if defined(__CUDA_ARCH__)
     const uint32_t saddr = static_cast<uint32_t>(__cvta_generic_to_shared(smem_ptr));
-    asm volatile("red.shared.add.u32 [%0], %1;" : : "r"(saddr), "r"(val) : "memory");
+    asm volatile("red.shared.add.u32 [%0], %1;" : : "r"(saddr), "r"(val));
 #else
     atomicAdd(smem_ptr, val);
 #endif

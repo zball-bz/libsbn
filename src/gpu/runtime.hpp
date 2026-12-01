@@ -73,6 +73,7 @@ status stream_wait_event(stream_t st, event_t ev) noexcept;
 status device_sync() noexcept;
 
 status event_create(event_t &ev) noexcept;
+status event_create_fast(event_t &ev) noexcept;  // DisableTiming sync-only event (lower WDDM/driver overhead)
 void event_destroy(event_t ev) noexcept;
 status event_record(event_t ev, stream_t st = nullptr) noexcept;
 status event_sync(event_t ev) noexcept;

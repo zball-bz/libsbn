@@ -107,28 +107,28 @@ arch_profile default_profile(const device_info &info) noexcept {
     arch_profile p{};
     if (str_contains(info.arch, "gfx1151")) {
         // AMD Radeon 8060S (Strix Halo): 32 MB MALL, unified LPDDR5X, shared TDP with 16C Zen 5
-        p.b_batch_log = 4u;       // B_batch = 16 -> ~17 MB flat+buckets fits cleanly in 32 MB MALL
-        p.med_cut = 196608u;      // optimal MALL cut measured on gfx1151 c90_0/c100_0
+        p.b_batch_log = 5u;       // B_batch = 32 -> without d_flat_buf, fused bkt_data fits MALL & cuts k0/k6 by 1.8x!
+        p.med_cut = 131072u;      // optimal cut measured on gfx1151 with fused K12 (c90_0: 13.39 s vs 15.27 s)
         p.flat_cap = 262144u;
-        p.bucket_cap = 16384u;
+        p.bucket_cap = 24576u;    // generous cap for Mertens auto-tightening at med_cut=131072 on c100_0+
         p.radix_wgs_per_b = 16u;
         p.bg_cpu_threads = 4u;    // keep TDP headroom for 8060S 2.9 GHz clocks
         p.prefer_zero_copy = false;  // device VRAM keeps L2/MALL atomic caching (hipHostMallocMapped bypasses L2!)
     } else if (str_contains(info.arch, "sm_89") || str_contains(info.arch, "sm_90") ||
                str_contains(info.arch, "sm_100")) {
         // NVIDIA RTX 4090 (Ada sm_89: 128 SM, 72 MB L2, 1 TB/s GDDR6X) & Hopper/Blackwell
-        p.b_batch_log = 6u;       // B_batch = 64 -> keeps 128 SMs saturated + ~58 MB flat+bkt inside 72 MB L2
-        p.med_cut = 196608u;      // optimal cut at B=64 (cuts k2 by 3x on c90_0/c100_0 and fits 72 MB L2)
+        p.b_batch_log = 6u;       // B_batch = 64 -> keeps 128 SMs saturated + fused bkt_data inside 72 MB L2
+        p.med_cut = 131072u;      // fused K12 + lower Tier C shrinks K3 by ~30% while fitting 72 MB L2
         p.flat_cap = 262144u;
-        p.bucket_cap = 16384u;
+        p.bucket_cap = 24576u;
         p.radix_wgs_per_b = 16u;
-        p.bg_cpu_threads = 16u;   // discrete GPU: 7950X has independent TDP budget to keep up with RTX 4090
+        p.bg_cpu_threads = 16u;   // discrete GPU: 7950X has independent TDP budget
         p.prefer_zero_copy = false;
     } else {
         p.b_batch_log = (info.l2_cache_bytes >= (48u << 20)) ? 5u : 4u;
         p.med_cut = 131072u;
         p.flat_cap = 262144u;
-        p.bucket_cap = 16384u;
+        p.bucket_cap = 24576u;
         p.radix_wgs_per_b = 16u;
         p.bg_cpu_threads = info.integrated_unified ? 4u : 8u;
         p.prefer_zero_copy = false;
@@ -286,6 +286,21 @@ status event_create(event_t &ev) noexcept {
 #else
     cudaEvent_t ce = nullptr;
     cudaError_t e = cudaEventCreate(&ce);
+    ev = ce;
+    return (e == cudaSuccess) ? ok_status() : status{code::insufficient, subject::none, uint32_t(e)};
+#endif
+}
+
+status event_create_fast(event_t &ev) noexcept {
+    ev = nullptr;
+#if SBN4_GPU_HIP
+    hipEvent_t he = nullptr;
+    hipError_t e = hipEventCreateWithFlags(&he, hipEventDisableTiming);
+    ev = he;
+    return (e == hipSuccess) ? ok_status() : status{code::insufficient, subject::none, uint32_t(e)};
+#else
+    cudaEvent_t ce = nullptr;
+    cudaError_t e = cudaEventCreateWithFlags(&ce, cudaEventDisableTiming);
     ev = ce;
     return (e == cudaSuccess) ? ok_status() : status{code::insufficient, subject::none, uint32_t(e)};
 #endif

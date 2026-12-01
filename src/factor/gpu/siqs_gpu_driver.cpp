@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Pure C++ host heterogeneous GPU+CPU SIQS driver & GF(2) SpMV wrapper.
 // Never includes <hip/...> or <cuda...>; calls sbn4::gpu and sbn4::factor::siqs_gpu_ops exclusively.
-// Double-buffers GPU sieving (K0..K4) against background CPU trial division + 64-way AVX-512 IFMA cofact_batch.
+// Whole-A-polynomial GPU-resident pipeline:
+//   GPU runs entire A-polynomials (K0 -> K12 fused bucket -> K3 32KB LDS sieve -> K4 exact resieve ->
+//   K6 multi-limb trial division & SPRP-2 cofactor filter), accumulating ONLY the ~4% valid relations
+//   into a single ~544-816 KB whole-A-poly D2H buffer (~100x less PCIe traffic, 32-128x fewer syncs!).
+//   Background CPU workers emit full/1LP relations and run 64-way AVX-512 IFMA `cofact_batch` on 2LP.
 #include "factor/gpu/siqs_gpu.hpp"
 #include "common/algo.hpp"
 #include "common/machine.hpp"
@@ -24,6 +28,7 @@ inline constexpr uint32_t kLocalBatchRels = 512u;
 inline constexpr uint32_t kLocalBatchFb = 24576u;
 inline constexpr uint32_t kPendingFbCap = 8192u;
 inline constexpr uint32_t kSeenHalfWords = siqs_shared::kSeenWords / 2u;
+inline constexpr int kRingSlots = 3;
 
 inline uint32_t hash_lp_bit(uint64_t lp) noexcept {
     uint64_t h = lp * 0x9e3779b97f4a7c15ull;
@@ -103,35 +108,6 @@ bool try_record_direct_factor_gpu(siqs_shared &sh, const core::limb *u, size_t u
     return true;
 }
 
-inline void divide_out_prime_gpu(core::limb *q, size_t &qn, uint32_t p, uint32_t pinv32, uint32_t fb_idx,
-                                 uint32_t *out_fb, uint16_t &out_cnt, uint16_t max_cnt) noexcept {
-    const uint64_t inv64 = uint64_t(pinv32) * (2ull - uint64_t(p) * pinv32);
-    while (qn > 0) {
-        if (qn == 1) {
-            const uint64_t c0 = q[0] * inv64;
-            if (uint64_t((nt::u128(c0) * p) >> 64) != 0ull) break;
-            q[0] = c0;
-            if (out_cnt < max_cnt) out_fb[out_cnt++] = fb_idx;
-            if (c0 == 0) qn = 0;
-        } else {
-            core::limb tmp[kMaxLimbs];
-            uint64_t borrow = 0;
-            for (size_t j = 0; j < qn; ++j) {
-                const uint64_t qj = q[j];
-                const uint64_t diff = qj - borrow;
-                const uint64_t b1 = qj < borrow ? 1u : 0u;
-                const uint64_t cj = diff * inv64;
-                tmp[j] = cj;
-                borrow = uint64_t((nt::u128(cj) * p) >> 64) + b1;
-            }
-            if (borrow != 0ull) break;
-            while (qn > 0 && tmp[qn - 1] == 0) --qn;
-            if (qn) std::memcpy(q, tmp, qn * sizeof(core::limb));
-            if (out_cnt < max_cnt) out_fb[out_cnt++] = fb_idx;
-        }
-    }
-}
-
 struct gpu_pending_cofact {
     nt::u128 cof;
     uint32_t a_id;
@@ -143,8 +119,8 @@ struct gpu_pending_cofact {
     uint8_t is_q2;
 };
 
-// Persistent per-CPU-worker trial-division & 64-way AVX-512 IFMA cofactorization buffer.
-// Persists across chunks so cofact_batch ALWAYS executes full 64-slot batches!
+// Persistent per-CPU-worker relation emitter & 64-way AVX-512 IFMA 2LP cofactorization buffer.
+// Persists across A-polynomials so cofact_batch ALWAYS executes full 64-slot batches!
 struct gpu_tdiv_worker {
     relation_rec *local_rels = nullptr;
     uint32_t *local_fb = nullptr;
@@ -276,80 +252,94 @@ struct gpu_tdiv_worker {
     }
 };
 
-struct gpu_rep_slot {
-    bool unified = false;
-    uint32_t *d_pack = nullptr;
-    uint32_t *h_pack = nullptr;
-    uint32_t pack_max_reps = 0;
-    uint32_t pack_max_hits = 0;
-    size_t pack_bytes = 0;
-    gpu::event_t ev_k4 = nullptr;
-    gpu::event_t ev_done = nullptr;
-    gpu::event_t ev_t[6]{};
+// Whole-A-polynomial GPU accumulation slot:
+//   [0 .. 32B)                       header (uint32_t[4]: rel_cnt, fac_cnt, ovf_cnt, surv_cnt)
+//   [32B .. 32B + rel_cap*32B)       siqs_gpu_rel_rec rels[rel_cap]
+//   [+fac_cap*4B)                    uint32_t facs[fac_cap]
+struct gpu_apoly_slot {
+    siqs_gpu_a_poly_desc *d_ap_desc = nullptr;
+    siqs_gpu_a_poly_desc *h_ap_desc = nullptr;
+    uint8_t *d_buf = nullptr;
+    uint8_t *h_buf = nullptr;
+    uint32_t rel_cap = 0;
+    uint32_t fac_cap = 0;
+    size_t rel_off_bytes = 32u;
+    size_t fac_off_bytes = 0;
+    size_t buf_bytes = 0;
 
-    // Metadata for the chunk currently residing in this slot
+    gpu::event_t ev_done = nullptr;  // DisableTiming fast sync event
+    // Optional low-overhead diagnostic timing events (9 events per ENTIRE A-poly, only when timing=true)
+    gpu::event_t ev_ap0 = nullptr;
+    gpu::event_t ev_ap1 = nullptr;
+    gpu::event_t ev_k0a = nullptr;
+    gpu::event_t ev_s[6]{};
+
     bool in_flight = false;
     uint32_t a_id = 0;
-    uint32_t chunk_idx = 0;
-    uint32_t b_batch = 0;
-    uint32_t b_batch_log = 0;
+    uint32_t num_chunks = 0;
+    uint32_t b_count = 0;
+
+    uint32_t *d_hdr() const noexcept { return reinterpret_cast<uint32_t *>(d_buf); }
+    siqs_gpu_rel_rec *d_rels() const noexcept { return reinterpret_cast<siqs_gpu_rel_rec *>(d_buf + rel_off_bytes); }
+    uint32_t *d_facs() const noexcept { return reinterpret_cast<uint32_t *>(d_buf + fac_off_bytes); }
+
+    const uint32_t *h_hdr() const noexcept { return reinterpret_cast<const uint32_t *>(h_buf); }
+    const siqs_gpu_rel_rec *h_rels() const noexcept {
+        return reinterpret_cast<const siqs_gpu_rel_rec *>(h_buf + rel_off_bytes);
+    }
+    const uint32_t *h_facs() const noexcept { return reinterpret_cast<const uint32_t *>(h_buf + fac_off_bytes); }
 
     void release() noexcept {
         for (int i = 0; i < 6; ++i) {
-            if (ev_t[i]) {
-                gpu::event_destroy(ev_t[i]);
-                ev_t[i] = nullptr;
+            if (ev_s[i]) {
+                gpu::event_destroy(ev_s[i]);
+                ev_s[i] = nullptr;
             }
         }
-        if (ev_k4) {
-            gpu::event_destroy(ev_k4);
-            ev_k4 = nullptr;
+        if (ev_k0a) {
+            gpu::event_destroy(ev_k0a);
+            ev_k0a = nullptr;
+        }
+        if (ev_ap1) {
+            gpu::event_destroy(ev_ap1);
+            ev_ap1 = nullptr;
+        }
+        if (ev_ap0) {
+            gpu::event_destroy(ev_ap0);
+            ev_ap0 = nullptr;
         }
         if (ev_done) {
             gpu::event_destroy(ev_done);
             ev_done = nullptr;
         }
-        if (unified) {
-            gpu::free_unified(d_pack);
-        } else {
-            gpu::free_device(d_pack);
-            gpu::free_host_pinned(h_pack);
-        }
-        d_pack = h_pack = nullptr;
-        pack_max_reps = pack_max_hits = 0;
-        pack_bytes = 0;
+        gpu::free_device(d_buf);
+        gpu::free_host_pinned(h_buf);
+        gpu::free_device(d_ap_desc);
+        gpu::free_host_pinned(h_ap_desc);
+        d_buf = h_buf = nullptr;
+        d_ap_desc = h_ap_desc = nullptr;
+        rel_cap = fac_cap = 0;
+        buf_bytes = 0;
         in_flight = false;
     }
 
-    status allocate(uint32_t p_max_reps, uint32_t p_max_hits, bool use_unified, bool enable_timing) noexcept {
-        unified = use_unified;
-        pack_max_reps = p_max_reps;
-        pack_max_hits = p_max_hits;
-        const size_t words =
-            size_t(kGpuPackHeaderWords) + size_t(p_max_reps) * 3u + size_t(p_max_hits);
-        pack_bytes = words * sizeof(uint32_t);
-        status st = gpu::event_create(ev_k4);
-        if (st.ok()) st = gpu::event_create(ev_done);
-        if (!st.ok()) {
-            release();
-            return st;
+    status allocate(uint32_t r_cap, uint32_t f_cap, bool enable_timing) noexcept {
+        rel_cap = r_cap;
+        fac_cap = f_cap;
+        rel_off_bytes = 32u;
+        fac_off_bytes = rel_off_bytes + size_t(r_cap) * sizeof(siqs_gpu_rel_rec);
+        buf_bytes = fac_off_bytes + size_t(f_cap) * sizeof(uint32_t);
+        status st = gpu::event_create_fast(ev_done);
+        if (st.ok() && enable_timing) {
+            st = gpu::event_create(ev_ap0);
+            if (st.ok()) st = gpu::event_create(ev_ap1);
+            if (st.ok()) st = gpu::event_create(ev_k0a);
+            for (int i = 0; st.ok() && i < 6; ++i) st = gpu::event_create(ev_s[i]);
         }
-        if (enable_timing) {
-            for (int i = 0; i < 6; ++i) {
-                st = gpu::event_create(ev_t[i]);
-                if (!st.ok()) {
-                    release();
-                    return st;
-                }
-            }
-        }
-        if (unified) {
-            st = gpu::alloc_unified(reinterpret_cast<void **>(&d_pack), pack_bytes);
-            h_pack = d_pack;
-        } else {
-            st = gpu::alloc_device(reinterpret_cast<void **>(&d_pack), pack_bytes);
-            if (st.ok()) st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&h_pack), pack_bytes);
-        }
+        if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&d_ap_desc), sizeof(siqs_gpu_a_poly_desc));
+        if (st.ok()) st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&h_ap_desc), sizeof(siqs_gpu_a_poly_desc));
+        if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&d_buf), buf_bytes);
+        if (st.ok()) st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&h_buf), buf_bytes);
         if (!st.ok()) release();
         return st;
     }
@@ -358,43 +348,36 @@ struct gpu_rep_slot {
 struct gpu_siqs_ctx {
     siqs_gpu_ops ops{};
     gpu::stream_t st_gpu = nullptr;
-    gpu::stream_t st_copy = nullptr;
     siqs_gpu_fb_dev fb{};
-    siqs_gpu_a_poly_desc *d_ap_desc = nullptr;
-    siqs_gpu_a_poly_desc *h_ap_desc = nullptr;
+    siqs_gpu_n_desc *d_n_desc = nullptr;
     uint32_t *d_soln1 = nullptr;
     uint32_t *d_soln2 = nullptr;
     uint32_t *d_b_ainv = nullptr;
-    uint32_t *d_flat_buf = nullptr;
-    uint32_t *d_flat_len = nullptr;
     uint32_t *d_bkt_data = nullptr;
     uint32_t *d_bkt_len = nullptr;
-    // Shared per-B survivor scratch in VRAM (sequentially reused on st_gpu; compacted by K5 into slots[i].d_pack)
+    // Shared per-chunk survivor scratch in VRAM (reused sequentially across chunks on st_gpu)
     uint32_t *d_rep_cnt = nullptr;
     uint32_t *d_rep_upos = nullptr;
     uint32_t *d_rep_hit_cnt = nullptr;
     uint32_t *d_rep_hits = nullptr;
-    gpu_rep_slot slots[3]{};
+    gpu_apoly_slot slots[kRingSlots]{};
     uint32_t multiprocessors = 20u;
-    uint32_t eff_flat_cap = 0;
     uint32_t eff_bkt_cap = 0;
+    uint32_t kn_n = 0;
     bool timing = false;
 
     ~gpu_siqs_ctx() {
-        for (int i = 0; i < 3; ++i) slots[i].release();
+        for (int i = 0; i < kRingSlots; ++i) slots[i].release();
         gpu::free_device(d_rep_cnt);
         gpu::free_device(d_rep_upos);
         gpu::free_device(d_rep_hit_cnt);
         gpu::free_device(d_rep_hits);
-        gpu::free_device(d_flat_buf);
-        gpu::free_device(d_flat_len);
         gpu::free_device(d_bkt_data);
         gpu::free_device(d_bkt_len);
         gpu::free_device(d_soln1);
         gpu::free_device(d_soln2);
         gpu::free_device(d_b_ainv);
-        gpu::free_device(d_ap_desc);
-        gpu::free_host_pinned(h_ap_desc);
+        gpu::free_device(d_n_desc);
         gpu::free_device(fb.d_prime);
         gpu::free_device(fb.d_sqrt_kn);
         gpu::free_device(fb.d_pinv32);
@@ -403,165 +386,74 @@ struct gpu_siqs_ctx {
         gpu::free_device(fb.d_barrett_m);
         gpu::free_device(fb.d_logp);
         gpu::free_device(fb.d_block_thresh);
-        if (st_copy) gpu::stream_destroy(st_copy);
         if (st_gpu) gpu::stream_destroy(st_gpu);
         siqs_gpu_release_ops(ops);
     }
 };
 
-struct chunk_tdiv_job {
+struct apoly_finish_job {
     siqs_shared *sh = nullptr;
     gpu_tdiv_worker *workers = nullptr;
-    const gpu_rep_slot *slot = nullptr;
-    std::atomic<uint32_t> next_t{0};
-    std::atomic<uint64_t> surv_count{0};
+    const gpu_apoly_slot *slot = nullptr;
+    uint32_t rel_cnt = 0;
+    std::atomic<uint32_t> next_r{0};
 };
 
-void chunk_tdiv_worker_fn(void *p, unsigned rank, unsigned /*width*/) {
-    auto &job = *static_cast<chunk_tdiv_job *>(p);
+void apoly_finish_worker_fn(void *p, unsigned rank, unsigned /*width*/) {
+    auto &job = *static_cast<apoly_finish_job *>(p);
     siqs_shared &sh = *job.sh;
-    const gpu_rep_slot &slot = *job.slot;
-    const a_poly_rec &ap = sh.a_polys[slot.a_id];
-    const factor_base &fb = sh.fb;
-    const uint32_t M = sh.cfg.sieve_half;
-    const uint32_t B_batch = slot.b_batch;
-    const uint32_t *h_pack = slot.h_pack;
-    const uint32_t *h_bbase = h_pack + 4u;
-    const uint32_t *h_bcnt = h_pack + 68u;
-    const uint32_t *h_meta = h_pack + kGpuPackHeaderWords;
-    const uint32_t *h_hit_off = h_meta + slot.pack_max_reps;
-    const uint32_t *h_hit_cnt = h_hit_off + slot.pack_max_reps;
-    const uint32_t *h_hits = h_hit_cnt + slot.pack_max_reps;
+    const gpu_apoly_slot &slot = *job.slot;
+    const siqs_gpu_rel_rec *rels = slot.h_rels();
+    const uint32_t *facs = slot.h_facs();
+    const uint32_t rel_cnt = job.rel_cnt;
+    const uint32_t fac_cap = slot.fac_cap;
     gpu_tdiv_worker &wk = job.workers[rank];
 
-    uint64_t loc_surv = 0;
     while (true) {
-        const uint32_t t = job.next_t.fetch_add(1u, std::memory_order_relaxed);
-        if (t >= B_batch) break;
-
-        const uint32_t r_lo = h_bbase[t];
-        const uint32_t r_cnt = h_bcnt[t];
-        if (r_cnt == 0u) continue;
-        const uint32_t r_hi = r_lo + r_cnt;
-        loc_surv += uint64_t(r_cnt);
-
-        // Exact inverse Gray-code mapping for chunked batch (even: +t, odd: B_batch - 1 - t)
-        const uint32_t b_idx = (slot.chunk_idx & 1u) ? (slot.chunk_idx * B_batch + (B_batch - 1u - t))
-                                                     : (slot.chunk_idx * B_batch + t);
-        sint cur_b;
-        reconstruct_b(ap, b_idx, cur_b);
-
-        for (uint32_t r = r_lo; r < r_hi; ++r) {
-            const uint32_t u_pos = h_meta[r];
-            const int32_t x = int32_t(u_pos) - int32_t(M);
-
-            sint u_val;
-            smul_i64(u_val, ap.a, ap.is_q2 ? (int64_t(x) * 2) : int64_t(x));
-            sadd(u_val, u_val, cur_b);
-
-            core::limb u2[2u * kMaxLimbs];
-            const size_t u2n = umul(u2, u_val.d, u_val.n, u_val.d, u_val.n);
-
-            const int cmp = ucmp(u2, u2n, sh.kn.d, sh.kn.n);
-            if (cmp == 0) {
+        const uint32_t lo = job.next_r.fetch_add(32u, std::memory_order_relaxed);
+        if (lo >= rel_cnt) break;
+        const uint32_t hi = (lo + 32u < rel_cnt) ? (lo + 32u) : rel_cnt;
+        for (uint32_t r = lo; r < hi; ++r) {
+            const siqs_gpu_rel_rec &rec = rels[r];
+            if (rec.kind == 3u) {
+                // Rare direct factor u^2 == kN found on GPU
+                const a_poly_rec &ap = sh.a_polys[rec.a_id];
+                sint cur_b, u_val;
+                reconstruct_b(ap, rec.b_idx, cur_b);
+                smul_i64(u_val, ap.a, ap.is_q2 ? (int64_t(rec.x) * 2) : int64_t(rec.x));
+                sadd(u_val, u_val, cur_b);
                 try_record_direct_factor_gpu(sh, u_val.d, u_val.n);
                 continue;
             }
-            const bool q_neg = cmp < 0;
-            core::limb diff[2u * kMaxLimbs];
-            size_t dn = q_neg ? usub(diff, sh.kn.d, sh.kn.n, u2, u2n) : usub(diff, u2, u2n, sh.kn.d, sh.kn.n);
+            if (rec.fac_off + rec.fac_cnt > fac_cap) continue;
+            const uint32_t *fbuf = facs + rec.fac_off;
 
-            if (ap.is_q2) {
-                for (size_t j = 0; j < dn; ++j) {
-                    const uint64_t lo = diff[j] >> 2;
-                    const uint64_t hi = (j + 1u < dn) ? (diff[j + 1u] << 62) : 0ull;
-                    diff[j] = lo | hi;
-                }
-                while (dn > 0 && diff[dn - 1] == 0) --dn;
-            }
-
-            core::limb q[kMaxLimbs];
-            size_t qn = udivexact(q, diff, dn, ap.a.d, ap.a.n);
-            if (qn == 0) continue;
-
-            uint32_t fac_buf[256];
-            uint16_t fac_cnt = 0;
-
-            // 1. Strip powers of 2
-            if (q[0] == 0 || (q[0] & 1u) == 0u) {
-                unsigned tz = 0;
-                size_t wz = 0;
-                while (wz < qn && q[wz] == 0) ++wz;
-                if (wz < qn) tz = unsigned(wz * 64u + unsigned(__builtin_ctzll(q[wz])));
-                if (tz > 0) {
-                    const size_t ws = tz >> 6;
-                    const unsigned bs = tz & 63u;
-                    if (bs == 0) {
-                        for (size_t j = 0; j + ws < qn; ++j) q[j] = q[j + ws];
-                    } else {
-                        for (size_t j = 0; j + ws < qn; ++j) {
-                            uint64_t lo = q[j + ws] >> bs;
-                            uint64_t hi = (j + ws + 1u < qn) ? (q[j + ws + 1u] << (64u - bs)) : 0ull;
-                            q[j] = lo | hi;
-                        }
-                    }
-                    qn -= ws;
-                    while (qn > 0 && q[qn - 1] == 0) --qn;
-                    for (unsigned tz_i = 0; tz_i < tz && fac_cnt < 256u; ++tz_i) fac_buf[fac_cnt++] = 0u;
-                }
-            }
-
-            // 2. Strip A-factors & multiplier k-factors (disabled in GPU soln1/soln2)
-            for (uint8_t v = 0; v < ap.s; ++v) {
-                const uint32_t idx = ap.fb_idx[v];
-                divide_out_prime_gpu(q, qn, fb.prime[idx], fb.pinv32[idx], idx, fac_buf, fac_cnt, 256u);
-            }
-            for (uint32_t kf = 0; kf < fb.num_k_facs; ++kf) {
-                const uint32_t idx = fb.k_fac_idx[kf];
-                divide_out_prime_gpu(q, qn, fb.prime[idx], fb.pinv32[idx], idx, fac_buf, fac_cnt, 256u);
-            }
-
-            // 3. Strip ALL odd FB primes found by GPU K4 exact resieve (packed by parallel K5)
-            const uint32_t h_lo = h_hit_off[r];
-            const uint32_t h_hi = h_lo + h_hit_cnt[r];
-            for (uint32_t h = h_lo; h < h_hi; ++h) {
-                const uint32_t idx = h_hits[h];
-                divide_out_prime_gpu(q, qn, fb.prime[idx], fb.pinv32[idx], idx, fac_buf, fac_cnt, 256u);
-            }
-
-            // 4. Classify cofactor: full / 1LP / 64-way AVX-512 IFMA batched 2LP
-            if (qn > 1u) continue;
-            const uint64_t cof = (qn == 0) ? 1ull : q[0];
-            uint64_t rel_lps[max_relation_lps] = {0, 0, 0};
-            if (cof == 1ull) {
-                wk.emit_relation(sh, slot.a_id, x, uint16_t(b_idx), q_neg, ap.is_q2 ? 1u : 0u, fac_buf, fac_cnt,
-                                 rel_lps, 0u);
-            } else if (cof <= sh.cfg.lp1_bound) {
-                const nt::u128 pmax2 = nt::u128(fb.max_prime) * nt::u128(fb.max_prime);
-                if (nt::u128(cof) >= pmax2 && !is_sprp2_u64(cof)) continue;
-                rel_lps[0] = cof;
-                wk.emit_relation(sh, slot.a_id, x, uint16_t(b_idx), q_neg, ap.is_q2 ? 1u : 0u, fac_buf, fac_cnt,
-                                 rel_lps, 1u);
-            } else if (sh.cfg.use_dlp && cof <= sh.cfg.lp2_bound) {
-                if (is_sprp2_u64(cof)) continue;
-                if (wk.pend_cnt >= kCofactBatchMax || wk.pend_fb_used + fac_cnt > kPendingFbCap) {
+            if (rec.kind == 0u) {
+                const uint64_t rlps[max_relation_lps] = {0, 0, 0};
+                wk.emit_relation(sh, rec.a_id, rec.x, rec.b_idx, rec.q_neg != 0u, rec.is_q2, fbuf, rec.fac_cnt, rlps,
+                                 0u);
+            } else if (rec.kind == 1u) {
+                const uint64_t rlps[max_relation_lps] = {rec.cof, 0, 0};
+                wk.emit_relation(sh, rec.a_id, rec.x, rec.b_idx, rec.q_neg != 0u, rec.is_q2, fbuf, rec.fac_cnt, rlps,
+                                 1u);
+            } else if (rec.kind == 2u) {
+                if (wk.pend_cnt >= kCofactBatchMax || wk.pend_fb_used + rec.fac_cnt > kPendingFbCap) {
                     wk.flush_pending(sh);
                 }
                 gpu_pending_cofact &pc = wk.pend_cof[wk.pend_cnt++];
-                pc.cof = nt::u128(cof);
-                pc.a_id = slot.a_id;
-                pc.x = x;
-                pc.b_idx = uint16_t(b_idx);
+                pc.cof = nt::u128(rec.cof);
+                pc.a_id = rec.a_id;
+                pc.x = rec.x;
+                pc.b_idx = rec.b_idx;
                 pc.fac_off = uint16_t(wk.pend_fb_used);
-                pc.fac_cnt = fac_cnt;
-                pc.q_neg = q_neg ? 1u : 0u;
-                pc.is_q2 = ap.is_q2 ? 1u : 0u;
-                if (fac_cnt) std::memcpy(wk.pend_fb + wk.pend_fb_used, fac_buf, fac_cnt * sizeof(uint32_t));
-                wk.pend_fb_used += fac_cnt;
+                pc.fac_cnt = rec.fac_cnt;
+                pc.q_neg = rec.q_neg;
+                pc.is_q2 = rec.is_q2;
+                if (rec.fac_cnt) std::memcpy(wk.pend_fb + wk.pend_fb_used, fbuf, rec.fac_cnt * sizeof(uint32_t));
+                wk.pend_fb_used += rec.fac_cnt;
             }
         }
     }
-    job.surv_count.fetch_add(loc_surv, std::memory_order_relaxed);
 }
 
 struct flush_workers_job {
@@ -581,6 +473,7 @@ void fill_a_poly_desc(const a_poly_rec &ap, const sint &b0, siqs_gpu_a_poly_desc
     desc.is_q2 = ap.is_q2;
     desc.a_n = uint32_t(ap.a.n);
     desc.b0_n = uint32_t(b0.n);
+    desc.b0_plus_a = ap.b0_plus_a;
     for (size_t i = 0; i < ap.a.n; ++i) desc.a_limbs[i] = ap.a.d[i];
     for (size_t i = 0; i < b0.n; ++i) desc.b0_limbs[i] = b0.d[i];
     for (uint32_t v = 0; v < ap.s; ++v) {
@@ -590,165 +483,168 @@ void fill_a_poly_desc(const a_poly_rec &ap, const sint &b0, siqs_gpu_a_poly_desc
     }
 }
 
-status enqueue_chunk_gpu(gpu_siqs_ctx &gctx, const gpu::arch_profile &prof, uint32_t max_reps_per_b,
-                         uint32_t max_hits_per_rep, uint32_t a_id, const a_poly_rec &ap, const sint *b0_if_init,
-                         uint32_t chunk_idx, uint32_t eff_b_log, gpu_rep_slot &slot) noexcept {
+// Enqueue an ENTIRE A-polynomial (all 2^(s-1) B-polys = `num_chunks` chunks) on `st_gpu`
+// followed by ONE single ~544-816 KB D2H copy of ONLY the GPU-filtered ~4% valid relations!
+status enqueue_apoly_gpu(gpu_siqs_ctx &gctx, const gpu::arch_profile &prof, uint32_t max_reps_per_b,
+                         uint32_t max_hits_per_rep, uint32_t a_id, const a_poly_rec &ap, const sint &b0,
+                         uint32_t eff_b_log, gpu_apoly_slot &slot) noexcept {
     const uint32_t b_batch = 1u << eff_b_log;
+    const uint32_t b_count = 1u << (ap.s - 1u);
+    const uint32_t num_chunks = b_count >> eff_b_log;
+    const uint32_t bkt_len_cnt = (gctx.fb.med_end_gpu < gctx.fb.fb_size) ? (b_batch * gctx.fb.num_blocks) : 0u;
+    uint32_t *d_bkt_len_zero = bkt_len_cnt ? gctx.d_bkt_len : nullptr;
+
     siqs_gpu_chunk_dev ck{};
     ck.b_batch_log = eff_b_log;
     ck.b_batch = b_batch;
     ck.multiprocessors = gctx.multiprocessors;
-    ck.flat_cap = gctx.eff_flat_cap;
     ck.bkt_cap = gctx.eff_bkt_cap;
     ck.radix_wgs = prof.radix_wgs_per_b;
     ck.max_reps_per_b = max_reps_per_b;
     ck.max_hits_per_rep = max_hits_per_rep;
-    ck.d_flat_buf = gctx.d_flat_buf;
-    ck.d_flat_len = gctx.d_flat_len;
     ck.d_bkt_data = gctx.d_bkt_data;
     ck.d_bkt_len = gctx.d_bkt_len;
     ck.d_rep_cnt = gctx.d_rep_cnt;
     ck.d_rep_upos = gctx.d_rep_upos;
     ck.d_rep_hit_cnt = gctx.d_rep_hit_cnt;
     ck.d_rep_hits = gctx.d_rep_hits;
-    ck.d_pack = slot.d_pack;
-    ck.pack_max_reps = slot.pack_max_reps;
-    ck.pack_max_hits = slot.pack_max_hits;
 
-    status st = ok_status();
-    if (gctx.timing) (void)gpu::event_record(slot.ev_t[0], gctx.st_gpu);
+    siqs_gpu_apoly_out aout{};
+    aout.d_hdr = slot.d_hdr();
+    aout.d_rels = slot.d_rels();
+    aout.d_facs = slot.d_facs();
+    aout.rel_cap = slot.rel_cap;
+    aout.fac_cap = slot.fac_cap;
+    aout.a_id = a_id;
 
-    if (chunk_idx == 0u) {
-        fill_a_poly_desc(ap, *b0_if_init, *gctx.h_ap_desc);
-        st = gpu::memcpy_h2d(gctx.d_ap_desc, gctx.h_ap_desc, sizeof(siqs_gpu_a_poly_desc), gctx.st_gpu);
-        if (!st.ok()) return st;
-        st = gctx.ops.init_a_poly(gctx.fb, gctx.d_ap_desc, ap.s, gctx.d_soln1, gctx.d_soln2, gctx.d_b_ainv,
-                                  gctx.st_gpu);
-    } else {
-        // Single-bit Gray step from gray_hi(chunk_idx - 1) to gray_hi(chunk_idx)
-        const uint32_t g_prev = (chunk_idx - 1u) ^ ((chunk_idx - 1u) >> 1u);
-        const uint32_t g_curr = chunk_idx ^ (chunk_idx >> 1u);
-        const uint32_t hi_bit = unsigned(__builtin_ctz(g_prev ^ g_curr));
-        const uint32_t v = eff_b_log + hi_bit + 1u;
-        const bool add_delta = ((g_curr >> hi_bit) & 1u) != 0u;
-        const uint32_t *d_delta = gctx.d_b_ainv + size_t(v) * gctx.fb.fb_stride;
-        st = gctx.ops.step_chunk(gctx.fb, d_delta, add_delta, gctx.d_soln1, gctx.d_soln2, gctx.st_gpu);
-    }
-    if (!st.ok()) return st;
-    if (gctx.timing) (void)gpu::event_record(slot.ev_t[1], gctx.st_gpu);
-
-    // Zero tiny chunk counters
-    if (gctx.fb.med_end_gpu < gctx.fb.fb_size) {
-        st = gpu::memset_async(gctx.d_flat_len, 0, size_t(b_batch) * sizeof(uint32_t), gctx.st_gpu);
-        if (!st.ok()) return st;
-        st = gpu::memset_async(gctx.d_bkt_len, 0, size_t(b_batch) * gctx.fb.num_blocks * sizeof(uint32_t), gctx.st_gpu);
-        if (!st.ok()) return st;
-    }
-    st = gpu::memset_async(gctx.d_rep_cnt, 0, size_t(b_batch) * sizeof(uint32_t), gctx.st_gpu);
-    if (!st.ok()) return st;
-    st = gpu::memset_async(slot.d_pack, 0, 16u, gctx.st_gpu);
+    fill_a_poly_desc(ap, b0, *slot.h_ap_desc);
+    status st = gpu::memcpy_h2d(slot.d_ap_desc, slot.h_ap_desc, sizeof(siqs_gpu_a_poly_desc), gctx.st_gpu);
     if (!st.ok()) return st;
 
-    // K1: Wave32-ballot flat scatter (`p >= med_cut`) — Level-2 arch override if bound, else Level-0/1
-    {
-        gpu::func_t fn1 = (eff_b_log == 4u) ? gctx.ops.fn_flat_scatter_b4
-                          : (eff_b_log == 5u ? gctx.ops.fn_flat_scatter_b5 : nullptr);
-        if (fn1 && gctx.fb.med_end_gpu < gctx.fb.fb_size) {
-            uint32_t med_end = gctx.fb.med_end_gpu;
-            uint32_t fb_size = gctx.fb.fb_size;
-            uint32_t fb_stride = gctx.fb.fb_stride;
-            uint32_t total_len = gctx.fb.total_len;
-            uint32_t flat_cap = ck.flat_cap;
-            void *params[] = {&gctx.fb.d_prime, &gctx.fb.d_logp, &gctx.d_soln1, &gctx.d_soln2, &gctx.d_b_ainv,
-                              &med_end,         &fb_size,        &fb_stride,    &total_len,    &flat_cap,
-                              &ck.d_flat_buf,   &ck.d_flat_len};
-            const uint32_t gx = (fb_size - med_end + 255u) / 256u;
-            st = gpu::launch_func(fn1, gx, 1u, 1u, 256u, 1u, 1u, 0u, gctx.st_gpu, params);
+    const uint32_t sample_chunk = (num_chunks > 1u) ? 1u : 0u;
+    if (gctx.timing) (void)gpu::event_record(slot.ev_ap0, gctx.st_gpu);
+
+    for (uint32_t chunk_idx = 0u; chunk_idx < num_chunks; ++chunk_idx) {
+        const bool rec_sample = gctx.timing && (chunk_idx == sample_chunk);
+        if (rec_sample) (void)gpu::event_record(slot.ev_s[0], gctx.st_gpu);
+
+        if (chunk_idx == 0u) {
+            st = gctx.ops.init_a_poly(gctx.fb, slot.d_ap_desc, ap.s, gctx.d_soln1, gctx.d_soln2, gctx.d_b_ainv,
+                                      d_bkt_len_zero, bkt_len_cnt, gctx.d_rep_cnt, b_batch, aout.d_hdr, gctx.st_gpu);
+            if (st.ok() && gctx.timing) (void)gpu::event_record(slot.ev_k0a, gctx.st_gpu);
         } else {
-            st = gctx.ops.flat_scatter(gctx.fb, gctx.d_soln1, gctx.d_soln2, gctx.d_b_ainv, ck, gctx.st_gpu);
+            const uint32_t g_prev = (chunk_idx - 1u) ^ ((chunk_idx - 1u) >> 1u);
+            const uint32_t g_curr = chunk_idx ^ (chunk_idx >> 1u);
+            const uint32_t hi_bit = unsigned(__builtin_ctz(g_prev ^ g_curr));
+            const uint32_t v = eff_b_log + hi_bit + 1u;
+            const bool add_delta = ((g_curr >> hi_bit) & 1u) != 0u;
+            const uint32_t *d_delta = gctx.d_b_ainv + size_t(v) * gctx.fb.fb_stride;
+            st = gctx.ops.step_chunk(gctx.fb, d_delta, add_delta, gctx.d_soln1, gctx.d_soln2, d_bkt_len_zero,
+                                     bkt_len_cnt, gctx.d_rep_cnt, b_batch, gctx.st_gpu);
         }
-    }
-    if (!st.ok()) return st;
-    if (gctx.timing) (void)gpu::event_record(slot.ev_t[2], gctx.st_gpu);
-
-    // K2: Coalesced LDS radix bucketing
-    st = gctx.ops.radix_bucket(gctx.fb, ck, gctx.st_gpu);
-    if (!st.ok()) return st;
-    if (gctx.timing) (void)gpu::event_record(slot.ev_t[3], gctx.st_gpu);
-
-    // K3: 32 KB LDS block sieve + SWAR survivor scan — Level-2 arch override if bound, else Level-0/1
-    {
-        gpu::func_t fn3 = (eff_b_log == 4u) ? gctx.ops.fn_sieve_block_b4
-                          : (eff_b_log == 5u ? gctx.ops.fn_sieve_block_b5 : nullptr);
-        if (fn3) {
-            uint32_t spv_end = gctx.fb.spv_end;
-            uint32_t tb = gctx.fb.tier_b_start;
-            uint32_t tc = gctx.fb.tier_c_start;
-            uint32_t med_end = gctx.fb.med_end_gpu;
-            uint32_t fb_size = gctx.fb.fb_size;
-            uint32_t fb_stride = gctx.fb.fb_stride;
-            uint32_t num_blocks = gctx.fb.num_blocks;
-            uint32_t bkt_cap = ck.bkt_cap;
-            uint32_t mrep = ck.max_reps_per_b;
-            void *params[] = {&gctx.fb.d_prime, &gctx.fb.d_barrett32, &gctx.fb.d_logp,   &gctx.fb.d_block_thresh,
-                              &gctx.d_soln1,    &gctx.d_soln2,        &gctx.d_b_ainv,    &spv_end,
-                              &tb,              &tc,                  &med_end,          &fb_size,
-                              &fb_stride,       &num_blocks,          &ck.d_bkt_data,    &ck.d_bkt_len,
-                              &bkt_cap,         &mrep,                &ck.d_rep_cnt,     &ck.d_rep_upos,
-                              &ck.d_rep_hit_cnt};
-            st = gpu::launch_func(fn3, num_blocks, b_batch, 1u, 256u, 1u, 1u, 0u, gctx.st_gpu, params);
-        } else {
-            st = gctx.ops.sieve_block_32k(gctx.fb, gctx.d_soln1, gctx.d_soln2, gctx.d_b_ainv, ck, gctx.st_gpu);
-        }
-    }
-    if (!st.ok()) return st;
-    if (gctx.timing) (void)gpu::event_record(slot.ev_t[4], gctx.st_gpu);
-
-    // K4: Exact zero-division GPU resieve over ALL odd FB primes — Level-2 arch override if bound
-    {
-        gpu::func_t fn4 = (eff_b_log == 4u) ? gctx.ops.fn_resieve_b4
-                          : (eff_b_log == 5u ? gctx.ops.fn_resieve_b5 : nullptr);
-        if (fn4 && gctx.fb.fb_size > 1u) {
-            uint32_t fb_size = gctx.fb.fb_size;
-            uint32_t fb_stride = gctx.fb.fb_stride;
-            uint32_t total_len = gctx.fb.total_len;
-            uint32_t mrep = ck.max_reps_per_b;
-            uint32_t mhits = ck.max_hits_per_rep;
-            void *params[] = {&gctx.fb.d_prime, &gctx.fb.d_pinv32, &gctx.fb.d_qmax32, &gctx.d_soln1,
-                              &gctx.d_soln2,    &gctx.d_b_ainv,    &fb_size,          &fb_stride,
-                              &total_len,       &mrep,             &mhits,            &ck.d_rep_cnt,
-                              &ck.d_rep_upos,   &ck.d_rep_hit_cnt, &ck.d_rep_hits};
-            const uint32_t gx = (fb_size - 1u + 255u) / 256u;
-            uint32_t gy = (gx < 64u) ? 4u : ((gx < 160u) ? 2u : 1u);
-            if (gy > b_batch) gy = b_batch;
-            st = gpu::launch_func(fn4, gx, gy, 1u, 256u, 1u, 1u, 0u, gctx.st_gpu, params);
-        } else {
-            st = gctx.ops.resieve_survivors(gctx.fb, gctx.d_soln1, gctx.d_soln2, gctx.d_b_ainv, ck, gctx.st_gpu);
-        }
-    }
-    if (!st.ok()) return st;
-    // K5: Compact survivors + prime hits into 1 contiguous buffer `slot.d_pack` (15x-46x less PCIe D2H!)
-    st = gctx.ops.compact_survivors(ck, gctx.st_gpu);
-    if (!st.ok()) return st;
-    if (gctx.timing) (void)gpu::event_record(slot.ev_t[5], gctx.st_gpu);
-
-    // Single DMA transfer on dedicated `st_copy` (100% overlapped with next GPU chunk!)
-    if (!slot.unified) {
-        st = gpu::event_record(slot.ev_k4, gctx.st_gpu);
-        if (st.ok()) st = gpu::stream_wait_event(gctx.st_copy, slot.ev_k4);
-        if (st.ok()) st = gpu::memcpy_d2h(slot.h_pack, slot.d_pack, slot.pack_bytes, gctx.st_copy);
-        if (st.ok()) st = gpu::event_record(slot.ev_done, gctx.st_copy);
         if (!st.ok()) return st;
-    } else {
-        st = gpu::event_record(slot.ev_done, gctx.st_gpu);
+        if (rec_sample) (void)gpu::event_record(slot.ev_s[1], gctx.st_gpu);
+
+        // K12: Single-pass fused large-prime scatter + LDS radix bucketing (no d_flat_buf, no K2!)
+        {
+            gpu::func_t fn12 = (eff_b_log == 4u) ? gctx.ops.fn_fused_bucket_b4
+                               : (eff_b_log == 5u ? gctx.ops.fn_fused_bucket_b5
+                                                  : (eff_b_log == 6u ? gctx.ops.fn_fused_bucket_b6 : nullptr));
+            if (fn12 && gctx.fb.med_end_gpu < gctx.fb.fb_size) {
+                uint32_t med_end = gctx.fb.med_end_gpu;
+                uint32_t fb_size = gctx.fb.fb_size;
+                uint32_t fb_stride = gctx.fb.fb_stride;
+                uint32_t total_len = gctx.fb.total_len;
+                uint32_t num_blocks = gctx.fb.num_blocks;
+                uint32_t bkt_cap = ck.bkt_cap;
+                void *params[] = {&gctx.fb.d_prime, &gctx.fb.d_logp, &gctx.d_soln1,  &gctx.d_soln2,
+                                  &gctx.d_b_ainv,   &med_end,        &fb_size,       &fb_stride,
+                                  &total_len,       &num_blocks,     &bkt_cap,       &ck.d_bkt_data,
+                                  &ck.d_bkt_len};
+                const uint32_t gx = (fb_size - med_end + 255u) / 256u;
+                st = gpu::launch_func(fn12, gx, 1u, 1u, 256u, 1u, 1u, 0u, gctx.st_gpu, params);
+            } else {
+                st = gctx.ops.fused_bucket(gctx.fb, gctx.d_soln1, gctx.d_soln2, gctx.d_b_ainv, ck, gctx.st_gpu);
+            }
+        }
         if (!st.ok()) return st;
+        if (rec_sample) (void)gpu::event_record(slot.ev_s[2], gctx.st_gpu);
+
+        // K3: 32 KB LDS block sieve (load-balanced Tier A0/A1/B0/B1/C + uint4 bucket drain + SWAR scan)
+        {
+            gpu::func_t fn3 = (eff_b_log == 4u) ? gctx.ops.fn_sieve_block_b4
+                              : (eff_b_log == 5u ? gctx.ops.fn_sieve_block_b5
+                                                 : (eff_b_log == 6u ? gctx.ops.fn_sieve_block_b6 : nullptr));
+            if (fn3) {
+                uint32_t spv_end = gctx.fb.spv_end;
+                uint32_t ta1 = gctx.fb.tier_a1_start;
+                uint32_t tb = gctx.fb.tier_b_start;
+                uint32_t tb1 = gctx.fb.tier_b1_start;
+                uint32_t tc = gctx.fb.tier_c_start;
+                uint32_t med_end = gctx.fb.med_end_gpu;
+                uint32_t fb_size = gctx.fb.fb_size;
+                uint32_t fb_stride = gctx.fb.fb_stride;
+                uint32_t num_blocks = gctx.fb.num_blocks;
+                uint32_t bkt_cap = ck.bkt_cap;
+                uint32_t mrep = ck.max_reps_per_b;
+                void *params[] = {&gctx.fb.d_prime, &gctx.fb.d_barrett32, &gctx.fb.d_logp,   &gctx.fb.d_block_thresh,
+                                  &gctx.d_soln1,    &gctx.d_soln2,        &gctx.d_b_ainv,    &spv_end,
+                                  &ta1,             &tb,                  &tb1,              &tc,
+                                  &med_end,         &fb_size,             &fb_stride,        &num_blocks,
+                                  &ck.d_bkt_data,   &ck.d_bkt_len,        &bkt_cap,          &mrep,
+                                  &ck.d_rep_cnt,    &ck.d_rep_upos,       &ck.d_rep_hit_cnt};
+                st = gpu::launch_func(fn3, num_blocks, b_batch, 1u, 256u, 1u, 1u, 0u, gctx.st_gpu, params);
+            } else {
+                st = gctx.ops.sieve_block_32k(gctx.fb, gctx.d_soln1, gctx.d_soln2, gctx.d_b_ainv, ck, gctx.st_gpu);
+            }
+        }
+        if (!st.ok()) return st;
+        if (rec_sample) (void)gpu::event_record(slot.ev_s[3], gctx.st_gpu);
+
+        // K4: Exact zero-division GPU resieve over ALL odd FB primes
+        {
+            gpu::func_t fn4 = (eff_b_log == 4u) ? gctx.ops.fn_resieve_b4
+                              : (eff_b_log == 5u ? gctx.ops.fn_resieve_b5
+                                                 : (eff_b_log == 6u ? gctx.ops.fn_resieve_b6 : nullptr));
+            if (fn4 && gctx.fb.fb_size > 1u) {
+                uint32_t fb_size = gctx.fb.fb_size;
+                uint32_t fb_stride = gctx.fb.fb_stride;
+                uint32_t total_len = gctx.fb.total_len;
+                uint32_t mrep = ck.max_reps_per_b;
+                uint32_t mhits = ck.max_hits_per_rep;
+                void *params[] = {&gctx.fb.d_prime, &gctx.fb.d_pinv32, &gctx.fb.d_qmax32, &gctx.d_soln1,
+                                  &gctx.d_soln2,    &gctx.d_b_ainv,    &fb_size,          &fb_stride,
+                                  &total_len,       &mrep,             &mhits,            &ck.d_rep_cnt,
+                                  &ck.d_rep_upos,   &ck.d_rep_hit_cnt, &ck.d_rep_hits};
+                const uint32_t gx = (fb_size - 1u + 255u) / 256u;
+                uint32_t gy = (gx < 64u) ? 4u : ((gx < 160u) ? 2u : 1u);
+                if (gy > b_batch) gy = b_batch;
+                st = gpu::launch_func(fn4, gx, gy, 1u, 256u, 1u, 1u, 0u, gctx.st_gpu, params);
+            } else {
+                st = gctx.ops.resieve_survivors(gctx.fb, gctx.d_soln1, gctx.d_soln2, gctx.d_b_ainv, ck, gctx.st_gpu);
+            }
+        }
+        if (!st.ok()) return st;
+        if (rec_sample) (void)gpu::event_record(slot.ev_s[4], gctx.st_gpu);
+
+        // K6: GPU exact multi-limb trial division + SPRP-2 cofactor filter -> appends ~4% valid rels to slot!
+        aout.chunk_idx = chunk_idx;
+        st = gctx.ops.tdiv_filter(gctx.fb, slot.d_ap_desc, ck, aout, gctx.kn_n, gctx.st_gpu);
+        if (!st.ok()) return st;
+        if (rec_sample) (void)gpu::event_record(slot.ev_s[5], gctx.st_gpu);
     }
+
+    if (gctx.timing) (void)gpu::event_record(slot.ev_ap1, gctx.st_gpu);
+
+    // Single DMA transfer per ENTIRE A-polynomial directly on `st_gpu` (zero cross-stream WDDM fence!)
+    st = gpu::memcpy_d2h(slot.h_buf, slot.d_buf, slot.buf_bytes, gctx.st_gpu);
+    if (st.ok()) st = gpu::event_record(slot.ev_done, gctx.st_gpu);
+    if (!st.ok()) return st;
 
     slot.in_flight = true;
     slot.a_id = a_id;
-    slot.chunk_idx = chunk_idx;
-    slot.b_batch = b_batch;
-    slot.b_batch_log = eff_b_log;
+    slot.num_chunks = num_chunks;
+    slot.b_count = b_count;
     return ok_status();
 }
 
@@ -781,7 +677,7 @@ status siqs_gpu_run(const exec &e, const core::limb *n, size_t nm, const siqs_pa
     if (!st.ok()) return st;
     gpu::arch_profile prof = gp.use_custom_profile ? gp.profile : gpu::default_profile(dev_info);
     if (prof.b_batch_log < 2u) prof.b_batch_log = 2u;
-    if (prof.b_batch_log > 6u) prof.b_batch_log = 6u;
+    if (prof.b_batch_log > 7u) prof.b_batch_log = 7u;
     if (gstats) {
         gstats->device = dev_info;
         gstats->active_profile = prof;
@@ -869,10 +765,11 @@ status siqs_gpu_run(const exec &e, const core::limb *n, size_t nm, const siqs_pa
         stats->used_q2 = sh.cfg.use_q2;
     }
 
-    // Initialize GPU context, ops dispatch table, and upload read-only Factor Base once!
+    // Initialize GPU context, ops dispatch table, and upload read-only Factor Base + N descriptor once!
     gpu_siqs_ctx gctx{};
     gctx.ops = siqs_gpu_default_ops(dev_info);
     gctx.multiprocessors = dev_info.multiprocessors ? dev_info.multiprocessors : 20u;
+    gctx.kn_n = uint32_t(sh.kn.n);
     gctx.timing = gp.enable_kernel_timing;
     if (gp.arch_module_path && gp.arch_module_path[0]) {
         st = siqs_gpu_bind_arch_module(gctx.ops, gp.arch_module_path);
@@ -880,7 +777,6 @@ status siqs_gpu_run(const exec &e, const core::limb *n, size_t nm, const siqs_pa
         if (gstats) gstats->arch_module_loaded = true;
     }
     st = gpu::stream_create(gctx.st_gpu);
-    if (st.ok()) st = gpu::stream_create(gctx.st_copy);
     if (!st.ok()) return st;
 
     const uint32_t fb_n = sh.fb.size;
@@ -893,42 +789,43 @@ status siqs_gpu_run(const exec &e, const core::limb *n, size_t nm, const siqs_pa
     const uint32_t max_reps_per_b = gp.max_reps_per_b ? gp.max_reps_per_b : 512u;
     const uint32_t max_hits_per_rep = gp.max_hits_per_rep ? gp.max_hits_per_rep : 64u;
 
-    // Partition FB tiers cleanly on host
+    // Partition FB tiers cleanly on host (Tier A0 <256, A1 <1024, B0 <4096, B1 <32768, C <med_cut, Large >=med_cut)
+    uint32_t tier_a1 = uint32_t(algo::lower_bound(sh.fb.prime, sh.fb.prime + fb_n, 256u) - sh.fb.prime);
+    if (tier_a1 < sh.cfg.spv_end) tier_a1 = sh.cfg.spv_end;
     uint32_t tier_b = uint32_t(algo::lower_bound(sh.fb.prime, sh.fb.prime + fb_n, 1024u) - sh.fb.prime);
-    if (tier_b < sh.cfg.spv_end) tier_b = sh.cfg.spv_end;
+    if (tier_b < tier_a1) tier_b = tier_a1;
+    uint32_t tier_b1 = uint32_t(algo::lower_bound(sh.fb.prime, sh.fb.prime + fb_n, 4096u) - sh.fb.prime);
+    if (tier_b1 < tier_b) tier_b1 = tier_b;
     uint32_t tier_c = uint32_t(algo::lower_bound(sh.fb.prime, sh.fb.prime + fb_n, kBlockSize) - sh.fb.prime);
-    if (tier_c < tier_b) tier_c = tier_b;
+    if (tier_c < tier_b1) tier_c = tier_b1;
     uint32_t med_end_gpu = uint32_t(algo::lower_bound(sh.fb.prime, sh.fb.prime + fb_n, prof.med_cut) - sh.fb.prime);
     if (med_end_gpu < tier_c) med_end_gpu = tier_c;
 
     gctx.fb.fb_size = fb_n;
     gctx.fb.fb_stride = fb_stride;
     gctx.fb.spv_end = sh.cfg.spv_end;
+    gctx.fb.tier_a1_start = tier_a1;
     gctx.fb.tier_b_start = tier_b;
+    gctx.fb.tier_b1_start = tier_b1;
     gctx.fb.tier_c_start = tier_c;
     gctx.fb.med_end_gpu = med_end_gpu;
     gctx.fb.sieve_half = sh.cfg.sieve_half;
     gctx.fb.total_len = 2u * sh.cfg.sieve_half;
     gctx.fb.num_blocks = num_blocks;
 
-    // Dynamically tighten flat_cap & bkt_cap via exact Mertens sum so flat+bkt stay 100% resident in L2/MALL!
+    // Dynamically tighten bkt_cap via exact Mertens sum (d_flat_buf is completely eliminated by fused K12!)
     {
         double sum_inv_p = 0.0;
         for (uint32_t i = med_end_gpu; i < fb_n; ++i) sum_inv_p += 2.0 / double(sh.fb.prime[i]);
         const double exp_hits = double(gctx.fb.total_len) * sum_inv_p;
-        uint32_t fc = uint32_t(exp_hits * 1.45 + 8192.0);
-        fc = (fc + 4095u) & ~4095u;
-        if (fc < 16384u) fc = 16384u;
-        if (fc > prof.flat_cap) fc = prof.flat_cap;
         uint32_t bc = uint32_t((exp_hits / double(num_blocks)) * 1.65 + 1024.0);
         bc = (bc + 1023u) & ~1023u;
         if (bc < 2048u) bc = 2048u;
         if (bc > prof.bucket_cap) bc = prof.bucket_cap;
-        gctx.eff_flat_cap = fc;
         gctx.eff_bkt_cap = bc;
     }
 
-    // Allocate device FB + work buffers
+    // Allocate device FB + per-N descriptor + work buffers (NO d_flat_buf / d_flat_len!)
     st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.fb.d_prime), size_t(fb_stride) * sizeof(uint32_t));
     if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.fb.d_sqrt_kn), size_t(fb_stride) * sizeof(uint32_t));
     if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.fb.d_pinv32), size_t(fb_stride) * sizeof(uint32_t));
@@ -937,18 +834,15 @@ status siqs_gpu_run(const exec &e, const core::limb *n, size_t nm, const siqs_pa
     if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.fb.d_barrett_m), size_t(fb_stride) * sizeof(uint64_t));
     if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.fb.d_logp), size_t(fb_stride) * sizeof(uint8_t));
     if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.fb.d_block_thresh), size_t(num_blocks) * sizeof(uint8_t));
-    if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.d_ap_desc), sizeof(siqs_gpu_a_poly_desc));
-    if (st.ok()) st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&gctx.h_ap_desc), sizeof(siqs_gpu_a_poly_desc));
+    if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.d_n_desc), sizeof(siqs_gpu_n_desc));
+    gctx.fb.d_n = gctx.d_n_desc;
     if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.d_soln1), size_t(fb_stride) * sizeof(uint32_t));
     if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.d_soln2), size_t(fb_stride) * sizeof(uint32_t));
     if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.d_b_ainv), size_t(kMaxAFactors) * fb_stride * sizeof(uint32_t));
     if (med_end_gpu < fb_n) {
-        if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.d_flat_buf), size_t(max_b_batch) * gctx.eff_flat_cap * sizeof(uint32_t));
-        if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.d_flat_len), size_t(max_b_batch) * sizeof(uint32_t));
         if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.d_bkt_data), size_t(max_b_batch) * num_blocks * gctx.eff_bkt_cap * sizeof(uint32_t));
         if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.d_bkt_len), size_t(max_b_batch) * num_blocks * sizeof(uint32_t));
     }
-    // Shared per-B survivor scratch in VRAM (reused sequentially on st_gpu) + 3 compact DMA pack ring slots
     {
         const size_t cnt_b = size_t(max_b_batch) * sizeof(uint32_t);
         const size_t upos_b = size_t(max_b_batch) * max_reps_per_b * sizeof(uint32_t);
@@ -958,20 +852,16 @@ status siqs_gpu_run(const exec &e, const core::limb *n, size_t nm, const siqs_pa
         if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.d_rep_hit_cnt), upos_b);
         if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.d_rep_hits), hits_b);
     }
-    // Tight compact DMA pack sizing calibrated to empirical survivors/poly (with >= 3x headroom):
-    //   >= 95d (~10-17 surv/poly): 40*B reps, 20 hits/rep (~225 KB @ B=64 -> 15 GB total on c100_0 vs 716 GB!)
-    //   >= 85d (~25-35 surv/poly): 64*B reps, 18 hits/rep (~328 KB @ B=64)
-    //   <  85d (~65-95 surv/poly): 160*B reps, 16 hits/rep
-    const uint32_t pack_per_b = (sh.cfg.digits >= 95u) ? 40u : ((sh.cfg.digits >= 85u) ? 64u : 160u);
-    const uint32_t pack_hits_per = (sh.cfg.digits >= 95u) ? 20u : ((sh.cfg.digits >= 85u) ? 18u : 16u);
-    const uint32_t pack_max_reps = max_b_batch * pack_per_b;
-    const uint32_t pack_max_hits = pack_max_reps * pack_hits_per;
-    for (int sl = 0; st.ok() && sl < 3; ++sl) {
-        st = gctx.slots[sl].allocate(pack_max_reps, pack_max_hits, prof.prefer_zero_copy, gctx.timing);
+
+    // Whole-A-poly GPU relation buffer sizing (~544-816 KB per slot -> ~30 us DMA per ENTIRE A-poly!)
+    const uint32_t ap_rel_cap = (sh.cfg.digits >= 95u) ? 6144u : 4096u;
+    const uint32_t ap_fac_cap = ap_rel_cap * 28u;
+    for (int sl = 0; st.ok() && sl < kRingSlots; ++sl) {
+        st = gctx.slots[sl].allocate(ap_rel_cap, ap_fac_cap, gctx.timing);
     }
     if (!st.ok()) return st;
 
-    // Build transient qmax32 & barrett32 arrays on e.stack and upload FB tables H2D
+    // Upload FB tables & per-N descriptor once
     {
         frame_scope up_sc(e.stack);
         uint32_t *h_qmax32 = e.stack.take<uint32_t>(fb_stride);
@@ -987,6 +877,19 @@ status siqs_gpu_run(const exec &e, const core::limb *n, size_t nm, const siqs_pa
             h_qmax32[i] = 0u;
             h_barrett32[i] = 0u;
         }
+
+        siqs_gpu_n_desc h_nd{};
+        h_nd.kn_n = uint32_t(sh.kn.n);
+        h_nd.num_k_facs = sh.fb.num_k_facs;
+        h_nd.use_dlp = sh.cfg.use_dlp ? 1u : 0u;
+        for (uint32_t kf = 0u; kf < sh.fb.num_k_facs && kf < 8u; ++kf) h_nd.k_fac_idx[kf] = sh.fb.k_fac_idx[kf];
+        for (size_t i = 0; i < sh.kn.n && i < 18u; ++i) h_nd.kn_limbs[i] = sh.kn.d[i];
+        h_nd.lp1_bound = sh.cfg.lp1_bound;
+        h_nd.lp2_bound = sh.cfg.lp2_bound;
+        const nt::u128 pmax2 = nt::u128(sh.fb.max_prime) * nt::u128(sh.fb.max_prime);
+        h_nd.pmax2_lo = uint64_t(pmax2);
+        h_nd.pmax2_hi = uint64_t(pmax2 >> 64);
+
         st = gpu::memcpy_h2d(gctx.fb.d_prime, sh.fb.prime, size_t(fb_stride) * sizeof(uint32_t), gctx.st_gpu);
         if (st.ok()) st = gpu::memcpy_h2d(gctx.fb.d_sqrt_kn, sh.fb.sqrt_kn, size_t(fb_stride) * sizeof(uint32_t), gctx.st_gpu);
         if (st.ok()) st = gpu::memcpy_h2d(gctx.fb.d_pinv32, sh.fb.pinv32, size_t(fb_stride) * sizeof(uint32_t), gctx.st_gpu);
@@ -995,6 +898,7 @@ status siqs_gpu_run(const exec &e, const core::limb *n, size_t nm, const siqs_pa
         if (st.ok()) st = gpu::memcpy_h2d(gctx.fb.d_barrett_m, sh.fb.barrett_m, size_t(fb_stride) * sizeof(uint64_t), gctx.st_gpu);
         if (st.ok()) st = gpu::memcpy_h2d(gctx.fb.d_logp, sh.fb.logp, size_t(fb_stride) * sizeof(uint8_t), gctx.st_gpu);
         if (st.ok()) st = gpu::memcpy_h2d(gctx.fb.d_block_thresh, sh.cfg.block_thresh, size_t(num_blocks) * sizeof(uint8_t), gctx.st_gpu);
+        if (st.ok()) st = gpu::memcpy_h2d(gctx.d_n_desc, &h_nd, sizeof(h_nd), gctx.st_gpu);
         if (st.ok()) st = gpu::stream_sync(gctx.st_gpu);
         if (!st.ok()) return st;
     }
@@ -1007,17 +911,8 @@ status siqs_gpu_run(const exec &e, const core::limb *n, size_t nm, const siqs_pa
     const team_view bg_team = (e.team.t && bg_w > 1u) ? team_part(e.team, 0, bg_w) : team_view{};
     uint32_t total_deps_tried = 0;
 
-    // Maintain A-poly cursor across rounds so we never waste partial A-polys
-    bool have_active_a = false;
-    uint32_t cur_a_id = 0;
-    uint32_t cur_chunk_idx = 0;
-    uint32_t cur_num_chunks = 0;
-    uint32_t cur_eff_b_log = eff_b_log_max;
-    sint cur_b0{};
-
-    auto advance_next_chunk = [&]() noexcept -> bool {
+    auto next_apoly = [&](uint32_t &a_id_out, sint &b0_out, uint32_t &eff_b_log_out) noexcept -> bool {
         while (true) {
-            if (have_active_a && cur_chunk_idx < cur_num_chunks) return true;
             const uint32_t seq = sh.next_a_seq.fetch_add(1u, std::memory_order_relaxed);
             if (seq >= sh.cfg.max_a_polys) {
                 sh.stop_flag.store(1u, std::memory_order_release);
@@ -1029,19 +924,15 @@ status siqs_gpu_run(const exec &e, const core::limb *n, size_t nm, const siqs_pa
                 return false;
             }
             a_poly_rec &ap = sh.a_polys[a_id];
-            if (!init_a_poly_params(sh, seq, ap, cur_b0)) continue;
-            cur_a_id = uint32_t(a_id);
-            cur_eff_b_log = (ap.s > 1u && uint32_t(ap.s - 1u) < eff_b_log_max) ? uint32_t(ap.s - 1u) : eff_b_log_max;
-            const uint32_t b_count = 1u << (ap.s - 1u);
-            cur_num_chunks = b_count >> cur_eff_b_log;
-            cur_chunk_idx = 0u;
-            have_active_a = true;
+            if (!init_a_poly_params(sh, seq, ap, b0_out)) continue;
+            a_id_out = uint32_t(a_id);
+            eff_b_log_out = (ap.s > 1u && uint32_t(ap.s - 1u) < eff_b_log_max) ? uint32_t(ap.s - 1u) : eff_b_log_max;
             return true;
         }
     };
 
     for (int round = 0; round < 64; ++round) {
-        // Phase A: Double-Buffered Heterogeneous GPU Sieving + Background CPU Trial-Div/IFMA Cofact
+        // Phase A: Whole-A-Poly Double-Buffered GPU Sieve+TrialDiv+Filter + Background CPU 2LP IFMA Cofact
         {
             const uint64_t t_s0 = machine::cycles();
             const auto wall_s0 = std::chrono::steady_clock::now();
@@ -1052,72 +943,86 @@ status siqs_gpu_run(const exec &e, const core::limb *n, size_t nm, const siqs_pa
                 workers[r].init(wf);
             }
             sh.stop_flag.store(0u, std::memory_order_release);
-            for (int sl = 0; sl < 3; ++sl) gctx.slots[sl].in_flight = false;
+            for (int sl = 0; sl < kRingSlots; ++sl) gctx.slots[sl].in_flight = false;
 
-            // 3-slot ring buffer: 2 chunks in-flight on GPU (compute + async D2H copy overlapped 100%)
-            // while CPU background workers trial-divide the completed 3rd slot!
             int head = 0;
             int tail = 0;
             int in_flight = 0;
-            while (in_flight < 2 && advance_next_chunk()) {
-                st = enqueue_chunk_gpu(gctx, prof, max_reps_per_b, max_hits_per_rep, cur_a_id, sh.a_polys[cur_a_id],
-                                       (cur_chunk_idx == 0u) ? &cur_b0 : nullptr, cur_chunk_idx, cur_eff_b_log,
-                                       gctx.slots[tail]);
+            // Prime 2 whole A-polynomials in-flight on GPU!
+            while (in_flight < 2) {
+                uint32_t a_id = 0, eff_b_log = eff_b_log_max;
+                sint b0{};
+                if (!next_apoly(a_id, b0, eff_b_log)) break;
+                st = enqueue_apoly_gpu(gctx, prof, max_reps_per_b, max_hits_per_rep, a_id, sh.a_polys[a_id], b0,
+                                       eff_b_log, gctx.slots[tail]);
                 if (!st.ok()) return st;
-                ++cur_chunk_idx;
-                if (gstats) ++gstats->gpu_chunks;
-                tail = (tail + 1) % 3;
+                if (gstats) gstats->gpu_chunks += gctx.slots[tail].num_chunks;
+                tail = (tail + 1) % kRingSlots;
                 ++in_flight;
             }
 
             while (in_flight > 0) {
-                gpu_rep_slot &cur_slot = gctx.slots[head];
+                gpu_apoly_slot &cur_slot = gctx.slots[head];
                 st = gpu::event_sync(cur_slot.ev_done);
                 if (!st.ok()) return st;
                 if (gctx.timing && gstats) {
                     float dt = 0.0f;
-                    if (gpu::event_elapsed_ms(dt, cur_slot.ev_t[0], cur_slot.ev_t[1]).ok()) gstats->k0_ms += dt;
-                    if (gpu::event_elapsed_ms(dt, cur_slot.ev_t[1], cur_slot.ev_t[2]).ok()) gstats->k1_ms += dt;
-                    if (gpu::event_elapsed_ms(dt, cur_slot.ev_t[2], cur_slot.ev_t[3]).ok()) gstats->k2_ms += dt;
-                    if (gpu::event_elapsed_ms(dt, cur_slot.ev_t[3], cur_slot.ev_t[4]).ok()) gstats->k3_ms += dt;
-                    if (gpu::event_elapsed_ms(dt, cur_slot.ev_t[4], cur_slot.ev_t[5]).ok()) gstats->k4_ms += dt;
+                    const double nc = double(cur_slot.num_chunks);
+                    if (gpu::event_elapsed_ms(dt, cur_slot.ev_ap0, cur_slot.ev_ap1).ok())
+                        gstats->gpu_kernel_total_ms += dt;
+                    if (gpu::event_elapsed_ms(dt, cur_slot.ev_ap0, cur_slot.ev_k0a).ok()) gstats->k0_ms += dt;
+                    if (cur_slot.num_chunks > 1u && gpu::event_elapsed_ms(dt, cur_slot.ev_s[0], cur_slot.ev_s[1]).ok())
+                        gstats->k0_ms += (nc - 1.0) * dt;
+                    if (gpu::event_elapsed_ms(dt, cur_slot.ev_s[1], cur_slot.ev_s[2]).ok()) gstats->k1_ms += nc * dt;
+                    if (gpu::event_elapsed_ms(dt, cur_slot.ev_s[2], cur_slot.ev_s[3]).ok()) gstats->k3_ms += nc * dt;
+                    if (gpu::event_elapsed_ms(dt, cur_slot.ev_s[3], cur_slot.ev_s[4]).ok()) gstats->k4_ms += nc * dt;
+                    if (gpu::event_elapsed_ms(dt, cur_slot.ev_s[4], cur_slot.ev_s[5]).ok()) gstats->k6_ms += nc * dt;
                 }
-                head = (head + 1) % 3;
+                head = (head + 1) % kRingSlots;
                 --in_flight;
 
-                // Keep GPU queue fed with 2 in-flight chunks BEFORE CPU starts trial division of `cur_slot`!
-                if (!sh.stop_flag.load(std::memory_order_acquire) && advance_next_chunk()) {
-                    st = enqueue_chunk_gpu(gctx, prof, max_reps_per_b, max_hits_per_rep, cur_a_id, sh.a_polys[cur_a_id],
-                                           (cur_chunk_idx == 0u) ? &cur_b0 : nullptr, cur_chunk_idx, cur_eff_b_log,
-                                           gctx.slots[tail]);
-                    if (!st.ok()) return st;
-                    ++cur_chunk_idx;
-                    if (gstats) ++gstats->gpu_chunks;
-                    tail = (tail + 1) % 3;
-                    ++in_flight;
+                // Keep GPU queue fed with 2 whole A-polys BEFORE CPU processes the ~4% GPU-filtered rels!
+                if (!sh.stop_flag.load(std::memory_order_acquire)) {
+                    uint32_t a_id = 0, eff_b_log = eff_b_log_max;
+                    sint b0{};
+                    if (next_apoly(a_id, b0, eff_b_log)) {
+                        st = enqueue_apoly_gpu(gctx, prof, max_reps_per_b, max_hits_per_rep, a_id, sh.a_polys[a_id], b0,
+                                               eff_b_log, gctx.slots[tail]);
+                        if (!st.ok()) return st;
+                        if (gstats) gstats->gpu_chunks += gctx.slots[tail].num_chunks;
+                        tail = (tail + 1) % kRingSlots;
+                        ++in_flight;
+                    }
                 }
 
-                // Parallel CPU trial division + 64-way AVX-512 IFMA cofactorization of `cur_slot`
+                // Parallel CPU emit (full/1LP) + 64-way AVX-512 IFMA 2LP cofactorization on ONLY the ~4% valid rels!
                 const auto tc0 = std::chrono::steady_clock::now();
                 const uint64_t t_td0 = sh.prof_enabled ? machine::cycles() : 0u;
-                chunk_tdiv_job job{};
-                job.sh = &sh;
-                job.workers = workers;
-                job.slot = &cur_slot;
-                if (bg_w > 1u && bg_team.t) {
-                    team_run(bg_team, chunk_tdiv_worker_fn, &job);
-                } else {
-                    chunk_tdiv_worker_fn(&job, 0, 1);
+                const uint32_t *hdr = cur_slot.h_hdr();
+                uint32_t rel_cnt = hdr[0];
+                if (rel_cnt > cur_slot.rel_cap) rel_cnt = cur_slot.rel_cap;
+
+                if (rel_cnt > 0u) {
+                    apoly_finish_job job{};
+                    job.sh = &sh;
+                    job.workers = workers;
+                    job.slot = &cur_slot;
+                    job.rel_cnt = rel_cnt;
+                    if (bg_w > 1u && bg_team.t && rel_cnt >= 64u) {
+                        team_run(bg_team, apoly_finish_worker_fn, &job);
+                    } else {
+                        apoly_finish_worker_fn(&job, 0, 1);
+                    }
                 }
                 if (sh.prof_enabled) sh.prof_tdiv_cycles.fetch_add(machine::cycles() - t_td0, std::memory_order_relaxed);
                 if (gstats) {
                     gstats->cpu_tdiv_wall_ms +=
                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tc0).count();
-                    gstats->gpu_survivors += job.surv_count.load(std::memory_order_relaxed);
-                    gstats->gpu_rep_overflows += cur_slot.h_pack[2];
+                    gstats->gpu_survivors += hdr[3];
+                    gstats->gpu_rep_overflows += hdr[2];
+                    gstats->gpu_filtered_rels += rel_cnt;
                 }
-                sh.total_b_polys.fetch_add(cur_slot.b_batch, std::memory_order_relaxed);
-
+                sh.total_b_polys.fetch_add(cur_slot.b_count, std::memory_order_relaxed);
                 cur_slot.in_flight = false;
             }
 

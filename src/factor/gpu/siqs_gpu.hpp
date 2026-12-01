@@ -35,12 +35,15 @@ struct siqs_gpu_stats {
     uint64_t gpu_bkt_overflows = 0;
     uint64_t gpu_rep_overflows = 0;
     double k0_ms = 0.0;
-    double k1_ms = 0.0;
-    double k2_ms = 0.0;
+    double k1_ms = 0.0;   // fused K12 large-prime bucketing (or legacy K1)
+    double k2_ms = 0.0;   // legacy K2 (0 when fused K12 is active)
     double k3_ms = 0.0;
     double k4_ms = 0.0;
+    double k6_ms = 0.0;   // GPU exact trial division + SPRP-2 cofactor filter
+    double gpu_kernel_total_ms = 0.0;
     double gpu_sieve_wall_ms = 0.0;
     double cpu_tdiv_wall_ms = 0.0;
+    uint64_t gpu_filtered_rels = 0;  // valid relations passing GPU K6 (~4% of raw survivors)
     bool arch_module_loaded = false;
 };
 
