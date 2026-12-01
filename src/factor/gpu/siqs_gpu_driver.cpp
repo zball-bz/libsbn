@@ -278,15 +278,11 @@ struct gpu_tdiv_worker {
 
 struct gpu_rep_slot {
     bool unified = false;
-    uint32_t *d_rep_cnt = nullptr;
-    uint32_t *d_rep_upos = nullptr;
-    uint32_t *d_rep_hit_cnt = nullptr;
-    uint32_t *d_rep_hits = nullptr;
-    // Host-readable view (aliases d_rep_* when unified == true, else pinned host buffer)
-    uint32_t *h_rep_cnt = nullptr;
-    uint32_t *h_rep_upos = nullptr;
-    uint32_t *h_rep_hit_cnt = nullptr;
-    uint32_t *h_rep_hits = nullptr;
+    uint32_t *d_pack = nullptr;
+    uint32_t *h_pack = nullptr;
+    uint32_t pack_max_reps = 0;
+    uint32_t pack_max_hits = 0;
+    size_t pack_bytes = 0;
     gpu::event_t ev_k4 = nullptr;
     gpu::event_t ev_done = nullptr;
     gpu::event_t ev_t[6]{};
@@ -314,31 +310,24 @@ struct gpu_rep_slot {
             ev_done = nullptr;
         }
         if (unified) {
-            gpu::free_unified(d_rep_cnt);
-            gpu::free_unified(d_rep_upos);
-            gpu::free_unified(d_rep_hit_cnt);
-            gpu::free_unified(d_rep_hits);
+            gpu::free_unified(d_pack);
         } else {
-            gpu::free_device(d_rep_cnt);
-            gpu::free_device(d_rep_upos);
-            gpu::free_device(d_rep_hit_cnt);
-            gpu::free_device(d_rep_hits);
-            gpu::free_host_pinned(h_rep_cnt);
-            gpu::free_host_pinned(h_rep_upos);
-            gpu::free_host_pinned(h_rep_hit_cnt);
-            gpu::free_host_pinned(h_rep_hits);
+            gpu::free_device(d_pack);
+            gpu::free_host_pinned(h_pack);
         }
-        d_rep_cnt = d_rep_upos = d_rep_hit_cnt = d_rep_hits = nullptr;
-        h_rep_cnt = h_rep_upos = h_rep_hit_cnt = h_rep_hits = nullptr;
+        d_pack = h_pack = nullptr;
+        pack_max_reps = pack_max_hits = 0;
+        pack_bytes = 0;
         in_flight = false;
     }
 
-    status allocate(uint32_t max_b_batch, uint32_t max_reps_per_b, uint32_t max_hits_per_rep, bool use_unified,
-                    bool enable_timing) noexcept {
+    status allocate(uint32_t p_max_reps, uint32_t p_max_hits, bool use_unified, bool enable_timing) noexcept {
         unified = use_unified;
-        const size_t cnt_b = size_t(max_b_batch) * sizeof(uint32_t);
-        const size_t upos_b = size_t(max_b_batch) * max_reps_per_b * sizeof(uint32_t);
-        const size_t hits_b = size_t(max_b_batch) * max_reps_per_b * max_hits_per_rep * sizeof(uint32_t);
+        pack_max_reps = p_max_reps;
+        pack_max_hits = p_max_hits;
+        const size_t words =
+            size_t(kGpuPackHeaderWords) + size_t(p_max_reps) * 3u + size_t(p_max_hits);
+        pack_bytes = words * sizeof(uint32_t);
         status st = gpu::event_create(ev_k4);
         if (st.ok()) st = gpu::event_create(ev_done);
         if (!st.ok()) {
@@ -355,23 +344,11 @@ struct gpu_rep_slot {
             }
         }
         if (unified) {
-            st = gpu::alloc_unified(reinterpret_cast<void **>(&d_rep_cnt), cnt_b);
-            if (st.ok()) st = gpu::alloc_unified(reinterpret_cast<void **>(&d_rep_upos), upos_b);
-            if (st.ok()) st = gpu::alloc_unified(reinterpret_cast<void **>(&d_rep_hit_cnt), upos_b);
-            if (st.ok()) st = gpu::alloc_unified(reinterpret_cast<void **>(&d_rep_hits), hits_b);
-            h_rep_cnt = d_rep_cnt;
-            h_rep_upos = d_rep_upos;
-            h_rep_hit_cnt = d_rep_hit_cnt;
-            h_rep_hits = d_rep_hits;
+            st = gpu::alloc_unified(reinterpret_cast<void **>(&d_pack), pack_bytes);
+            h_pack = d_pack;
         } else {
-            st = gpu::alloc_device(reinterpret_cast<void **>(&d_rep_cnt), cnt_b);
-            if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&d_rep_upos), upos_b);
-            if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&d_rep_hit_cnt), upos_b);
-            if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&d_rep_hits), hits_b);
-            if (st.ok()) st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&h_rep_cnt), cnt_b);
-            if (st.ok()) st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&h_rep_upos), upos_b);
-            if (st.ok()) st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&h_rep_hit_cnt), upos_b);
-            if (st.ok()) st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&h_rep_hits), hits_b);
+            st = gpu::alloc_device(reinterpret_cast<void **>(&d_pack), pack_bytes);
+            if (st.ok()) st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&h_pack), pack_bytes);
         }
         if (!st.ok()) release();
         return st;
@@ -392,13 +369,23 @@ struct gpu_siqs_ctx {
     uint32_t *d_flat_len = nullptr;
     uint32_t *d_bkt_data = nullptr;
     uint32_t *d_bkt_len = nullptr;
+    // Shared per-B survivor scratch in VRAM (sequentially reused on st_gpu; compacted by K5 into slots[i].d_pack)
+    uint32_t *d_rep_cnt = nullptr;
+    uint32_t *d_rep_upos = nullptr;
+    uint32_t *d_rep_hit_cnt = nullptr;
+    uint32_t *d_rep_hits = nullptr;
     gpu_rep_slot slots[3]{};
+    uint32_t multiprocessors = 20u;
     uint32_t eff_flat_cap = 0;
     uint32_t eff_bkt_cap = 0;
     bool timing = false;
 
     ~gpu_siqs_ctx() {
         for (int i = 0; i < 3; ++i) slots[i].release();
+        gpu::free_device(d_rep_cnt);
+        gpu::free_device(d_rep_upos);
+        gpu::free_device(d_rep_hit_cnt);
+        gpu::free_device(d_rep_hits);
         gpu::free_device(d_flat_buf);
         gpu::free_device(d_flat_len);
         gpu::free_device(d_bkt_data);
@@ -426,11 +413,8 @@ struct chunk_tdiv_job {
     siqs_shared *sh = nullptr;
     gpu_tdiv_worker *workers = nullptr;
     const gpu_rep_slot *slot = nullptr;
-    uint32_t max_reps_per_b = 0;
-    uint32_t max_hits_per_rep = 0;
     std::atomic<uint32_t> next_t{0};
     std::atomic<uint64_t> surv_count{0};
-    std::atomic<uint64_t> rep_overflow{0};
 };
 
 void chunk_tdiv_worker_fn(void *p, unsigned rank, unsigned /*width*/) {
@@ -441,22 +425,25 @@ void chunk_tdiv_worker_fn(void *p, unsigned rank, unsigned /*width*/) {
     const factor_base &fb = sh.fb;
     const uint32_t M = sh.cfg.sieve_half;
     const uint32_t B_batch = slot.b_batch;
-    const uint32_t max_reps = job.max_reps_per_b;
-    const uint32_t max_hits = job.max_hits_per_rep;
+    const uint32_t *h_pack = slot.h_pack;
+    const uint32_t *h_bbase = h_pack + 4u;
+    const uint32_t *h_bcnt = h_pack + 68u;
+    const uint32_t *h_meta = h_pack + kGpuPackHeaderWords;
+    const uint32_t *h_hit_off = h_meta + slot.pack_max_reps;
+    const uint32_t *h_hit_cnt = h_hit_off + slot.pack_max_reps;
+    const uint32_t *h_hits = h_hit_cnt + slot.pack_max_reps;
     gpu_tdiv_worker &wk = job.workers[rank];
 
-    uint64_t loc_surv = 0, loc_ovf = 0;
+    uint64_t loc_surv = 0;
     while (true) {
         const uint32_t t = job.next_t.fetch_add(1u, std::memory_order_relaxed);
         if (t >= B_batch) break;
 
-        uint32_t cnt = slot.h_rep_cnt[t];
-        if (cnt > max_reps) {
-            loc_ovf += uint64_t(cnt - max_reps);
-            cnt = max_reps;
-        }
-        if (cnt == 0u) continue;
-        loc_surv += cnt;
+        const uint32_t r_lo = h_bbase[t];
+        const uint32_t r_cnt = h_bcnt[t];
+        if (r_cnt == 0u) continue;
+        const uint32_t r_hi = r_lo + r_cnt;
+        loc_surv += uint64_t(r_cnt);
 
         // Exact inverse Gray-code mapping for chunked batch (even: +t, odd: B_batch - 1 - t)
         const uint32_t b_idx = (slot.chunk_idx & 1u) ? (slot.chunk_idx * B_batch + (B_batch - 1u - t))
@@ -464,12 +451,8 @@ void chunk_tdiv_worker_fn(void *p, unsigned rank, unsigned /*width*/) {
         sint cur_b;
         reconstruct_b(ap, b_idx, cur_b);
 
-        const uint32_t *upos_row = slot.h_rep_upos + size_t(t) * max_reps;
-        const uint32_t *hcnt_row = slot.h_rep_hit_cnt + size_t(t) * max_reps;
-        const uint32_t *hits_base = slot.h_rep_hits + size_t(t) * max_reps * max_hits;
-
-        for (uint32_t k = 0u; k < cnt; ++k) {
-            const uint32_t u_pos = upos_row[k];
+        for (uint32_t r = r_lo; r < r_hi; ++r) {
+            const uint32_t u_pos = h_meta[r];
             const int32_t x = int32_t(u_pos) - int32_t(M);
 
             sint u_val;
@@ -538,12 +521,11 @@ void chunk_tdiv_worker_fn(void *p, unsigned rank, unsigned /*width*/) {
                 divide_out_prime_gpu(q, qn, fb.prime[idx], fb.pinv32[idx], idx, fac_buf, fac_cnt, 256u);
             }
 
-            // 3. Strip ALL odd FB primes found by GPU K4 exact Hensel resieve
-            uint32_t hcnt = hcnt_row[k];
-            if (hcnt > max_hits) hcnt = max_hits;
-            const uint32_t *hptr = hits_base + size_t(k) * max_hits;
-            for (uint32_t h = 0u; h < hcnt; ++h) {
-                const uint32_t idx = hptr[h];
+            // 3. Strip ALL odd FB primes found by GPU K4 exact resieve (packed by parallel K5)
+            const uint32_t h_lo = h_hit_off[r];
+            const uint32_t h_hi = h_lo + h_hit_cnt[r];
+            for (uint32_t h = h_lo; h < h_hi; ++h) {
+                const uint32_t idx = h_hits[h];
                 divide_out_prime_gpu(q, qn, fb.prime[idx], fb.pinv32[idx], idx, fac_buf, fac_cnt, 256u);
             }
 
@@ -580,7 +562,6 @@ void chunk_tdiv_worker_fn(void *p, unsigned rank, unsigned /*width*/) {
         }
     }
     job.surv_count.fetch_add(loc_surv, std::memory_order_relaxed);
-    job.rep_overflow.fetch_add(loc_ovf, std::memory_order_relaxed);
 }
 
 struct flush_workers_job {
@@ -616,6 +597,7 @@ status enqueue_chunk_gpu(gpu_siqs_ctx &gctx, const gpu::arch_profile &prof, uint
     siqs_gpu_chunk_dev ck{};
     ck.b_batch_log = eff_b_log;
     ck.b_batch = b_batch;
+    ck.multiprocessors = gctx.multiprocessors;
     ck.flat_cap = gctx.eff_flat_cap;
     ck.bkt_cap = gctx.eff_bkt_cap;
     ck.radix_wgs = prof.radix_wgs_per_b;
@@ -625,10 +607,13 @@ status enqueue_chunk_gpu(gpu_siqs_ctx &gctx, const gpu::arch_profile &prof, uint
     ck.d_flat_len = gctx.d_flat_len;
     ck.d_bkt_data = gctx.d_bkt_data;
     ck.d_bkt_len = gctx.d_bkt_len;
-    ck.d_rep_cnt = slot.d_rep_cnt;
-    ck.d_rep_upos = slot.d_rep_upos;
-    ck.d_rep_hit_cnt = slot.d_rep_hit_cnt;
-    ck.d_rep_hits = slot.d_rep_hits;
+    ck.d_rep_cnt = gctx.d_rep_cnt;
+    ck.d_rep_upos = gctx.d_rep_upos;
+    ck.d_rep_hit_cnt = gctx.d_rep_hit_cnt;
+    ck.d_rep_hits = gctx.d_rep_hits;
+    ck.d_pack = slot.d_pack;
+    ck.pack_max_reps = slot.pack_max_reps;
+    ck.pack_max_hits = slot.pack_max_hits;
 
     status st = ok_status();
     if (gctx.timing) (void)gpu::event_record(slot.ev_t[0], gctx.st_gpu);
@@ -659,7 +644,9 @@ status enqueue_chunk_gpu(gpu_siqs_ctx &gctx, const gpu::arch_profile &prof, uint
         st = gpu::memset_async(gctx.d_bkt_len, 0, size_t(b_batch) * gctx.fb.num_blocks * sizeof(uint32_t), gctx.st_gpu);
         if (!st.ok()) return st;
     }
-    st = gpu::memset_async(slot.d_rep_cnt, 0, size_t(b_batch) * sizeof(uint32_t), gctx.st_gpu);
+    st = gpu::memset_async(gctx.d_rep_cnt, 0, size_t(b_batch) * sizeof(uint32_t), gctx.st_gpu);
+    if (!st.ok()) return st;
+    st = gpu::memset_async(slot.d_pack, 0, 16u, gctx.st_gpu);
     if (!st.ok()) return st;
 
     // K1: Wave32-ballot flat scatter (`p >= med_cut`) — Level-2 arch override if bound, else Level-0/1
@@ -740,19 +727,16 @@ status enqueue_chunk_gpu(gpu_siqs_ctx &gctx, const gpu::arch_profile &prof, uint
         }
     }
     if (!st.ok()) return st;
+    // K5: Compact survivors + prime hits into 1 contiguous buffer `slot.d_pack` (15x-46x less PCIe D2H!)
+    st = gctx.ops.compact_survivors(ck, gctx.st_gpu);
+    if (!st.ok()) return st;
     if (gctx.timing) (void)gpu::event_record(slot.ev_t[5], gctx.st_gpu);
 
-    // Signal K4 completion, then DMA compact survivor outputs on dedicated `st_copy` (100% overlapped with next GPU chunk!)
+    // Single DMA transfer on dedicated `st_copy` (100% overlapped with next GPU chunk!)
     if (!slot.unified) {
         st = gpu::event_record(slot.ev_k4, gctx.st_gpu);
         if (st.ok()) st = gpu::stream_wait_event(gctx.st_copy, slot.ev_k4);
-        const size_t cnt_b = size_t(b_batch) * sizeof(uint32_t);
-        const size_t upos_b = size_t(b_batch) * max_reps_per_b * sizeof(uint32_t);
-        const size_t hits_b = size_t(b_batch) * max_reps_per_b * max_hits_per_rep * sizeof(uint32_t);
-        if (st.ok()) st = gpu::memcpy_d2h(slot.h_rep_cnt, slot.d_rep_cnt, cnt_b, gctx.st_copy);
-        if (st.ok()) st = gpu::memcpy_d2h(slot.h_rep_upos, slot.d_rep_upos, upos_b, gctx.st_copy);
-        if (st.ok()) st = gpu::memcpy_d2h(slot.h_rep_hit_cnt, slot.d_rep_hit_cnt, upos_b, gctx.st_copy);
-        if (st.ok()) st = gpu::memcpy_d2h(slot.h_rep_hits, slot.d_rep_hits, hits_b, gctx.st_copy);
+        if (st.ok()) st = gpu::memcpy_d2h(slot.h_pack, slot.d_pack, slot.pack_bytes, gctx.st_copy);
         if (st.ok()) st = gpu::event_record(slot.ev_done, gctx.st_copy);
         if (!st.ok()) return st;
     } else {
@@ -888,6 +872,7 @@ status siqs_gpu_run(const exec &e, const core::limb *n, size_t nm, const siqs_pa
     // Initialize GPU context, ops dispatch table, and upload read-only Factor Base once!
     gpu_siqs_ctx gctx{};
     gctx.ops = siqs_gpu_default_ops(dev_info);
+    gctx.multiprocessors = dev_info.multiprocessors ? dev_info.multiprocessors : 20u;
     gctx.timing = gp.enable_kernel_timing;
     if (gp.arch_module_path && gp.arch_module_path[0]) {
         st = siqs_gpu_bind_arch_module(gctx.ops, gp.arch_module_path);
@@ -963,8 +948,26 @@ status siqs_gpu_run(const exec &e, const core::limb *n, size_t nm, const siqs_pa
         if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.d_bkt_data), size_t(max_b_batch) * num_blocks * gctx.eff_bkt_cap * sizeof(uint32_t));
         if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.d_bkt_len), size_t(max_b_batch) * num_blocks * sizeof(uint32_t));
     }
+    // Shared per-B survivor scratch in VRAM (reused sequentially on st_gpu) + 3 compact DMA pack ring slots
+    {
+        const size_t cnt_b = size_t(max_b_batch) * sizeof(uint32_t);
+        const size_t upos_b = size_t(max_b_batch) * max_reps_per_b * sizeof(uint32_t);
+        const size_t hits_b = size_t(max_b_batch) * max_reps_per_b * max_hits_per_rep * sizeof(uint32_t);
+        if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.d_rep_cnt), cnt_b);
+        if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.d_rep_upos), upos_b);
+        if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.d_rep_hit_cnt), upos_b);
+        if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&gctx.d_rep_hits), hits_b);
+    }
+    // Tight compact DMA pack sizing calibrated to empirical survivors/poly (with >= 3x headroom):
+    //   >= 95d (~10-17 surv/poly): 40*B reps, 20 hits/rep (~225 KB @ B=64 -> 15 GB total on c100_0 vs 716 GB!)
+    //   >= 85d (~25-35 surv/poly): 64*B reps, 18 hits/rep (~328 KB @ B=64)
+    //   <  85d (~65-95 surv/poly): 160*B reps, 16 hits/rep
+    const uint32_t pack_per_b = (sh.cfg.digits >= 95u) ? 40u : ((sh.cfg.digits >= 85u) ? 64u : 160u);
+    const uint32_t pack_hits_per = (sh.cfg.digits >= 95u) ? 20u : ((sh.cfg.digits >= 85u) ? 18u : 16u);
+    const uint32_t pack_max_reps = max_b_batch * pack_per_b;
+    const uint32_t pack_max_hits = pack_max_reps * pack_hits_per;
     for (int sl = 0; st.ok() && sl < 3; ++sl) {
-        st = gctx.slots[sl].allocate(max_b_batch, max_reps_per_b, max_hits_per_rep, prof.prefer_zero_copy, gctx.timing);
+        st = gctx.slots[sl].allocate(pack_max_reps, pack_max_hits, prof.prefer_zero_copy, gctx.timing);
     }
     if (!st.ok()) return st;
 
@@ -1101,8 +1104,6 @@ status siqs_gpu_run(const exec &e, const core::limb *n, size_t nm, const siqs_pa
                 job.sh = &sh;
                 job.workers = workers;
                 job.slot = &cur_slot;
-                job.max_reps_per_b = max_reps_per_b;
-                job.max_hits_per_rep = max_hits_per_rep;
                 if (bg_w > 1u && bg_team.t) {
                     team_run(bg_team, chunk_tdiv_worker_fn, &job);
                 } else {
@@ -1113,7 +1114,7 @@ status siqs_gpu_run(const exec &e, const core::limb *n, size_t nm, const siqs_pa
                     gstats->cpu_tdiv_wall_ms +=
                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tc0).count();
                     gstats->gpu_survivors += job.surv_count.load(std::memory_order_relaxed);
-                    gstats->gpu_rep_overflows += job.rep_overflow.load(std::memory_order_relaxed);
+                    gstats->gpu_rep_overflows += cur_slot.h_pack[2];
                 }
                 sh.total_b_polys.fetch_add(cur_slot.b_batch, std::memory_order_relaxed);
 

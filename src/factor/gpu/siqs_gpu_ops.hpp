@@ -43,26 +43,40 @@ struct siqs_gpu_fb_dev {
     uint8_t *d_block_thresh = nullptr; // [num_blocks]
 };
 
-// Device-resident per-chunk sieve workspace & output survivor/hit buffers (double-buffered across chunks).
+// Device-resident per-chunk sieve workspace & output survivor/hit buffers.
 struct siqs_gpu_chunk_dev {
     uint32_t b_batch_log = 4;        // active B_LOG for this chunk (2..6)
     uint32_t b_batch = 16;           // 1u << b_batch_log
+    uint32_t multiprocessors = 20u;  // device CU/SM count for adaptive grid.y occupancy scaling
     uint32_t flat_cap = 262144u;
     uint32_t bkt_cap = 16384u;
     uint32_t radix_wgs = 16u;
-    uint32_t max_reps_per_b = 512u;
-    uint32_t max_hits_per_rep = 64u;
+    uint32_t max_reps_per_b = 256u;
+    uint32_t max_hits_per_rep = 40u;
     // Scratch buffers (MALL / L2 resident)
     uint32_t *d_flat_buf = nullptr;  // [b_batch * flat_cap]
     uint32_t *d_flat_len = nullptr;  // [b_batch]
     uint32_t *d_bkt_data = nullptr;  // [b_batch * num_blocks * bkt_cap]
     uint32_t *d_bkt_len = nullptr;   // [b_batch * num_blocks]
-    // Output survivor & exact-resieve hit buffers (copied D2H or zero-copy read by CPU workers)
+    // Uncompacted per-B survivor & exact-resieve hit scratch in VRAM
     uint32_t *d_rep_cnt = nullptr;   // [b_batch]
     uint32_t *d_rep_upos = nullptr;  // [b_batch * max_reps_per_b]
     uint32_t *d_rep_hit_cnt = nullptr; // [b_batch * max_reps_per_b]
     uint32_t *d_rep_hits = nullptr;  // [b_batch * max_reps_per_b * max_hits_per_rep]
+    // Compacted single-DMA output buffer (filled by parallel K5 compact_survivors, grid=(b_batch,1)):
+    //   [0] total_reps, [1] total_hits, [2] overflow_reps, [3] reserved (zeroed before K5)
+    //   [4 .. 68)   b_base[0..63] (per-B start index into meta/hit_off/hit_cnt)
+    //   [68 .. 132) b_cnt[0..63]  (per-B compacted survivor count)
+    //   [132 .. 132+pack_max_reps)          meta_upos[total_reps]
+    //   [+pack_max_reps .. +pack_max_reps)  hit_off[total_reps]
+    //   [+pack_max_reps .. +pack_max_reps)  hit_cnt[total_reps]
+    //   [+pack_max_hits)                    hits[total_hits]
+    uint32_t *d_pack = nullptr;
+    uint32_t pack_max_reps = 0u;
+    uint32_t pack_max_hits = 0u;
 };
+
+inline constexpr uint32_t kGpuPackHeaderWords = 132u;
 
 // Level-2 Per-GPU Operator Dispatch Table:
 // Each operator defaults to the single-source C++20/prim kernel and can be selectively overridden at runtime
@@ -79,6 +93,7 @@ struct siqs_gpu_ops {
                               const uint32_t *d_b_ainv, const siqs_gpu_chunk_dev &ck, gpu::stream_t st) noexcept = nullptr;
     status (*resieve_survivors)(const siqs_gpu_fb_dev &fb, const uint32_t *d_soln1, const uint32_t *d_soln2,
                                 const uint32_t *d_b_ainv, const siqs_gpu_chunk_dev &ck, gpu::stream_t st) noexcept = nullptr;
+    status (*compact_survivors)(const siqs_gpu_chunk_dev &ck, gpu::stream_t st) noexcept = nullptr;
     status (*gf2_spmv)(const uint32_t *d_row_ptr, const uint32_t *d_col_idx, uint32_t nrows, const uint64_t *d_x,
                        uint64_t *d_y, gpu::stream_t st) noexcept = nullptr;
 

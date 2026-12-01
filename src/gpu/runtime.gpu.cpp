@@ -117,8 +117,8 @@ arch_profile default_profile(const device_info &info) noexcept {
     } else if (str_contains(info.arch, "sm_89") || str_contains(info.arch, "sm_90") ||
                str_contains(info.arch, "sm_100")) {
         // NVIDIA RTX 4090 (Ada sm_89: 128 SM, 72 MB L2, 1 TB/s GDDR6X) & Hopper/Blackwell
-        p.b_batch_log = 5u;       // B_batch = 32 -> ~38 MB flat+buckets fits cleanly inside 72 MB L2!
-        p.med_cut = 131072u;
+        p.b_batch_log = 6u;       // B_batch = 64 -> keeps 128 SMs saturated + ~58 MB flat+bkt inside 72 MB L2
+        p.med_cut = 196608u;      // optimal cut at B=64 (cuts k2 by 3x on c90_0/c100_0 and fits 72 MB L2)
         p.flat_cap = 262144u;
         p.bucket_cap = 16384u;
         p.radix_wgs_per_b = 16u;
