@@ -24,26 +24,27 @@ in use are kept in the red zone (leaf). One entry per
 an instead of one register-column kernel per shape (36 instances, 17 KB, before v4 2026-10-19);
 an <= 4 keeps the per-shape kernels (10 instances, 1.9 KB), where the loop costs 10-15 %.
 
-src/core/x86_64/sqr_small.S: sbn4_sqr_<n>(rp, ap) for n in SQD = 4, 5 and SQS = 6..12. Each is the
+src/core/x86_64/sqr_small.S: sbn4_sqr_<n>(rp, ap) for n in SQD = 4, 5 and SQS = 6..16. Each is the
 cross triangle sum_{i<j} a_i a_j by register-column rows (row i = a_i * a[i+1..n-1] at positions
 i+j: ADCX for the product-high chain, ADOX adding the open column), then one pass rp = 2*cross +
 diag(a_i^2) with ADCX doubling each limb with its carry (t + t + CF) and ADOX adding the square
-limbs. 4 and 5 keep every cross limb in a register. 6..12 are one kernel: the open columns are
+limbs. 4 and 5 keep every cross limb in a register. 6..16 are one kernel: the open columns are
 relative to the row (position 2i+s in c[s]; slots 1 and 2 are final and stored, slot s >= 3 moves to
-c[s-2] for the next row; past the nine column registers, rp itself), so the rows of lengths 10..1
-are shared through ap and rp biased by n-12 limbs. The stub per n saves the callee-saved columns
+c[s-2] for the next row; past the nine column registers, rp itself), so the rows of lengths 14..1
+are shared through ap and rp biased by n-16 limbs. The stub per n saves the callee-saved columns
 it uses in the red zone below the call's slot, runs row 0 (store-only), calls the shared row of
 length n-2 (the rows end in ret), restores, stores a_0^2's low limb and jumps into the shared pass
 after position 0. Probe sqrshape (2026-10-20, bench/runs/2026-10-19_step1/sqrloop): 0.72-0.81x
 the time of GNU MP's sqr_basecase (zen3 build) at 4..12 limbs, 0.86-0.95x v3's L0 squares 2..8 and
 memory-column kernels 9..12 (11.1 KB) they replace; GMP's doubled multiplier (2 a_i + top bit of
 a_{i-1}, no pass) is 3-6 % slower in register columns, the rows as a loop 24-34 % slower than the
-kernels replaced, one kernel per n 0-4 % faster at 6..12 limbs for about 6 KB more.
+kernels replaced, one kernel per n 0-4 % faster at 6..12 limbs for about 6 KB more. Extended to 16
+limbs for serial fixed-width Montgomery squaring (core::mont, avoiding u52<->scalar STLF latency).
 
 src/core/x86_64/sqr_2_3.s: sbn4_sqr_2, sbn4_sqr_3(rp, ap), the un = 2, 3 cases of GNU MP 6.3.0
 mpn/x86_64/coreibwl/sqr_basecase.asm (GMP's notice in the file): the cross products by one add/adc
 chain, then doubling (ADCX) and squares (ADOX); 3-6 % ahead of the all-register form there, 0.83-0.85x
-the L0 squares. The route sends squares from 13 limbs to u52 (route_sqr_basecase_max = 12).
+the L0 squares. The general mul route sends squares from 13 limbs to u52 (route_sqr_basecase_max = 12).
 """
 import argparse
 from pathlib import Path
@@ -52,7 +53,7 @@ LE = ROOT / 'src/core/x86_64/mul_basecase_le16.S'
 SQ = ROOT / 'src/core/x86_64/sqr_small.S'
 SQ23 = ROOT / 'src/core/x86_64/sqr_2_3.s'
 RW = ROOT / 'src/core/x86_64/mul_rows.S'
-N, ROWS, SQD, SQS = 16, tuple(range(5, 9)), (4, 5), tuple(range(6, 13))
+N, ROWS, SQD, SQS = 16, tuple(range(5, 9)), (4, 5), tuple(range(6, 17))
 
 
 def le(N, sym):

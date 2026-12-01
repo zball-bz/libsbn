@@ -252,6 +252,15 @@ bool test_scalar_ctx(gate::rng &g) {
                 redc(C, r.data(), tbuf.data());
                 const std::vector<limb> ex_redc = ref_halve(ref_mod(t_copy, mv), unsigned(64 * n), mv);
                 ok = ok && ref_cmp(r.data(), n, ex_redc.data(), ex_redc.size()) == 0;
+                if (rep == 0) {
+                    // Alias r == t and r == t + n
+                    tbuf = t_copy;
+                    redc(C, tbuf.data(), tbuf.data());
+                    ok = ok && ref_cmp(tbuf.data(), n, ex_redc.data(), ex_redc.size()) == 0;
+                    tbuf = t_copy;
+                    redc(C, tbuf.data() + n, tbuf.data());
+                    ok = ok && ref_cmp(tbuf.data() + n, n, ex_redc.data(), ex_redc.size()) == 0;
+                }
 
                 // add, sub, neg, halve
                 add(C, r.data(), a.data(), b.data());
@@ -303,6 +312,52 @@ bool test_scalar_ctx(gate::rng &g) {
                     tmp = am;
                     pow(C, tmp.data(), tmp.data(), ev.data(), ev.size());
                     ok = ok && tmp == r;
+                }
+            }
+        }
+    }
+    // Explicit powmod_2 & pow_mont_2 edge cases (lz = 63, lazy threshold 2^62-1/2^62, lz = 0, a0 = 0/1, en = 0..5, aliasing)
+    {
+        const std::vector<std::vector<limb>> mods = {
+            {1, 1},                                // 2^64 + 1 (lz = 63, lazy)
+            {3, 1},                                // 2^64 + 3 (lazy)
+            {~limb(0), (limb(1) << 62) - 1},       // max lazy modulus (2^126 - 1)
+            {1, limb(1) << 62},                    // min non-lazy modulus (2^126 + 1)
+            {1, limb(1) << 63},                    // 2^127 + 1 (lz = 0)
+            {~limb(0), ~limb(0)},                  // 2^128 - 1
+        };
+        for (const auto &mv : mods) {
+            ctx C{};
+            init(C, mv.data(), 2);
+            const std::vector<std::vector<limb>> bases = {
+                {}, {1}, {mv[0] - 1, mv[1]}, {g(), mv[1] >> 1}, {g(), 0}
+            };
+            const std::vector<std::vector<limb>> exps = {
+                {}, {0}, {1}, {2}, {g() | 1}, {g(), g() | 1}, {g(), 0, g(), g(), 1}
+            };
+            for (const auto &bv : bases) {
+                for (const auto &ev : exps) {
+                    const std::vector<limb> ex_pow = ref_powmod(bv, ev, mv);
+                    limb out[2]{};
+                    size_t rn = 99;
+                    powmod_2(out, rn, bv.data(), bv.size(), ev.data(), ev.size(), mv.data());
+                    ok = ok && ref_cmp(out, rn, ex_pow.data(), ex_pow.size()) == 0;
+                    ok = ok && (rn == 0 || out[rn - 1] != 0);
+                    // Alias r == a0, r == m, r == e
+                    limb a_alias[2]{bv.size() > 0 ? bv[0] : 0, bv.size() > 1 ? bv[1] : 0};
+                    size_t rn2 = 0;
+                    powmod_2(a_alias, rn2, a_alias, bv.size(), ev.data(), ev.size(), mv.data());
+                    ok = ok && rn2 == rn && ref_cmp(a_alias, rn2, out, rn) == 0;
+                    limb m_alias[2]{mv[0], mv[1]};
+                    size_t rn3 = 0;
+                    powmod_2(m_alias, rn3, bv.data(), bv.size(), ev.data(), ev.size(), m_alias);
+                    ok = ok && rn3 == rn && ref_cmp(m_alias, rn3, out, rn) == 0;
+                    if (ev.size() <= 2) {
+                        limb e_alias[2]{ev.size() > 0 ? ev[0] : 0, ev.size() > 1 ? ev[1] : 0};
+                        size_t rn4 = 0;
+                        powmod_2(e_alias, rn4, bv.data(), bv.size(), e_alias, ev.size(), mv.data());
+                        ok = ok && rn4 == rn && ref_cmp(e_alias, rn4, out, rn) == 0;
+                    }
                 }
             }
         }
@@ -449,8 +504,15 @@ bool test_wide_ring(gate::rng &g, unsigned &done) {
         };
 
         for (slot &sl : s) make_fresh(sl);
+        // Explicit neg(zero) and halve(zero) check
+        {
+            const auto kz = K::zero();
+            const auto pz = P::zero();
+            ok = ok && same(kr.neg(kz), pz) && same(kz, pr.neg(pz));
+            ok = ok && same(kr.halve(kz), pz) && same(kz, pr.halve(pz));
+        }
         for (unsigned step = 0; step < ops; ++step) {
-            const unsigned op = unsigned(g.below(7)), i = unsigned(g.below(4)), j = unsigned(g.below(4)),
+            const unsigned op = unsigned(g.below(9)), i = unsigned(g.below(4)), j = unsigned(g.below(4)),
                            d = unsigned(g.below(4));
             slot nxt;
             switch (op) {
@@ -484,6 +546,14 @@ bool test_wide_ring(gate::rng &g, unsigned &done) {
             case 5:
                 nxt.kv = kr.canonical(s[i].kv), nxt.pv = pr.canonical(s[i].pv);
                 for (unsigned l = 0; l < 8; ++l) nxt.r[l] = s[i].r[l];
+                break;
+            case 6:
+                nxt.kv = kr.neg(s[i].kv), nxt.pv = pr.neg(s[i].pv);
+                for (unsigned l = 0; l < 8; ++l) nxt.r[l] = s[i].r[l].empty() ? std::vector<limb>{} : ref_sub(mv[l], s[i].r[l]);
+                break;
+            case 7:
+                nxt.kv = kr.halve(s[i].kv), nxt.pv = pr.halve(s[i].pv);
+                for (unsigned l = 0; l < 8; ++l) nxt.r[l] = ref_halve(s[i].r[l], 1, mv[l]);
                 break;
             default: make_fresh(nxt); break;
             }

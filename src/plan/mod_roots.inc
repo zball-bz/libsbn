@@ -661,22 +661,6 @@ status sqrtmod_one(const exec &e, core::limb *r, size_t &rn, bool &exists, const
         exists = true;
         return ok_status();
     };
-    if (np <= 16) {
-        if (start_room < red_need) return insufficient_mem(red_need, start_room);
-        frame_scope sc_red(e.stack);
-        limb a0_buf[16]{};
-        size_t a0n = 0;
-        const status rs = reduce_mod(e, a0_buf, a0n, a, na, p, np, tu);
-        if (!rs.ok()) return propagate_insuff(rs, start_room, e);
-        if (a0n == 0) {
-            exists = true, rn = 0;
-            return ok_status();
-        }
-        alignas(64) uint8_t local_buf[small_stack_frame_bytes];
-        frame local_f(local_buf, sizeof(local_buf));
-        const exec local_e{local_f, e.team};
-        return run_sqrt_big(local_e, a0_buf, a0n, 0, sizeof(local_buf));
-    }
     return run_sqrt_big(e, nullptr, 0, extra_bytes, start_room);
 }
 
@@ -772,22 +756,6 @@ status cbrtmod_one(const exec &e, core::limb *r, size_t &rn, bool &exists, const
         exists = true;
         return ok_status();
     };
-    if (np <= 16) {
-        if (start_room < red_need) return insufficient_mem(red_need, start_room);
-        frame_scope sc_red(e.stack);
-        limb a0_buf[16]{};
-        size_t a0n = 0;
-        const status rs = reduce_mod(e, a0_buf, a0n, a, na, p, np, tu);
-        if (!rs.ok()) return propagate_insuff(rs, start_room, e);
-        if (a0n == 0) {
-            exists = true, rn = 0;
-            return ok_status();
-        }
-        alignas(64) uint8_t local_buf[small_stack_frame_bytes];
-        frame local_f(local_buf, sizeof(local_buf));
-        const exec local_e{local_f, e.team};
-        return run_cbrt_big(local_e, a0_buf, a0n, 0, sizeof(local_buf));
-    }
     return run_cbrt_big(e, nullptr, 0, red_need, start_room);
 }
 
@@ -881,21 +849,5 @@ status rootmod_one(const exec &e, core::limb *r, size_t &rn, bool &exists, const
         exists = true;
         return ok_status();
     };
-    if (np <= 16) {
-        if (start_room < red_need) return insufficient_mem(red_need, start_room);
-        frame_scope sc_red(e.stack);
-        limb a0_buf[16]{};
-        size_t a0n = 0;
-        const status rs = reduce_mod(e, a0_buf, a0n, a, na, p, np, tu);
-        if (!rs.ok()) return propagate_insuff(rs, start_room, e);
-        if (a0n == 0) {
-            exists = true, rn = 0;
-            return ok_status();
-        }
-        alignas(64) uint8_t local_buf[small_stack_frame_bytes];
-        frame local_f(local_buf, sizeof(local_buf));
-        const exec local_e{local_f, e.team};
-        return run_root_big(local_e, a0_buf, a0n, 0, sizeof(local_buf));
-    }
     return run_root_big(e, nullptr, 0, extra_bytes, start_room);
 }

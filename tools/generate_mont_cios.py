@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 """Generate fixed-width x86-64 ADX/BMI2 Montgomery kernels (src/core/mont/x86_64/mont_cios.S):
 
-- sbn4_mont_mul_<N>(r, a, b, m, inv)  for N = 2..8  (register-resident CIOS, branchless cmov final sub)
+- sbn4_mont_mul_<N>(r, a, b, m, inv)  for N = 2..8  (all-register CIOS, branchless cmov final sub)
+- sbn4_mont_mul_<N>(r, a, b, m, inv)  for N = 9..12 (hybrid 6-register window CIOS, red-zone upper limbs)
 - sbn4_mont_redc_<N>(r, t, m, inv)    for N = 2..8  (register sliding window REDC, read-only t)
+- sbn4_mont_redc_<N>(r, t, m, inv)    for N = 9..16 (hybrid 7-register window REDC, overwrites t)
 - sbn4_mont_sqr_<N>(r, a, m, inv)     for N = 2..4  (fused register-only symmetric sqr + REDC)
 """
 import argparse
@@ -420,17 +422,241 @@ def gen_sqr_mont(out, n):
     out += ['    ret', f'    .size {sym}, .-{sym}']
 
 
+def gen_mul_cios_w6(out, n):
+    """Hybrid 6-register window CIOS for N = 9..12:
+       sbn4_mont_mul_<n>(r=%rdi, a=%rsi, b=%rdx, m=%rcx, inv=%r8).
+       w[0..5] hold t[0..5]; red zone holds r, t[6..n], and top_c (<= 120 bytes, leaf function).
+    """
+    assert 9 <= n <= 12
+    sym = f'sbn4_mont_mul_{n}'
+    W = 6
+    w = ['%rbx', '%r11', '%r12', '%r13', '%r14', '%r15']
+    H = ('%r9', '%r10')
+    used = set(w) | {'%rbp'}
+    out += ['    .p2align 6', f'    .globl {sym}', f'    .type {sym}, @function', f'{sym}:']
+    saved, slots, next_rz = redzone_saves(out, used)
+    rz_r = f'{next_rz}(%rsp)'
+    out.append(f'    movq    %rdi, {rz_r}')
+    next_rz -= 8
+    rz_t = {}
+    for k in range(W, n + 1):
+        rz_t[k] = f'{next_rz}(%rsp)'
+        next_rz -= 8
+    rz_top = f'{next_rz}(%rsp)'
+    assert next_rz >= -128, f'redzone overflow: {next_rz}'
+
+    out.append('    movq    %rdx, %rbp')  # %rbp = b_cur
+    for r in w:
+        out.append(f'    xorl    {REG32[r]}, {REG32[r]}')
+    for k in range(W, n + 1):
+        out.append(f'    movq    $0, {rz_t[k]}')
+    out.append(f'    movl    ${n}, %edi')
+
+    out.append(f'.L{sym}_row:')
+    # Pass 1: T += a * (*b_cur)
+    out.append('    movq    0(%rbp), %rdx')
+    out.append('    xorl    %eax, %eax')
+    for j in range(W):
+        h_cur = H[j & 1]
+        out.append(f'    mulxq   {8 * j}(%rsi), %rax, {h_cur}')
+        if j > 0:
+            out.append(f'    adcxq   {H[(j - 1) & 1]}, %rax')
+        out.append(f'    adoxq   %rax, {w[j]}')
+    for j in range(W, n):
+        h_cur = H[j & 1]
+        out.append(f'    mulxq   {8 * j}(%rsi), %rax, {h_cur}')
+        out.append(f'    adcxq   {H[(j - 1) & 1]}, %rax')
+        out.append(f'    adoxq   {rz_t[j]}, %rax')
+        out.append(f'    movq    %rax, {rz_t[j]}')
+    h_last = H[(n - 1) & 1]
+    h_other = H[n & 1]
+    out.append('    movl    $0, %eax')
+    out.append(f'    adcxq   %rax, {h_last}')
+    out.append(f'    adoxq   {rz_t[n]}, {h_last}')
+    out.append(f'    movq    {h_last}, {rz_t[n]}')
+    out.append(f'    movl    $0, {REG32[h_other]}')
+    out.append(f'    adcxq   %rax, {h_other}')
+    out.append(f'    adoxq   %rax, {h_other}')
+    out.append(f'    movq    {h_other}, {rz_top}')
+
+    # Pass 2: q = w[0] * inv; T = (T + q * m) >> 64
+    out.append(f'    movq    {w[0]}, %rdx')
+    out.append('    imulq   %r8, %rdx')
+    out.append('    xorl    %eax, %eax')
+    out.append(f'    mulxq   0(%rcx), %rax, {H[0]}')
+    out.append(f'    adcxq   {w[0]}, %rax')
+    for j in range(1, W):
+        h_cur = H[j & 1]
+        out.append(f'    mulxq   {8 * j}(%rcx), {w[j - 1]}, {h_cur}')
+        out.append(f'    adcxq   {H[(j - 1) & 1]}, {w[j - 1]}')
+        out.append(f'    adoxq   {w[j]}, {w[j - 1]}')
+    h_cur = H[W & 1]
+    out.append(f'    mulxq   {8 * W}(%rcx), {w[W - 1]}, {h_cur}')
+    out.append(f'    adcxq   {H[(W - 1) & 1]}, {w[W - 1]}')
+    out.append(f'    adoxq   {rz_t[W]}, {w[W - 1]}')
+    for j in range(W + 1, n):
+        h_cur = H[j & 1]
+        out.append(f'    mulxq   {8 * j}(%rcx), %rax, {h_cur}')
+        out.append(f'    adcxq   {H[(j - 1) & 1]}, %rax')
+        out.append(f'    adoxq   {rz_t[j]}, %rax')
+        out.append(f'    movq    %rax, {rz_t[j - 1]}')
+    h_last = H[(n - 1) & 1]
+    out.append('    movl    $0, %eax')
+    out.append(f'    adcxq   %rax, {h_last}')
+    out.append(f'    adoxq   {rz_t[n]}, {h_last}')
+    out.append(f'    movq    {h_last}, {rz_t[n - 1]}')
+    out.append('    adoxq   %rax, %rax')
+    out.append(f'    adcxq   {rz_top}, %rax')
+    out.append(f'    movq    %rax, {rz_t[n]}')
+
+    out.append('    leaq    8(%rbp), %rbp')
+    out.append('    decl    %edi')
+    out.append(f'    jnz     .L{sym}_row')
+
+    # Final conditional sub: (t[n], t[0..n-1]) >= m ? -m : same
+    out.append(f'    movq    {rz_r}, %rdx')
+    out.append(f'    cmpq    $0, {rz_t[n]}')
+    out.append(f'    jnz     .L{sym}_sub')
+    for k in range(n - 1, -1, -1):
+        if k >= W:
+            out.append(f'    movq    {rz_t[k]}, %rax')
+            out.append(f'    cmpq    {8 * k}(%rcx), %rax')
+        else:
+            out.append(f'    cmpq    {8 * k}(%rcx), {w[k]}')
+        out.append(f'    ja      .L{sym}_sub')
+        out.append(f'    jb      .L{sym}_store')
+    out.append(f'.L{sym}_sub:')
+    for k in range(W):
+        op = 'subq' if k == 0 else 'sbbq'
+        out.append(f'    {op}    {8 * k}(%rcx), {w[k]}')
+        out.append(f'    movq    {w[k]}, {8 * k}(%rdx)')
+    for k in range(W, n):
+        out.append(f'    movq    {rz_t[k]}, %rax')
+        out.append(f'    sbbq    {8 * k}(%rcx), %rax')
+        out.append(f'    movq    %rax, {8 * k}(%rdx)')
+    out.append(f'    jmp     .L{sym}_done')
+    out.append(f'.L{sym}_store:')
+    for k in range(W):
+        out.append(f'    movq    {w[k]}, {8 * k}(%rdx)')
+    for k in range(W, n):
+        out.append(f'    movq    {rz_t[k]}, %rax')
+        out.append(f'    movq    %rax, {8 * k}(%rdx)')
+    out.append(f'.L{sym}_done:')
+    redzone_restores(out, saved, slots)
+    out += ['    ret', f'    .size {sym}, .-{sym}']
+
+
+def gen_redc_w7(out, n):
+    """Hybrid 7-register sliding-window REDC for N = 9..16:
+       sbn4_mont_redc_<n>(r=%rdi, t=%rsi, m=%rdx, inv=%rcx), overwrites t[0..2*n).
+       w[0..6] hold t[i..i+6]; red zone holds callee-saved (48B) + r (8B) + S[7..n-1] (<= 72B) <= 128B.
+    """
+    assert 9 <= n <= 16
+    sym = f'sbn4_mont_redc_{n}'
+    W = 7
+    w = ['%rdi', '%rbx', '%r11', '%r12', '%r13', '%r14', '%r15']
+    H = ('%r9', '%r10')
+    used = set(w) | {'%rbp'}
+    out += ['    .p2align 6', f'    .globl {sym}', f'    .type {sym}, @function', f'{sym}:']
+    saved, slots, next_rz = redzone_saves(out, used)
+    rz_r = f'{next_rz}(%rsp)'   # -56(%rsp)
+    out.append(f'    movq    %rdi, {rz_r}')
+    rz_s_base = next_rz - 8     # -64(%rsp); lowest slot is -64 - 8*(n-8) >= -128 for n <= 16
+    assert rz_s_base - 8 * (n - W - 1) >= -128
+
+    out.append('    movq    %rdx, %r8')  # %r8 = m
+    for k in range(W):
+        out.append(f'    movq    {8 * k}(%rsi), {w[k]}')
+    out.append(f'    movl    ${n}, %ebp')
+
+    out.append(f'.L{sym}_row:')
+    out.append(f'    movq    {w[0]}, %rdx')
+    out.append('    imulq   %rcx, %rdx')
+    out.append('    xorl    %eax, %eax')
+    out.append(f'    mulxq   0(%r8), %rax, {H[0]}')
+    out.append(f'    adcxq   {w[0]}, %rax')
+    for j in range(1, W):
+        h_cur = H[j & 1]
+        out.append(f'    mulxq   {8 * j}(%r8), {w[j - 1]}, {h_cur}')
+        out.append(f'    adcxq   {H[(j - 1) & 1]}, {w[j - 1]}')
+        out.append(f'    adoxq   {w[j]}, {w[j - 1]}')
+    h_cur = H[W & 1]
+    out.append(f'    mulxq   {8 * W}(%r8), {w[W - 1]}, {h_cur}')
+    out.append(f'    adcxq   {H[(W - 1) & 1]}, {w[W - 1]}')
+    out.append(f'    adoxq   {8 * W}(%rsi), {w[W - 1]}')
+    for j in range(W + 1, n):
+        h_cur = H[j & 1]
+        out.append(f'    mulxq   {8 * j}(%r8), %rax, {h_cur}')
+        out.append(f'    adcxq   {H[(j - 1) & 1]}, %rax')
+        out.append(f'    adoxq   {8 * j}(%rsi), %rax')
+        out.append(f'    movq    %rax, {8 * j}(%rsi)')
+    h_last = H[(n - 1) & 1]
+    out.append('    movl    $0, %eax')
+    out.append(f'    adcxq   %rax, {h_last}')
+    out.append(f'    adoxq   %rax, {h_last}')
+    out.append(f'    movq    {h_last}, 0(%rsi)')
+    out.append('    leaq    8(%rsi), %rsi')
+    out.append('    decq    %rbp')
+    out.append(f'    jnz     .L{sym}_row')
+
+    # S = t_N[n..2n-1] + c[0..n-1]; S[0..6] in w[0..6], S[7..n-1] in red zone (alias-safe even if r == t or r == t+n).
+    for k in range(W):
+        op = 'addq' if k == 0 else 'adcq'
+        out.append(f'    {op}    {-8 * (n - k)}(%rsi), {w[k]}')
+    for k in range(W, n):
+        out.append(f'    movq    {8 * k}(%rsi), %rax')
+        out.append(f'    adcq    {-8 * (n - k)}(%rsi), %rax')
+        out.append(f'    movq    %rax, {rz_s_base - 8 * (k - W)}(%rsp)')
+    out.append('    setc    %dl')
+    out.append('    movzbq  %dl, %rdx')
+    out.append(f'    movq    {rz_r}, %rcx')  # %rcx = r
+
+    out.append('    testq   %rdx, %rdx')
+    out.append(f'    jnz     .L{sym}_sub')
+    for k in range(n - 1, -1, -1):
+        if k >= W:
+            out.append(f'    movq    {rz_s_base - 8 * (k - W)}(%rsp), %rax')
+            out.append(f'    cmpq    {8 * k}(%r8), %rax')
+        else:
+            out.append(f'    cmpq    {8 * k}(%r8), {w[k]}')
+        out.append(f'    ja      .L{sym}_sub')
+        out.append(f'    jb      .L{sym}_store')
+    out.append(f'.L{sym}_sub:')
+    for k in range(W):
+        op = 'subq' if k == 0 else 'sbbq'
+        out.append(f'    {op}    {8 * k}(%r8), {w[k]}')
+        out.append(f'    movq    {w[k]}, {8 * k}(%rcx)')
+    for k in range(W, n):
+        out.append(f'    movq    {rz_s_base - 8 * (k - W)}(%rsp), %rax')
+        out.append(f'    sbbq    {8 * k}(%r8), %rax')
+        out.append(f'    movq    %rax, {8 * k}(%rcx)')
+    out.append(f'    jmp     .L{sym}_done')
+    out.append(f'.L{sym}_store:')
+    for k in range(W):
+        out.append(f'    movq    {w[k]}, {8 * k}(%rcx)')
+    for k in range(W, n):
+        out.append(f'    movq    {rz_s_base - 8 * (k - W)}(%rsp), %rax')
+        out.append(f'    movq    %rax, {8 * k}(%rcx)')
+    out.append(f'.L{sym}_done:')
+    redzone_restores(out, saved, slots)
+    out += ['    ret', f'    .size {sym}, .-{sym}']
+
+
 def generate():
     out = [
         '/* Generated by tools/generate_mont_cios.py; do not edit.',
-        ' * Scalar ADX/BMI2 fixed-width Montgomery kernels for N = 2..8 limbs:',
-        ' *   sbn4_mont_mul_2..8, sbn4_mont_redc_2..8, sbn4_mont_sqr_2..4. */',
+        ' * Scalar ADX/BMI2 fixed-width Montgomery kernels:',
+        ' *   sbn4_mont_mul_2..12, sbn4_mont_redc_2..16, sbn4_mont_sqr_2..4. */',
         '    .text',
     ]
     for n in range(2, 9):
         gen_mul_cios(out, n)
+    for n in range(9, 13):
+        gen_mul_cios_w6(out, n)
     for n in range(2, 9):
         gen_redc(out, n)
+    for n in range(9, 17):
+        gen_redc_w7(out, n)
     for n in (2, 3, 4):
         gen_sqr_mont(out, n)
     out.append('    .section .note.GNU-stack,"",@progbits')
@@ -445,7 +671,7 @@ def main():
     if args.check:
         if not OUT.exists() or OUT.read_text() != text:
             raise SystemExit(f'{OUT.relative_to(ROOT)} is stale')
-        print('OK: mont_cios kernels N = 2..8')
+        print('OK: mont_cios kernels mul 2..12, redc 2..16, sqr 2..4')
     else:
         OUT.parent.mkdir(parents=True, exist_ok=True)
         OUT.write_text(text)

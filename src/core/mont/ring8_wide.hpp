@@ -258,6 +258,50 @@ struct ring8_wide {
         return r;
     }
 
+    value neg(const value &a) const noexcept {
+        value r;
+        for (unsigned l = 0; l < 8; ++l) {
+            uint64_t o = 0;
+            for (unsigned j = 0; j < D; ++j) o |= a.d[j][l];
+            if (o == 0) {
+                for (unsigned j = 0; j < D; ++j) r.d[j][l] = 0;
+            } else if constexpr (D == 1) {
+                r.d[0][l] = c.N[0][l] - a.d[0][l];
+            } else {
+                uint64_t br = 0;
+                for (unsigned j = 0; j + 1 < D; ++j) {
+                    const uint64_t rd = (c.N[j][l] - a.d[j][l]) + br;
+                    r.d[j][l] = rd & wide_digit_mask;
+                    br = srai52(rd);
+                }
+                r.d[D - 1][l] = (c.N[D - 1][l] - a.d[D - 1][l]) + br;
+            }
+        }
+        return r;
+    }
+
+    value halve(const value &a) const noexcept {
+        value r;
+        for (unsigned l = 0; l < 8; ++l) {
+            const bool odd = (a.d[0][l] & 1ull) != 0;
+            if constexpr (D == 1) {
+                const uint64_t s = a.d[0][l] + (odd ? c.n[0][l] : 0ull);
+                r.d[0][l] = s >> 1;
+            } else {
+                uint64_t cy = 0, s[D];
+                for (unsigned j = 0; j + 1 < D; ++j) {
+                    const uint64_t sum = a.d[j][l] + (odd ? c.n[j][l] : 0ull) + cy;
+                    s[j] = sum & wide_digit_mask;
+                    cy = sum >> 52;
+                }
+                s[D - 1] = a.d[D - 1][l] + (odd ? c.n[D - 1][l] : 0ull) + cy;
+                for (unsigned j = 0; j + 1 < D; ++j) r.d[j][l] = (s[j] >> 1) | ((s[j + 1] & 1ull) << 51);
+                r.d[D - 1][l] = s[D - 1] >> 1;
+            }
+        }
+        return r;
+    }
+
     value canonical(const value &a) const noexcept {
         value r;
         for (unsigned l = 0; l < 8; ++l) {
@@ -290,9 +334,28 @@ struct ring8_wide {
     mask equal(const value &a, const value &b) const noexcept { return is_zero(sub(a, b)); }
     value to(const value &x) const noexcept { return mul(x, r2); }
     value from(const value &x) const noexcept {
-        value u{};
-        for (unsigned l = 0; l < 8; ++l) u.d[0][l] = 1;
-        return canonical(mul(x, u));
+        value r;
+        for (unsigned l = 0; l < 8; ++l) {
+            uint64_t t[D + 1] = {};
+            for (unsigned j = 0; j < D; ++j) t[j] = x.d[j][l];
+            for (unsigned i = 0; i < D; ++i) {
+                const uint64_t m = lo(0, t[0], c.ninv[l]);
+                if constexpr (D > 1) {
+                    t[1] = hi(t[1] + carry(t[0]), m, c.n[0][l]);
+                    for (unsigned j = 1; j < D; ++j) {
+                        t[j] = lo(t[j], m, c.n[j][l]);
+                        t[j + 1] = hi(t[j + 1], m, c.n[j][l]);
+                    }
+                    for (unsigned j = 0; j < D; ++j) t[j] = t[j + 1];
+                    t[D] = 0;
+                } else {
+                    t[0] = hi(t[1] + carry(t[0]), m, c.n[0][l]);
+                    t[1] = 0;
+                }
+            }
+            finish_lane(l, t, r);
+        }
+        return canonical(r);
     }
 
 private:

@@ -1,0 +1,79 @@
+{
+ "batch_inv-v4-1127opt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "batch_inv-v4-1127opt",
+    "spent_s": 8.95,
+    "t": 1795701828.3675325
+   }
+  ],
+  "total_s": 120.0
+ },
+ "gcd-v4-1127opt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "gcd-v4-1127opt",
+    "spent_s": 8.39,
+    "t": 1795702087.1839862
+   }
+  ],
+  "total_s": 120.0
+ },
+ "invmod-v4-1127opt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "invmod-v4-1127opt",
+    "spent_s": 9.38,
+    "t": 1795701773.3720047
+   }
+  ],
+  "total_s": 120.0
+ },
+ "is_prime-v4-1127opt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "is_prime-v4-1127opt",
+    "spent_s": 33.28,
+    "t": 1795701969.1863449
+   }
+  ],
+  "total_s": 120.0
+ },
+ "jacobi-v4-1127opt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "jacobi-v4-1127opt",
+    "spent_s": 8.54,
+    "t": 1795702043.157565
+   }
+  ],
+  "total_s": 120.0
+ },
+ "powmod-v4-1127opt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "powmod-v4-1127opt",
+    "spent_s": 118.51,
+    "t": 1795701479.245422
+   }
+  ],
+  "total_s": 120.0
+ },
+ "sqrtmod-v4-1127opt": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "sqrtmod-v4-1127opt",
+    "spent_s": 35.29,
+    "t": 1795701853.020262
+   }
+  ],
+  "total_s": 120.0
+ }
+}

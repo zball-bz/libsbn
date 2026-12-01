@@ -314,15 +314,6 @@ status is_prime_one(const exec &e, bool &is_p, nt::proof *how, const core::limb 
         core::mont::init(C, n, nn, /*need_r2=*/false);
         small_mont_ring R{&C, &local_rf};
         res = is_prime_ring(e, R, n, nn, tu, st);
-    } else if (nn <= 16) {
-        alignas(64) uint8_t local_buf[small_stack_frame_bytes];
-        frame local_f(local_buf, sizeof(local_buf));
-        const exec local_e{local_f, e.team};
-        big_mont bm{};
-        st = bm.setup(local_e, n, nn, tu, /*need_r2=*/false, 12 * nn, 0);
-        if (!st.ok()) return st;
-        big_mont_ring R{&bm};
-        res = is_prime_ring(local_e, R, n, nn, tu, st);
     } else {
         const unsigned threads = e.team.t ? e.team.width : 1u;
         plan::sqrt_plan sp_sq{};

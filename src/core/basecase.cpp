@@ -22,6 +22,10 @@ void sbn4_sqr_9(uint64_t *, const uint64_t *);
 void sbn4_sqr_10(uint64_t *, const uint64_t *);
 void sbn4_sqr_11(uint64_t *, const uint64_t *);
 void sbn4_sqr_12(uint64_t *, const uint64_t *);
+void sbn4_sqr_13(uint64_t *, const uint64_t *);
+void sbn4_sqr_14(uint64_t *, const uint64_t *);
+void sbn4_sqr_15(uint64_t *, const uint64_t *);
+void sbn4_sqr_16(uint64_t *, const uint64_t *);
 // The middle product's register-window rows (tools/generate_mulmid_basecase.py): window L = 1..8, bn >= 3.
 void sbn4_mulmid_rows_1(uint64_t *, const uint64_t *, const uint64_t *, uint64_t);
 void sbn4_mulmid_rows_2(uint64_t *, const uint64_t *, const uint64_t *, uint64_t);
@@ -94,7 +98,8 @@ using mulmid_rows_fn = void (*)(uint64_t *, const uint64_t *, const uint64_t *, 
 constexpr mulmid_rows_fn mulmid_rows[8] = {sbn4_mulmid_rows_1, sbn4_mulmid_rows_2, sbn4_mulmid_rows_3, sbn4_mulmid_rows_4,
                                            sbn4_mulmid_rows_5, sbn4_mulmid_rows_6, sbn4_mulmid_rows_7, sbn4_mulmid_rows_8};
 using sqr_fn = void (*)(uint64_t *, const uint64_t *);
-constexpr sqr_fn sqr_kernels[4] = {sbn4_sqr_9, sbn4_sqr_10, sbn4_sqr_11, sbn4_sqr_12};
+constexpr sqr_fn sqr_kernels[8] = {sbn4_sqr_9,  sbn4_sqr_10, sbn4_sqr_11, sbn4_sqr_12,
+                                   sbn4_sqr_13, sbn4_sqr_14, sbn4_sqr_15, sbn4_sqr_16};
 
 }  // namespace
 
@@ -195,7 +200,7 @@ void sqr_basecase(limb *r, const limb *a, size_t n) noexcept {
         sqr_fixed[n - 1](r, a);
         return;
     }
-    if (n <= 12) {
+    if (n <= 16) {
         sqr_kernels[n - 9](r, a);
         return;
     }

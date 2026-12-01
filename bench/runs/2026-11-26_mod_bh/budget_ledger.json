@@ -1,0 +1,178 @@
+{
+ "batch_inv-gmp": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "batch_inv-gmp",
+    "spent_s": 6.89,
+    "t": 1795695409.8351483
+   }
+  ],
+  "total_s": 30.0
+ },
+ "batch_inv-v4-1126mod": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "batch_inv-v4-1126mod",
+    "spent_s": 8.96,
+    "t": 1795695307.2609434
+   }
+  ],
+  "total_s": 120.0
+ },
+ "invmod-flint": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "invmod-flint",
+    "spent_s": 18.8,
+    "t": 1795695466.592975
+   }
+  ],
+  "total_s": 30.0
+ },
+ "invmod-gmp": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "invmod-gmp",
+    "spent_s": 18.79,
+    "t": 1795695432.2595978
+   }
+  ],
+  "total_s": 30.0
+ },
+ "invmod-v4-1126mod": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "invmod-v4-1126mod",
+    "spent_s": 29.26,
+    "t": 1795695500.9335284
+   }
+  ],
+  "total_s": 120.0
+ },
+ "is_perfect_power-flint": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "is_perfect_power-flint",
+    "spent_s": 13.14,
+    "t": 1795695586.7891057
+   }
+  ],
+  "total_s": 30.0
+ },
+ "is_perfect_power-gmp": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "is_perfect_power-gmp",
+    "spent_s": 4.47,
+    "t": 1795695566.76976
+   }
+  ],
+  "total_s": 30.0
+ },
+ "is_perfect_power-v4-1126mod": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "is_perfect_power-v4-1126mod",
+    "spent_s": 5.36,
+    "t": 1795695545.7486305
+   }
+  ],
+  "total_s": 120.0
+ },
+ "is_prime-flint": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "is_prime-flint",
+    "spent_s": 28.02,
+    "t": 1795696101.5970128
+   }
+  ],
+  "total_s": 30.0
+ },
+ "is_prime-gmp": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "is_prime-gmp",
+    "spent_s": 45.93,
+    "t": 1795696696.3430846
+   }
+  ],
+  "total_s": 60.0
+ },
+ "is_prime-v4-1126mod": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "is_prime-v4-1126mod",
+    "spent_s": 33.38,
+    "t": 1795696757.8370686
+   }
+  ],
+  "total_s": 120.0
+ },
+ "powmod-flint": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "powmod-flint",
+    "spent_s": 22.28,
+    "t": 1795695653.2009356
+   }
+  ],
+  "total_s": 30.0
+ },
+ "powmod-gmp": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "powmod-gmp",
+    "spent_s": 22.21,
+    "t": 1795695615.463549
+   }
+  ],
+  "total_s": 30.0
+ },
+ "powmod-v4-1126mod": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "powmod-v4-1126mod",
+    "spent_s": 118.75,
+    "t": 1795695691.0101748
+   }
+  ],
+  "total_s": 120.0
+ },
+ "sqrtmod-flint": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "sqrtmod-flint",
+    "spent_s": 25.93,
+    "t": 1795695825.2906225
+   }
+  ],
+  "total_s": 30.0
+ },
+ "sqrtmod-v4-1126mod": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "sqrtmod-v4-1126mod",
+    "spent_s": 36.35,
+    "t": 1795696644.4353893
+   }
+  ],
+  "total_s": 120.0
+ }
+}

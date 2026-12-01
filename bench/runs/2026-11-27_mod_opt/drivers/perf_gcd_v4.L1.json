@@ -1,0 +1,20 @@
+{
+ "name": "perf_gcd_v4",
+ "stripped_sha256": "644a08cf9efccd70e5f6c2c89bade743bf0742f135e385fddff47cb140cc9cad",
+ "library_sha256": "dd17209705963bcadbc8a58cd95b82637cd765a7319a6e6148511a393bb1aee0",
+ "library": "build/native/libsbn4.a",
+ "variant": "native",
+ "compiler": {
+  "cc": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+  "cxx": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+  "ar": "Ubuntu LLVM version 21.1.8"
+ },
+ "sources": {
+  "bench/perf/harness.cpp": "cc6b15b4f3bb9903bb3abe8be5b2f2c71439a0f0df30d091b9e82f29bf651379",
+  "bench/ops/gcd.cpp": "4e58965469ea718d574cd90ab8b9ec4edc48bcdc57b99415fd930e8aab6baec6",
+  "tests/support/allocation_watch.cpp": "682c276f5075981f5e6e95e288594b17baa199c357df70033c60b01f65bd9b08"
+ },
+ "link_archives": {},
+ "layout_seed": 1,
+ "layout_order_sha256": "55c9dfca9a8c5a9f162d179b1c16fef065b3e0ef509238e8e850b805b5c3b9ef"
+}

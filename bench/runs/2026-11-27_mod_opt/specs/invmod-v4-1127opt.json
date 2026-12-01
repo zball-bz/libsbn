@@ -1,0 +1,55 @@
+{
+  "name": "invmod-v4-1127opt",
+  "operations": [
+    "invmod"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mod_v4",
+  "impls": {
+    "v4.invmod": {
+      "lib": "libsbn",
+      "ver": "v4-1127opt",
+      "code": "dd17209705963bca",
+      "desc": "libsbn v4 mod-nt (1127opt): sbn4::invmod (u64 + tzcnt/cmov Pornin u128 + Lehmer skip compute_v + rows_vector_from=24 + HGCD)",
+      "arena": false,
+      "model": [
+        [1, 4e-08],
+        [2, 1.9e-07],
+        [4, 5.8e-07],
+        [8, 1.1e-06],
+        [16, 2.2e-06],
+        [64, 1.1e-05],
+        [256, 6.5e-05],
+        [1024, 0.00043],
+        [4096, 0.0021],
+        [8192, 0.0046]
+      ],
+      "min": 1,
+      "max": 8192
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh",
+      "protocol": "fresh_operation",
+      "workers": 1,
+      "cpuset": "w1",
+      "impls": ["v4.invmod"]
+    }
+  ],
+  "grid": {"min": 1, "max": 8192, "octave_steps": 16},
+  "inputs": "auto",
+  "target_ns": 1000000,
+  "warm_ns": 1000000,
+  "large_s": 0.02,
+  "proc_s": 20,
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261017,
+  "budget_s": 120,
+  "method_key": "invmod-v4-1127opt",
+  "method_budget_s": 120,
+  "tags": ["v4-mod"],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8
+}

@@ -1,0 +1,85 @@
+{
+  "name": "batch_inv-v4-1130mont",
+  "operations": [
+    "batch_inv"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mod_v4",
+  "impls": {
+    "v4.batch_inv": {
+      "lib": "libsbn",
+      "ver": "v4-1130mont",
+      "code": "181f44e040d27ea2",
+      "desc": "libsbn v4 mod-nt (1130mont): sbn4::batch_inv (32 residues, unified small_mont_max=16 + CIOS 2..12 + REDC 9..16 + mulhigh_redc_min=28 + fused mod_m32)",
+      "arena": false,
+      "model": [
+        [
+          1,
+          3e-07
+        ],
+        [
+          2,
+          8e-07
+        ],
+        [
+          4,
+          2.5e-06
+        ],
+        [
+          8,
+          7e-06
+        ],
+        [
+          16,
+          2e-05
+        ],
+        [
+          64,
+          0.0002
+        ],
+        [
+          512,
+          0.003
+        ],
+        [
+          2048,
+          0.015
+        ]
+      ],
+      "min": 1,
+      "max": 2048
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh",
+      "protocol": "fresh_operation",
+      "workers": 1,
+      "cpuset": "w1",
+      "impls": [
+        "v4.batch_inv"
+      ]
+    }
+  ],
+  "grid": {
+    "min": 1,
+    "max": 2048,
+    "octave_steps": 16
+  },
+  "inputs": 1,
+  "target_ns": 1000000,
+  "warm_ns": 1000000,
+  "large_s": 0.02,
+  "proc_s": 18,
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261017,
+  "budget_s": 120,
+  "method_key": "batch_inv-v4-1130mont",
+  "method_budget_s": 120,
+  "tags": [
+    "v4-mod"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8
+}

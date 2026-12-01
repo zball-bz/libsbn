@@ -1,0 +1,85 @@
+{
+  "name": "powmod-v4-1126mod",
+  "operations": [
+    "powmod"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mod_v4",
+  "impls": {
+    "v4.powmod": {
+      "lib": "libsbn",
+      "ver": "v4-1126mod",
+      "code": "123ff90fe8171784",
+      "desc": "libsbn v4 mod-nt a49fc5b8: sbn4::powmod (mont64 + ADX/BMI2 CIOS + mulhigh REDC + PQ16 stored spectrum)",
+      "arena": false,
+      "model": [
+        [
+          1,
+          1.5e-07
+        ],
+        [
+          2,
+          1.1e-06
+        ],
+        [
+          16,
+          0.00012
+        ],
+        [
+          64,
+          0.002
+        ],
+        [
+          128,
+          0.0135
+        ],
+        [
+          256,
+          0.07
+        ],
+        [
+          384,
+          0.18
+        ],
+        [
+          512,
+          0.34
+        ]
+      ],
+      "min": 1,
+      "max": 384
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh",
+      "protocol": "fresh_operation",
+      "workers": 1,
+      "cpuset": "w1",
+      "impls": [
+        "v4.powmod"
+      ]
+    }
+  ],
+  "grid": {
+    "min": 1,
+    "max": 384,
+    "octave_steps": 16
+  },
+  "inputs": 4,
+  "target_ns": 1000000,
+  "warm_ns": 1000000,
+  "large_s": 0.01,
+  "proc_s": 18,
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261017,
+  "budget_s": 120,
+  "method_key": "powmod-v4-1126mod",
+  "method_budget_s": 120,
+  "tags": [
+    "v4-mod"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8
+}

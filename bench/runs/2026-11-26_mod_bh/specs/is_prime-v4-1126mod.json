@@ -1,0 +1,87 @@
+{
+  "name": "is_prime-v4-1126mod",
+  "operations": [
+    "is_prime"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mod_v4",
+  "impls": {
+    "v4.is_prime": {
+      "lib": "libsbn",
+      "ver": "v4-1126mod",
+      "code": "123ff90fe8171784",
+      "desc": "libsbn v4 mod-nt a49fc5b8: sbn4::is_prime (Baillie-PSW)",
+      "arena": false,
+      "model": [
+        [
+          1,
+          6e-07
+        ],
+        [
+          2,
+          3.6e-06
+        ],
+        [
+          16,
+          0.0003
+        ],
+        [
+          64,
+          0.0066
+        ]
+      ],
+      "min": 1,
+      "max": 64
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh",
+      "protocol": "fresh_operation",
+      "workers": 1,
+      "cpuset": "w1",
+      "impls": [
+        "v4.is_prime"
+      ]
+    }
+  ],
+  "grid": {
+    "min": 1,
+    "max": 64,
+    "octave_steps": 16
+  },
+  "inputs": 4,
+  "target_ns": 1000000,
+  "warm_ns": 1000000,
+  "large_s": 0.01,
+  "proc_s": 20,
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261017,
+  "budget_s": 120,
+  "method_key": "is_prime-v4-1126mod",
+  "method_budget_s": 120,
+  "tags": [
+    "v4-mod"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8,
+  "oracle_model": [
+    [
+      1,
+      0.0001
+    ],
+    [
+      16,
+      0.05
+    ],
+    [
+      32,
+      0.25
+    ],
+    [
+      64,
+      1.5
+    ]
+  ]
+}

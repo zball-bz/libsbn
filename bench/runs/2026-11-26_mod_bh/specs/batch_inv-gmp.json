@@ -1,0 +1,85 @@
+{
+  "name": "batch_inv-gmp",
+  "operations": [
+    "batch_inv"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mod_v4",
+  "impls": {
+    "gmp.batch_inv": {
+      "lib": "gmp/mpz",
+      "ver": "6.3.0-zen3",
+      "code": "gmp-6.3.0-zen3",
+      "desc": "GMP 6.3.0 zen3: 32 x mpz_invert",
+      "arena": false,
+      "model": [
+        [
+          1,
+          1.5e-06
+        ],
+        [
+          2,
+          7.2e-06
+        ],
+        [
+          4,
+          1.6e-05
+        ],
+        [
+          8,
+          3.3e-05
+        ],
+        [
+          16,
+          6.8e-05
+        ],
+        [
+          64,
+          0.00038
+        ],
+        [
+          256,
+          0.0035
+        ],
+        [
+          512,
+          0.011
+        ]
+      ],
+      "min": 1,
+      "max": 512
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh",
+      "protocol": "fresh_operation",
+      "workers": 1,
+      "cpuset": "w1",
+      "impls": [
+        "gmp.batch_inv"
+      ]
+    }
+  ],
+  "grid": {
+    "min": 1,
+    "max": 512,
+    "octave_steps": 16
+  },
+  "inputs": 1,
+  "target_ns": 1000000,
+  "warm_ns": 1000000,
+  "large_s": 0.02,
+  "proc_s": 10,
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261017,
+  "budget_s": 30,
+  "method_key": "batch_inv-gmp",
+  "method_budget_s": 30,
+  "tags": [
+    "v4-mod"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8
+}

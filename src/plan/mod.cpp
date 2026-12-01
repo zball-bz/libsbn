@@ -22,45 +22,53 @@ namespace {
 using core::limb;
 using u128_local = unsigned __int128;
 
-inline constexpr size_t small_mont_max = 12;
-inline constexpr size_t small_stack_frame_bytes = 24576;
-inline constexpr size_t mulhigh_redc_min = 32;
+inline constexpr size_t small_mont_max = core::mont::max_limbs;
+inline constexpr size_t mulhigh_redc_min = 28;
 inline constexpr size_t mulhigh_redc_max = 256;
 
 constexpr unsigned pow_window_bits(size_t ebits) noexcept {
     return ebits < 8 ? 1 : ebits < 24 ? 2 : ebits < 64 ? 3 : ebits < 192 ? 4 : ebits < 576 ? 5 : ebits < 1792 ? 6 : 7;
 }
 
-inline uint64_t mod_bm1(const limb *x, size_t n) noexcept {
-    constexpr uint64_t BM1 = ~uint64_t(0);
-    u128_local acc = 0;
-    for (size_t i = 0; i < n; ++i) acc += x[i];
-    const u128_local s = u128_local(uint64_t(acc)) + uint64_t(acc >> 64);
-    uint64_t r = uint64_t(s) + uint64_t(s >> 64);
-    if (r == BM1) r = 0;
-    return r;
+// Fast modular reduction mod d = 2^32 - 1 (a divisor of B - 1 = 2^64 - 1, so B == 1 mod d).
+// Uses plain uint64_t half-limb sums so Clang auto-vectorizes to AVX-512 vpaddq without carry chains;
+// valid for all n <= 2^31 (here n <= mulhigh_redc_max = 256, max sum < 2^41 << 2^64).
+inline uint32_t reduce_m32(uint64_t x) noexcept {
+    x = (x & 0xFFFFFFFFull) + (x >> 32);
+    x = (x & 0xFFFFFFFFull) + (x >> 32);
+    return x == 0xFFFFFFFFull ? 0u : uint32_t(x);
 }
 
-inline uint64_t add_mod_bm1(uint64_t a, uint64_t b) noexcept {
-    constexpr uint64_t BM1 = ~uint64_t(0);
-    const u128_local s = u128_local(a) + b;
-    uint64_t r = uint64_t(s) + uint64_t(s >> 64);
-    if (r == BM1) r = 0;
-    return r;
+inline uint32_t mod_m32(const limb *x, size_t n) noexcept {
+    uint64_t lo = 0, hi = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const uint64_t v = x[i];
+        lo += v & 0xFFFFFFFFull;
+        hi += v >> 32;
+    }
+    return reduce_m32(lo + hi);
 }
 
-inline uint64_t sub_mod_bm1(uint64_t a, uint64_t b) noexcept {
-    constexpr uint64_t BM1 = ~uint64_t(0);
-    return a >= b ? (a - b) : (a + (BM1 - b));
-}
-
-inline uint64_t mul_mod_bm1(uint64_t a, uint64_t b) noexcept {
-    constexpr uint64_t BM1 = ~uint64_t(0);
-    const u128_local p = u128_local(a) * b;
-    const u128_local s = u128_local(uint64_t(p)) + uint64_t(p >> 64);
-    uint64_t r = uint64_t(s) + uint64_t(s >> 64);
-    if (r == BM1) r = 0;
-    return r;
+// Single-pass fused congruence check for mulhigh REDC fixup:
+// P = q*m = P_hi * B^n + (B^n - T_lo) => P_hi == q*m + T_lo - 1 (mod 2^32 - 1).
+// Since 0 <= P_hi - H <= 1 and 2^32 - 1 > 1, H != P_hi iff (H mod d) != (P_hi mod d).
+inline bool mulhigh_needs_carry_m32(const limb *q, const limb *T, const limb *H, size_t n, uint32_t m_mod) noexcept {
+    uint64_t ql = 0, qh = 0, tl = 0, th = 0, hl = 0, hh = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const uint64_t qi = q[i], ti = T[i], hi = H[i];
+        ql += qi & 0xFFFFFFFFull;
+        qh += qi >> 32;
+        tl += ti & 0xFFFFFFFFull;
+        th += ti >> 32;
+        hl += hi & 0xFFFFFFFFull;
+        hh += hi >> 32;
+    }
+    const uint32_t qm = reduce_m32(ql + qh);
+    const uint32_t tm = reduce_m32(tl + th);
+    const uint32_t hm = reduce_m32(hl + hh);
+    // Max value: (2^32-2)^2 + (2^32-2) + (2^32-2) = 2^64 - 2*2^32 < 2^64 (zero overflow).
+    const uint32_t p_hi_mod = reduce_m32(uint64_t(qm) * m_mod + tm + 0xFFFFFFFEull);
+    return hm != p_hi_mod;
 }
 
 constexpr uint64_t take_limbs_bytes(uint64_t count) noexcept {
@@ -375,7 +383,7 @@ struct big_mont {
     mul_rule rule{};
     bool has_spec = false;
     bool use_mulhigh = false;
-    uint64_t m_mod_bm1 = 0;
+    uint32_t m_mod_m32 = 0;
     spectrum_plan sp{};
     const void *tables = nullptr;
     void *m_spec = nullptr;
@@ -395,7 +403,7 @@ struct big_mont {
         rule = b.rule;
         has_spec = b.has_spec;
         use_mulhigh = !has_spec && nm >= mulhigh_redc_min && nm <= mulhigh_redc_max;
-        m_mod_bm1 = use_mulhigh ? mod_bm1(m, nm) : 0;
+        m_mod_m32 = use_mulhigh ? mod_m32(m, nm) : 0u;
         sp = b.sp;
 
         const size_t r_limbs = has_spec && size_t(sp.ring) > 2 * nm ? size_t(sp.ring) : 2 * nm;
@@ -454,6 +462,7 @@ struct big_mont {
             frame_scope sc(e.stack);
             mullo(e, tmp_q, T, nm, minv, nm, nm, false, rule);
         }
+        limb carry_inc = 1;
         if (has_spec) {
             {
                 frame_scope sc(e.stack);
@@ -471,19 +480,15 @@ struct big_mont {
                 fold_bnm1(tmp_R, tmp_R, c, tmp_lo, k);
             }
         } else if (use_mulhigh) {
-            // 0 <= floor(tmp_q*m / B^nm) - H <= 1; exact 1-bit fix via P_hi == tmp_q*m + T_lo - 1 (mod B-1).
+            // 0 <= floor(tmp_q*m / B^nm) - H <= 1; fold exact 1-bit fix directly into final add_1.
             core::mulhigh(tmp_R + nm, tmp_q, m, nm);
-            const uint64_t q_mod = mod_bm1(tmp_q, nm);
-            const uint64_t tlo_mod = mod_bm1(T, nm);
-            const uint64_t h_mod = mod_bm1(tmp_R + nm, nm);
-            const uint64_t p_hi_mod = sub_mod_bm1(add_mod_bm1(mul_mod_bm1(q_mod, m_mod_bm1), tlo_mod), 1);
-            if (h_mod != p_hi_mod) (void)core::add_1(tmp_R + nm, nm, 1);
+            carry_inc = 1 + limb(mulhigh_needs_carry_m32(tmp_q, T, tmp_R + nm, nm, m_mod_m32));
         } else {
             frame_scope sc(e.stack);
             mul_execute(mp_mul, e, tmp_R, tmp_q, m, *rule.tu);
         }
         limb cy = core::add_n(r, T + nm, tmp_R + nm, nm);
-        cy += core::add_1(r, nm, 1);
+        cy += core::add_1(r, nm, carry_inc);
         if (cy || cmp_n(r, m, nm) >= 0) core::sub_n(r, r, m, nm);
     }
 
@@ -710,6 +715,10 @@ status powmod_odd_core(const exec &e, limb *r, size_t &rn, const limb *a0, size_
         rn = out ? 1 : 0;
         return ok_status();
     }
+    if (nm == 2) {
+        core::mont::powmod_2(r, rn, a0, a0n, exp, ne, m);
+        return ok_status();
+    }
     if (nm <= small_mont_max) {
         core::mont::ctx C{};
         core::mont::init(C, m, nm);
@@ -721,12 +730,6 @@ status powmod_odd_core(const exec &e, limb *r, size_t &rn, const limb *a0, size_
         rn = strip(a_full, nm);
         if (rn) std::memcpy(r, a_full, rn * sizeof(limb));
         return ok_status();
-    }
-    if (nm <= 16) {
-        alignas(64) uint8_t local_buf[small_stack_frame_bytes];
-        frame local_f(local_buf, sizeof(local_buf));
-        const exec local_e{local_f, e.team};
-        return powmod_odd_big(local_e, r, rn, a0, a0n, exp, ne, m, nm, tu);
     }
     return powmod_odd_big(e, r, rn, a0, a0n, exp, ne, m, nm, tu);
 }
@@ -994,28 +997,60 @@ status powmod_one(const exec &e, core::limb *r, size_t &rn, const core::limb *a,
     return out;
 }
 
-inline unsigned pornin_inner_steps(uint64_t &xa, uint64_t &xb, int64_t &f0, int64_t &g0, int64_t &f1, int64_t &g1,
-                                   bool stop_on_zero) noexcept {
-    unsigned k = 0;
-    for (; k < 30 && (!stop_on_zero || xa != 0); ++k) {
-        if (xa & 1) {
-            if (xa < xb) {
-                const uint64_t tx = xa;
-                xa = xb, xb = tx;
-                const int64_t tf = f0;
-                f0 = f1, f1 = tf;
-                const int64_t tg = g0;
-                g0 = g1, g1 = tg;
-            }
-            xa -= xb;
-            f0 -= f1;
-            g0 -= g1;
+template <bool StopOnZero>
+inline unsigned pornin_inner_steps(uint64_t &xa, uint64_t &xb, int64_t &f0, int64_t &g0, int64_t &f1,
+                                   int64_t &g1) noexcept {
+    if (xa == 0) {
+        if constexpr (!StopOnZero) {
+            f1 = int64_t(uint64_t(f1) << 30);
+            g1 = int64_t(uint64_t(g1) << 30);
+            return 30u;
+        } else {
+            return 0u;
         }
-        xa >>= 1;
-        f1 += f1;
-        g1 += g1;
     }
-    return k;
+    uint64_t uf0 = uint64_t(f0), ug0 = uint64_t(g0), uf1 = uint64_t(f1), ug1 = uint64_t(g1);
+    const unsigned tz0 = unsigned(__builtin_ctzll(xa));
+    const unsigned s0 = tz0 < 30u ? tz0 : 30u;
+    xa >>= s0;
+    uf1 <<= s0;
+    ug1 <<= s0;
+    unsigned rem = 30u - s0;
+    while (rem > 0u) {
+        // Both xa and xb are strictly positive and odd here.
+        const uint64_t diff_ab = xa - xb;
+        if (__builtin_expect(diff_ab == 0, 0)) {
+            uf0 -= uf1;
+            ug0 -= ug1;
+            const unsigned s = StopOnZero ? 1u : rem;
+            uf1 <<= s;
+            ug1 <<= s;
+            xa = 0;
+            rem -= s;
+            break;
+        }
+        const uint64_t diff_ba = xb - xa;
+        const bool lt = xa < xb;
+        const uint64_t diff = lt ? diff_ba : diff_ab;
+        // ctz(xa - xb) == ctz(xb - xa) >= 1 (both odd, nonzero diff)
+        const unsigned tz = unsigned(__builtin_ctzll(diff_ab));
+        const unsigned s = tz < rem ? tz : rem;
+
+        const uint64_t next_xb = lt ? xa : xb;
+        const uint64_t next_xa = diff >> s;
+        const uint64_t df01 = uf0 - uf1, df10 = uf1 - uf0;
+        const uint64_t dg01 = ug0 - ug1, dg10 = ug1 - ug0;
+        const uint64_t next_f0 = lt ? df10 : df01;
+        const uint64_t next_g0 = lt ? dg10 : dg01;
+        const uint64_t next_f1 = (lt ? uf0 : uf1) << s;
+        const uint64_t next_g1 = (lt ? ug0 : ug1) << s;
+
+        xa = next_xa, xb = next_xb;
+        uf0 = next_f0, ug0 = next_g0, uf1 = next_f1, ug1 = next_g1;
+        rem -= s;
+    }
+    f0 = int64_t(uf0), g0 = int64_t(ug0), f1 = int64_t(uf1), g1 = int64_t(ug1);
+    return 30u - rem;
 }
 
 void invmod_pornin_u128(limb *r, size_t &rn, bool &invertible, const limb *a0, size_t a0n, const limb *m) noexcept {
@@ -1033,7 +1068,7 @@ void invmod_pornin_u128(limb *r, size_t &rn, bool &invertible, const limb *a0, s
             const unsigned shift = bl - 34;
             uint64_t xa = (uint64_t(A >> shift) << 30) | (uint64_t(A) & ((1ULL << 30) - 1));
             uint64_t xb = (uint64_t(B >> shift) << 30) | (uint64_t(B) & ((1ULL << 30) - 1));
-            (void)pornin_inner_steps(xa, xb, f0, g0, f1, g1, false);
+            (void)pornin_inner_steps<false>(xa, xb, f0, g0, f1, g1);
             bool neg_a = false, neg_b = false;
             const u128_local A_new = lincomb_ab_u128(neg_a, f0, A, g0, B);
             const u128_local B_new = lincomb_ab_u128(neg_b, f1, A, g1, B);
@@ -1042,7 +1077,7 @@ void invmod_pornin_u128(limb *r, size_t &rn, bool &invertible, const limb *a0, s
             A = A_new, B = B_new, U = U_new, V = V_new;
         } else {
             uint64_t xa = uint64_t(A), xb = uint64_t(B);
-            const unsigned k = pornin_inner_steps(xa, xb, f0, g0, f1, g1, true);
+            const unsigned k = pornin_inner_steps<true>(xa, xb, f0, g0, f1, g1);
             A = xa, B = xb;
             if (xa != 0) {
                 const u128_local U_new = lincomb_u_u128(f0, U, g0, V, k, false, M, neg_m0_inv);
@@ -1155,10 +1190,15 @@ status invmod_one(const exec &e, core::limb *r, size_t &rn, bool &invertible, co
             return ok_status();
         }
         if (sx.negative) {
-            limb tmp[gcdext_small_max]{};
-            if (sx.n < nm) {
-                std::memcpy(tmp, x, sx.n * sizeof(limb));
-                core::sub_n(r, m, tmp, nm);
+            if (sx.n == 0) {
+                std::memcpy(r, m, nm * sizeof(limb));
+            } else if (sx.n < nm) {
+                limb br = core::sub_n(r, m, x, sx.n);
+                for (size_t i = sx.n; i < nm; ++i) {
+                    const limb mi = m[i];
+                    r[i] = mi - br;
+                    br = mi < br ? 1 : 0;
+                }
             } else {
                 core::sub_n(r, m, x, nm);
             }
@@ -1194,8 +1234,12 @@ status invmod_one(const exec &e, core::limb *r, size_t &rn, bool &invertible, co
     }
     signed_limbs sx{x, 0, false};
     size_t gn = 0;
-    st = gcdext_one(e, g, gn, &sx, nullptr, a0, a0n, m, nm, tu);
-    if (!st.ok()) return propagate_insuff(st, start_room, e);
+    if (a0n == nm) {
+        gn = gcdext_execute(gp, e, g, &sx, nullptr, a0, m, tu);
+    } else {
+        st = gcdext_one(e, g, gn, &sx, nullptr, a0, a0n, m, nm, tu);
+        if (!st.ok()) return propagate_insuff(st, start_room, e);
+    }
     if (gn != 1 || g[0] != 1) {
         invertible = false, rn = 0;
         return ok_status();
@@ -1364,12 +1408,6 @@ status batch_inv_one(const exec &e, core::limb *out, const core::limb *in, size_
             bad_index = count;
             return ok_status();
         };
-        if (ms <= 16 && count * ms <= 128) {
-            alignas(64) uint8_t local_buf[small_stack_frame_bytes];
-            frame local_f(local_buf, sizeof(local_buf));
-            const exec local_e{local_f, e.team};
-            return run_batch_big(local_e, sizeof(local_buf));
-        }
         return run_batch_big(e, start_room);
     }
 

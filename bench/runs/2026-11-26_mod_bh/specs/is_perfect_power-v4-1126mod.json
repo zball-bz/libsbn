@@ -1,0 +1,77 @@
+{
+  "name": "is_perfect_power-v4-1126mod",
+  "operations": [
+    "is_perfect_power"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mod_v4",
+  "impls": {
+    "v4.is_perfect_power": {
+      "lib": "libsbn",
+      "ver": "v4-1126mod",
+      "code": "123ff90fe8171784",
+      "desc": "libsbn v4 mod-nt a49fc5b8: sbn4::is_perfect_power",
+      "arena": false,
+      "model": [
+        [
+          1,
+          6e-08
+        ],
+        [
+          2,
+          1.5e-07
+        ],
+        [
+          8,
+          6e-07
+        ],
+        [
+          64,
+          3.4e-06
+        ],
+        [
+          512,
+          3e-05
+        ],
+        [
+          4096,
+          0.0003
+        ]
+      ],
+      "min": 1,
+      "max": 4096
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh",
+      "protocol": "fresh_operation",
+      "workers": 1,
+      "cpuset": "w1",
+      "impls": [
+        "v4.is_perfect_power"
+      ]
+    }
+  ],
+  "grid": {
+    "min": 1,
+    "max": 4096,
+    "octave_steps": 16
+  },
+  "inputs": "auto",
+  "target_ns": 1000000,
+  "warm_ns": 1000000,
+  "large_s": 0.02,
+  "proc_s": 18,
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261017,
+  "budget_s": 120,
+  "method_key": "is_perfect_power-v4-1126mod",
+  "method_budget_s": 120,
+  "tags": [
+    "v4-mod"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8
+}

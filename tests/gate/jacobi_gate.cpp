@@ -276,6 +276,20 @@ int main() {
             const int ref = oracle::jacobi(u.data(), u.size(), v.data(), v.size());
             CHECK(j == (neg && (v[0] & 2) ? -ref : ref));
         }
+        // Explicit 1-word and 2-word jacobi / kronecker coverage (including 2^128 - 1 and even denominators)
+        for (unsigned t = 0; t < 200; ++t) {
+            const size_t na = 1 + R.below(2), nn = 1 + R.below(2);
+            vec u = t < 2 ? vec(na, ~limb(0)) : trimmed(random_vec(na));
+            vec v = t == 0 ? vec(nn, ~limb(0)) : trimmed(odd(random_vec(nn)));
+            if (u.empty()) continue;
+            const bool aneg = R.below(2);
+            int jo = 7, ko = 7;
+            CHECK(sbn4::jacobi(e, jo, u.data(), u.size(), aneg, v.data(), v.size()).ok());
+            CHECK(sbn4::kronecker(e, ko, u.data(), u.size(), aneg, v.data(), v.size(), false).ok());
+            const int ref = oracle::jacobi(u.data(), u.size(), v.data(), v.size());
+            const int exp_j = (aneg && (v[0] & 2)) ? -ref : ref;
+            CHECK(jo == exp_j && ko == exp_j);
+        }
     }
     const double t2 = gate::seconds();
     team_checks();

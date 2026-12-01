@@ -1,0 +1,83 @@
+{
+  "name": "sqrtmod-flint",
+  "operations": [
+    "sqrtmod"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_mod_v4",
+  "impls": {
+    "flint.sqrtmod": {
+      "lib": "flint",
+      "ver": "3.7.0-dev-gmpzen3",
+      "code": "flint-3.7.0-dev-657a283-gmpzen3",
+      "desc": "FLINT 3.7.0-dev (GMP 6.3.0 zen3): fmpz_sqrtmod",
+      "arena": false,
+      "model": [
+        [
+          1,
+          3e-07
+        ],
+        [
+          2,
+          1.4e-06
+        ],
+        [
+          16,
+          0.0003
+        ],
+        [
+          64,
+          0.0125
+        ]
+      ],
+      "min": 1,
+      "max": 64
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh",
+      "protocol": "fresh_operation",
+      "workers": 1,
+      "cpuset": "w1",
+      "impls": [
+        "flint.sqrtmod"
+      ]
+    }
+  ],
+  "grid": {
+    "min": 1,
+    "max": 64,
+    "octave_steps": 16
+  },
+  "inputs": 4,
+  "target_ns": 1000000,
+  "warm_ns": 1000000,
+  "large_s": 0.01,
+  "proc_s": 10,
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261017,
+  "budget_s": 30,
+  "method_key": "sqrtmod-flint",
+  "method_budget_s": 30,
+  "tags": [
+    "v4-mod"
+  ],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8,
+  "oracle_model": [
+    [
+      1,
+      2e-06
+    ],
+    [
+      16,
+      0.001
+    ],
+    [
+      64,
+      0.06
+    ]
+  ]
+}

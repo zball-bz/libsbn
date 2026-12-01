@@ -1,0 +1,25 @@
+{
+ "name": "perf_mod_v4",
+ "stripped_sha256": "feb54712d2c2dfa99fd2ff5414b481a8222452a3ffec02445be52d0a52e8a007",
+ "library_sha256": "dd17209705963bcadbc8a58cd95b82637cd765a7319a6e6148511a393bb1aee0",
+ "library": "build/native/libsbn4.a",
+ "variant": "native",
+ "compiler": {
+  "cc": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+  "cxx": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+  "ar": "Ubuntu LLVM version 21.1.8"
+ },
+ "sources": {
+  "bench/perf/harness.cpp": "cc6b15b4f3bb9903bb3abe8be5b2f2c71439a0f0df30d091b9e82f29bf651379",
+  "bench/ops/mod.cpp": "e0803755ae691611c0e3e5ec273a44cc23d5c44932bdbd152d4712f8c2ba536e",
+  "bench/ops/mod_comp.cpp": "17c55b001f09e201e980d62a80fabe8d182ce70063f1359ee651b0f56cb6f420",
+  "tests/support/allocation_watch.cpp": "682c276f5075981f5e6e95e288594b17baa199c357df70033c60b01f65bd9b08"
+ },
+ "link_archives": {
+  "/home/dev/bigint/libsbn_v3/experiments/.work/flint37_gmpzen3_2026-10-07/install/lib/libflint.a": "b816fa3d50635c0e2894c1661bdb06890008473894c0e3a24a3e4810e2aacfce",
+  "/usr/lib/x86_64-linux-gnu/libmpfr.a": "48a6fe567b6ae50623bbcb3ffd36b2abd6a7c990ccc7447cd737835d36c22bef",
+  "/home/dev/bigint/libsbn_v3/experiments/.work/gmp630_zen3_2026-10-07/install/lib/libgmp.a": "ea7e418c6060daf8380ee356f287615790adac1530d2777f0e9ee7127cecb3cf"
+ },
+ "layout_seed": 4,
+ "layout_order_sha256": "e3c4589e33ac5e06f8c0b64aecffff2a949994be6c96699c22e8c9c0aa7f407b"
+}

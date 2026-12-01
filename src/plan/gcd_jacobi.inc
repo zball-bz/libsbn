@@ -60,53 +60,6 @@ struct jacobi_hook {
 // reciprocity first, then n mod a'. The jacobi loop runs on N = the shorter's limbs.
 uint64_t jacobi_extra_bytes(size_t na, size_t nn) noexcept { return na < nn ? limbs_bytes(na + 1) : 0; }
 
-using u128_loc = unsigned __int128;
-
-inline unsigned ctz128_loc(u128_loc x) noexcept {
-    return uint64_t(x) ? unsigned(__builtin_ctzll(uint64_t(x)))
-                       : (64u + unsigned(__builtin_ctzll(uint64_t(x >> 64))));
-}
-
-inline int jacobi_u128_fast(u128_loc a, u128_loc n) noexcept {
-    if (n == 1) return 1;
-    if (a == 0) return 0;
-    int s = 1;
-    {
-        const unsigned tz = ctz128_loc(a);
-        a >>= tz;
-        if ((tz & 1u) && ((uint64_t(n) & 7ull) == 3ull || (uint64_t(n) & 7ull) == 5ull)) s = -s;
-    }
-    while ((a | n) >> 64) {
-        if (a == 1) return s;
-        if (a < n) {
-            if ((uint64_t(a) & uint64_t(n) & 3ull) == 3ull) s = -s;
-            const u128_loc tmp = a;
-            a = n;
-            n = tmp;
-        }
-        a -= n;
-        if (a == 0) return 0;
-        const unsigned tz = ctz128_loc(a);
-        a >>= tz;
-        if ((tz & 1u) && ((uint64_t(n) & 7ull) == 3ull || (uint64_t(n) & 7ull) == 5ull)) s = -s;
-    }
-    uint64_t a64 = uint64_t(a), n64 = uint64_t(n);
-    while (a64 > 1) {
-        if (a64 < n64) {
-            if ((a64 & n64 & 3ull) == 3ull) s = -s;
-            const uint64_t tmp = a64;
-            a64 = n64;
-            n64 = tmp;
-        }
-        a64 -= n64;
-        if (a64 == 0) return 0;
-        const unsigned tz = unsigned(__builtin_ctzll(a64));
-        a64 >>= tz;
-        if ((tz & 1u) && ((n64 & 7ull) == 3ull || (n64 & 7ull) == 5ull)) s = -s;
-    }
-    return a64 == 1 ? s : 0;
-}
-
 }  // namespace
 
 static status quote_jacobi(size_t na, size_t nn, gcd_method m, size_t leaf, size_t finish, const mul_limits &lim,
@@ -211,9 +164,15 @@ status jacobi_one(const exec &e, int &symbol, const limb *a, size_t na, bool a_n
         return ok_status();
     }
     if (na <= 2 && nn <= 2) {
-        const u128_loc au = na == 1 ? u128_loc(a[0]) : ((u128_loc(a[1]) << 64) | a[0]);
-        const u128_loc nu = nn == 1 ? u128_loc(n[0]) : ((u128_loc(n[1]) << 64) | n[0]);
-        int j = jacobi_u128_fast(au, nu);
+        int j;
+        if (na == 1 && nn == 1) {
+            j = core::gcd::jacobi_word(a[0], n[0]);
+        } else {
+            using u128_loc = unsigned __int128;
+            const u128_loc au = na == 1 ? u128_loc(a[0]) : ((u128_loc(a[1]) << 64) | a[0]);
+            const u128_loc nu = nn == 1 ? u128_loc(n[0]) : ((u128_loc(n[1]) << 64) | n[0]);
+            j = core::gcd::jacobi_2(au, nu);
+        }
         symbol = a_negative && (n[0] & 2) ? -j : j;
         return ok_status();
     }
@@ -247,14 +206,16 @@ status kronecker_one(const exec &e, int &symbol, const limb *a, size_t na, bool 
     }
     int sgn = (n_negative && a_negative) ? -1 : 1;
     if (na <= 2 && nn <= 2) {
+        using u128_loc = unsigned __int128;
         const u128_loc au = na == 1 ? u128_loc(a[0]) : ((u128_loc(a[1]) << 64) | a[0]);
         u128_loc nu = nn == 1 ? u128_loc(n[0]) : ((u128_loc(n[1]) << 64) | n[0]);
-        const unsigned tz = ctz128_loc(nu);
-        if (tz) {
+        if (!(uint64_t(nu) & 1ull)) {
             if (!(uint64_t(au) & 1ull)) {
                 symbol = 0;
                 return ok_status();
             }
+            const unsigned tz = uint64_t(nu) ? unsigned(__builtin_ctzll(uint64_t(nu)))
+                                             : (64u + unsigned(__builtin_ctzll(uint64_t(nu >> 64))));
             if ((tz & 1u) && ((uint64_t(au) & 7ull) == 3ull || (uint64_t(au) & 7ull) == 5ull)) sgn = -sgn;
             nu >>= tz;
         }
@@ -263,7 +224,9 @@ status kronecker_one(const exec &e, int &symbol, const limb *a, size_t na, bool 
             return ok_status();
         }
         if (a_negative && (uint64_t(nu) & 2ull)) sgn = -sgn;
-        symbol = sgn * jacobi_u128_fast(au, nu);
+        const int j = ((au | nu) >> 64) == 0 ? core::gcd::jacobi_word(uint64_t(au), uint64_t(nu))
+                                             : core::gcd::jacobi_2(au, nu);
+        symbol = sgn * j;
         return ok_status();
     }
     if (n[0] & 1) {

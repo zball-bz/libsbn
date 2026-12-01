@@ -43,4 +43,11 @@ void from(const ctx &C, limb *r, const limb *a) noexcept;
 // Handles arbitrary e[0..en) (including en = 0 or leading zero limbs -> C.one); r may alias a_mont.
 void pow(const ctx &C, limb *r, const limb *a_mont, const limb *e, size_t en) noexcept;
 
+// Direct register-resident 2-limb (128-bit) modular exponentiation: r[0..rn) = a0^e mod m (plain residue, stripped).
+// Preconditions: m[1] != 0, m[0] & 1, a0 < m (a0n in [0, 2]), e[0..en) arbitrary; r may alias a0/e/m.
+inline void powmod_2(limb *r, size_t &rn, const limb *a0, size_t a0n, const limb *e, size_t en,
+                     const limb *m) noexcept {
+    kernel::powmod_2(r, rn, a0, a0n, e, en, m);
+}
+
 }  // namespace sbn4::core::mont

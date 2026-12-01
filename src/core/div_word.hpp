@@ -3,6 +3,7 @@
 // integers", IEEE Trans. Computers 60 (2011), algorithms 4, 5, 6; own code): the one- and two-limb divisors
 // (core/div_short.hpp) and the schoolbook's quotient limbs (core/div_school.hpp).
 #pragma once
+#include <array>
 #include <cstdint>
 
 namespace sbn4::core::divword {
@@ -12,8 +13,29 @@ using u128 = unsigned __int128;
 
 inline limb hi(u128 x) noexcept { return limb(x >> 64); }
 
-// v = floor((B^2 - 1) / d) - B, d normalized (its top bit set).
-inline limb reciprocal_2by1(limb d) noexcept { return limb(((u128(~d) << 64) | ~limb(0)) / d); }
+namespace detail {
+constexpr std::array<uint16_t, 256> make_recip_table() noexcept {
+    std::array<uint16_t, 256> t{};
+    for (unsigned i = 0; i < 256; ++i) t[i] = uint16_t(((1u << 19) - 3u * (1u << 8)) / (256u + i));
+    return t;
+}
+inline constexpr auto recip_table = make_recip_table();
+}  // namespace detail
+
+// v = floor((B^2 - 1) / d) - B, d normalized (its top bit set); Moller-Granlund 2011 Algorithm 2 (no __udivti3).
+inline limb reciprocal_2by1(limb d) noexcept {
+    const limb d0 = d & 1;
+    const limb d9 = d >> 55;
+    const limb d40 = (d >> 24) + 1;
+    const limb d63 = (d >> 1) + d0;
+    const limb v0 = detail::recip_table[d9 - 256];
+    const limb v1 = (v0 << 11) - ((v0 * v0 * d40) >> 40) - 1;
+    const limb v2 = (v1 << 13) + ((v1 * ((limb(1) << 60) - v1 * d40)) >> 47);
+    const limb e = (limb(0) - v2 * d63) + ((v2 >> 1) & (limb(0) - d0));
+    const limb v3 = (v2 << 31) + limb((u128(v2) * e) >> 65);
+    const u128 rem = ((u128(~d) << 64) | ~limb(0)) - u128(v3) * d;
+    return v3 + limb(rem >= d);
+}
 
 // v = floor((B^3 - 1) / (d1 B + d0)) - B, d1 normalized (Moller-Granlund algorithm 6).
 inline limb reciprocal_3by2(limb d1, limb d0) noexcept {

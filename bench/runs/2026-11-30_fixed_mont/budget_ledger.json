@@ -1,0 +1,46 @@
+{
+ "batch_inv-v4-1130mont": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "batch_inv-v4-1130mont",
+    "spent_s": 8.95,
+    "t": 1796032458.7140656
+   }
+  ],
+  "total_s": 120.0
+ },
+ "is_prime-v4-1130mont": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "is_prime-v4-1130mont",
+    "spent_s": 31.82,
+    "t": 1796032411.332333
+   }
+  ],
+  "total_s": 120.0
+ },
+ "powmod-v4-1130mont": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "powmod-v4-1130mont",
+    "spent_s": 117.71,
+    "t": 1796032228.3793068
+   }
+  ],
+  "total_s": 120.0
+ },
+ "sqrtmod-v4-1130mont": {
+  "runs": [
+   {
+    "done": true,
+    "spec": "sqrtmod-v4-1130mont",
+    "spent_s": 34.07,
+    "t": 1796032361.623006
+   }
+  ],
+  "total_s": 120.0
+ }
+}

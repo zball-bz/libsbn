@@ -47,6 +47,14 @@ void sqr_mont(limb *r, const limb *a, const limb *m, limb inv, size_t n) noexcep
 // r[0..n) = (t * 2^(-64*n)) mod m for t[0..2*n) < m * 2^(64*n), overwriting t[0..2*n). n in [1, 16].
 void redc(limb *r, limb *t, const limb *m, limb inv, size_t n) noexcept;
 
+// Register-resident 2-limb (128-bit) Montgomery exponentiation: r[0..2) = a_mont^e mod m (Montgomery form).
+// Preconditions: m[1] != 0, m[0] & 1, inv = -m[0]^-1 mod 2^64, a_mont < m, en >= 1, e[en - 1] != 0; r may alias a_mont/e/m.
+void pow_mont_2(limb *r, const limb *a_mont, const limb *e, size_t en, const limb *m, limb inv) noexcept;
+
+// Register-resident 2-limb (128-bit) modular exponentiation: r[0..rn) = a0^e mod m (plain residue, stripped).
+// Preconditions: m[1] != 0, m[0] & 1, a0 < m (a0n in [0, 2]), e[0..en) arbitrary; r may alias a0/e/m.
+void powmod_2(limb *r, size_t &rn, const limb *a0, size_t a0n, const limb *e, size_t en, const limb *m) noexcept;
+
 }  // namespace kernel
 }  // namespace sbn4::core::mont
 
@@ -58,6 +66,10 @@ void sbn4_mont_mul_5(uint64_t *, const uint64_t *, const uint64_t *, const uint6
 void sbn4_mont_mul_6(uint64_t *, const uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
 void sbn4_mont_mul_7(uint64_t *, const uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
 void sbn4_mont_mul_8(uint64_t *, const uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_mul_9(uint64_t *, const uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_mul_10(uint64_t *, const uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_mul_11(uint64_t *, const uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_mul_12(uint64_t *, const uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
 void sbn4_mont_redc_2(uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
 void sbn4_mont_redc_3(uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
 void sbn4_mont_redc_4(uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
@@ -65,9 +77,25 @@ void sbn4_mont_redc_5(uint64_t *, const uint64_t *, const uint64_t *, uint64_t) 
 void sbn4_mont_redc_6(uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
 void sbn4_mont_redc_7(uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
 void sbn4_mont_redc_8(uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_redc_9(uint64_t *, uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_redc_10(uint64_t *, uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_redc_11(uint64_t *, uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_redc_12(uint64_t *, uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_redc_13(uint64_t *, uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_redc_14(uint64_t *, uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_redc_15(uint64_t *, uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_mont_redc_16(uint64_t *, uint64_t *, const uint64_t *, uint64_t) noexcept;
 void sbn4_mont_sqr_2(uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
 void sbn4_mont_sqr_3(uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
 void sbn4_mont_sqr_4(uint64_t *, const uint64_t *, const uint64_t *, uint64_t) noexcept;
+void sbn4_sqr_9(uint64_t *, const uint64_t *) noexcept;
+void sbn4_sqr_10(uint64_t *, const uint64_t *) noexcept;
+void sbn4_sqr_11(uint64_t *, const uint64_t *) noexcept;
+void sbn4_sqr_12(uint64_t *, const uint64_t *) noexcept;
+void sbn4_sqr_13(uint64_t *, const uint64_t *) noexcept;
+void sbn4_sqr_14(uint64_t *, const uint64_t *) noexcept;
+void sbn4_sqr_15(uint64_t *, const uint64_t *) noexcept;
+void sbn4_sqr_16(uint64_t *, const uint64_t *) noexcept;
 }
 
 #if defined(__AVX512F__) && defined(__AVX512DQ__) && defined(__AVX512IFMA__)

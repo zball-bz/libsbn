@@ -1,0 +1,46 @@
+{
+  "name": "jacobi-v4-1127opt",
+  "operations": [
+    "jacobi"
+  ],
+  "driver": "/home/dev/bigint/libsbn_v4/build/native/bench/perf_gcd_v4",
+  "impls": {
+    "v4.jacobi": {
+      "lib": "libsbn",
+      "ver": "v4-1127opt",
+      "code": "dd17209705963bca",
+      "desc": "libsbn v4 mod-nt (1127opt): sbn4::jacobi (jacobi_word + jacobi_2 + rows_vector_from=24)",
+      "arena": false,
+      "min": 1,
+      "max": 8192,
+      "model": [
+        [1, 6e-08],
+        [2, 1.2e-07],
+        [16, 2e-06],
+        [32, 4.3e-06],
+        [1024, 0.0004],
+        [8192, 0.0046]
+      ]
+    }
+  },
+  "modes": [
+    {
+      "mode": "fresh",
+      "protocol": "fresh_operation",
+      "workers": 1,
+      "cpuset": "w1",
+      "impls": ["v4.jacobi"]
+    }
+  ],
+  "grid": {"min": 1, "max": 8192, "octave_steps": 16},
+  "repeats": 3,
+  "harness": "perfrun-v2",
+  "seed": 20261017,
+  "budget_s": 120,
+  "method_key": "jacobi-v4-1127opt",
+  "method_budget_s": 120,
+  "tags": ["v4-mod"],
+  "oracle": "residue",
+  "point_procs": 3,
+  "layouts": 8
+}

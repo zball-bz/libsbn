@@ -193,6 +193,65 @@ bool test_powmod_invmod(const sbn4::exec &ex, gate::rng &g) {
         CHECK(sbn4::cxx::invmod(inv, inv_ok, a * Integer(2), m).ok() && !inv_ok);
     }
 
+    // Targeted edge cases for powmod (n = 2 with lz = 63, lz = 0, a0 = 0/1) and invmod (n = 2..130, neg/pos sx, na <> nm)
+    {
+        const Integer mods2[] = {
+            pow2_int(64) + Integer(1),
+            pow2_int(64) + Integer(3),
+            pow2_int(127) + Integer(1),
+            pow2_int(128) - Integer(1),
+        };
+        for (const Integer &m2 : mods2) {
+            const Integer e1 = rand_bits(g, 95, false, true);
+            const Integer e2 = rand_bits(g, 190, false, true);
+            const Integer a2 = rand_bits(g, 100, false, true) % m2;
+            Integer p1, p2, pe;
+            CHECK(sbn4::cxx::powmod(p1, a2, e1, m2).ok());
+            CHECK(sbn4::cxx::powmod(p2, a2, e2, m2).ok());
+            CHECK(sbn4::cxx::powmod(pe, a2, e1 + e2, m2).ok());
+            CHECK(((p1 * p2) % m2) == pe);
+
+            Integer inv;
+            bool inv_ok = false;
+            CHECK(sbn4::cxx::invmod(inv, inv_ok, a2, m2).ok());
+            Integer gg;
+            sbn4::cxx::gcd(gg, a2, m2);
+            CHECK(inv_ok == (gg == Integer(1)));
+            if (inv_ok) CHECK(((a2 * inv) % m2) == Integer(1));
+        }
+        // Check non-invertible n = 2 odd modulus and n in {3, 24, 32, 48, 112, 113, 130} with na < nm, na == nm, na > nm
+        {
+            const Integer p = find_prime_mod(rand_bits(g, 63, true, true), 1, 0);
+            const Integer q = find_prime_mod(rand_bits(g, 63, true, true), 1, 0);
+            const Integer m2 = p * q;
+            Integer inv(77);
+            bool inv_ok = true;
+            CHECK(sbn4::cxx::invmod(inv, inv_ok, p * Integer(3), m2).ok() && !inv_ok);
+        }
+        for (size_t nm_chk : {size_t(3), size_t(24), size_t(32), size_t(48), size_t(112), size_t(113), size_t(130)}) {
+            const Integer m = rand_limbs(g, nm_chk, true, true);
+            for (size_t na_chk : {size_t(1), nm_chk, nm_chk + 3}) {
+                for (int rep = 0; rep < 3; ++rep) {
+                    Integer a = rand_limbs(g, na_chk, true, true);
+                    Integer gg;
+                    sbn4::cxx::gcd(gg, a, m);
+                    if (gg > Integer(1)) a += Integer(1);
+                    sbn4::cxx::gcd(gg, a, m);
+                    if (gg != Integer(1)) continue;
+                    std::vector<limb> rbuf(nm_chk, 0);
+                    size_t rn = 0;
+                    bool inv_ok = false;
+                    gate::watched([&] {
+                        ok = ok && sbn4::invmod(ex, rbuf.data(), rn, inv_ok, a.limbs(), a.size(), m.limbs(), m.size()).ok();
+                    }, "sbn4::invmod");
+                    CHECK(inv_ok);
+                    const Integer ri = Integer::from_limbs(rbuf.data(), rn, false);
+                    CHECK(((a * ri) % m) == Integer(1));
+                }
+            }
+        }
+    }
+
     return ok;
 }
 

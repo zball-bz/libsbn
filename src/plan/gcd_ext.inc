@@ -164,7 +164,7 @@ size_t gcdext_lehmer(const engine &E, limb *gp, limb *up, ptrdiff_t &usize, limb
         if (core::gcd::head_matrix<33>(ah, al, bh, bl, &H)) {
             n = core::gcd::rows_reduce(ap, bp, n, H, core::gcd::small_split(n));
             const size_t m = c.un + 1;
-            core::gcd::rows_compose(c.u0, c.u1, m, H, core::gcd::small_split(m));
+            core::gcd::rows_compose(c.u0, c.u1, m, H, core::gcd::leaf_split(m));
             c.un += (c.u0[c.un] | c.u1[c.un]) != 0;
         } else {
             n = E.subdiv(ap, bp, n, 0, hook);
@@ -283,12 +283,13 @@ size_t ext_levels(const ext_shape &o) noexcept { return 2 * o.top; }
 struct ext_slots {
     slot vec, vblocks, outer_q, small_blocks, lehmer_mul, first;
 };
-ext_slots ext_slots_of(const ext_shape &o, size_t finish, const mul_rule &rule, bool small = false) noexcept {
+ext_slots ext_slots_of(const ext_shape &o, size_t finish, const mul_rule &rule, bool small = false,
+                       bool need_y = true) noexcept {
     const size_t f = sbn4::algo::min(o.N, finish);
-    ext_slots s;
+    ext_slots s{};
     s.small_blocks = slot_of((f + 3) / 2, (f + 3) / 2, rule);
-    s.lehmer_mul = slot_of(f + 3, f + 3, rule);
-    s.first = slot_of(o.L - o.N + 1, o.N + 1, rule);
+    if (!small || need_y) s.lehmer_mul = slot_of(f + 3, f + 3, rule);
+    if (need_y && o.L > o.N) s.first = slot_of(o.L - o.N + 1, o.N + 1, rule);
     if (small) return s;
     s.vec = slot_of(o.N + 2, matrix_limbs(o.top), rule);
     // An outer division step's matrix can be long; a matrix and the row then add up to at most N + 2 history_max + 2
@@ -510,7 +511,7 @@ void row_unit(row &v, bool b_side, bool &negative) noexcept {
 // it was given: x of A in (X, sigma), y of B in Y; A and B become X and Y (their room: the pair's limbs + 2). The GCD's
 // limbs returned. The quotes: gcdext_pair_bytes.
 size_t gcdext_pair(const engine &E, const ext_slots &S, size_t finish, limb *gp, limb *A, limb *B, size_t n, row &v,
-                   bool &negative) noexcept {
+                   bool &negative, bool need_y) noexcept {
     frame &f = E.e.stack;
     history h;
     const size_t N = n;
@@ -546,7 +547,22 @@ size_t gcdext_pair(const engine &E, const ext_slots &S, size_t finish, limb *gp,
         std::memcpy(gp, A, n * sizeof(limb));
         gn = n, unit = -1;
     }
-    if (unit == 2) {   // the Lehmer finish on copies: g = lu a + lv b (lv by compute_v)
+    if (unit == 2) {   // the Lehmer finish on copies (or in-place when h.count == 0 && !need_y): g = lu a + lv b
+        if (h.count == 0 && !need_y) {
+            frame_scope scope(f);
+            limb *lu = f.take<limb>(n + 3);
+            ptrdiff_t lus;
+            gn = gcdext_lehmer(E, gp, lu, lus, A, B, n, S.small_blocks);
+            if (!lus) {   // lu = 0: g = b, x = 0
+                row_unit(v, true, negative);
+            } else {
+                negative = lus < 0;
+                v.xn = size_t(negative ? -lus : lus);
+                v.yn = 0;
+                std::memcpy(v.X, lu, v.xn * sizeof(limb));
+            }
+            return gn;
+        }
         {
             frame_scope scope(f);
             limb *ca = f.take<limb>(n + 2), *cb = f.take<limb>(n + 2), *lu = f.take<limb>(n + 3);
@@ -684,13 +700,14 @@ size_t gcdext_execute(const gcd_plan &p, const exec &e, limb *g, signed_limbs *x
     // A the longer (mpz_gcdext's order): its cofactor into sx, the other's into ty.
     signed_limbs *sx = x, *ty = y;
     if (na < nb) std::swap(a, b), std::swap(na, nb), std::swap(sx, ty);
+    const bool need_y = (ty != nullptr);
     frame &f = e.stack;
     frame_scope scope(f);
     const ext_shape o = ext_of(p.na, p.nb);
     const mul_rule rule = rule_of(p, tu);
     const bool small = gcd_method(p.method) == gcd_method::small;
     const engine E(e, rule, p.leaf, ext_levels(o), !small, p.dot_min, p.reduce_min);
-    const ext_slots S = ext_slots_of(o, p.finish, rule, small);
+    const ext_slots S = ext_slots_of(o, p.finish, rule, small, need_y);
     limb *q = na > nb ? f.take<limb>(o.L - o.N + 2) : nullptr;
     limb *A = f.take<limb>(o.N + 2), *B = f.take<limb>(o.N + 2);
     std::memcpy(B, b, nb * sizeof(limb));
@@ -719,7 +736,7 @@ size_t gcdext_execute(const gcd_plan &p, const exec &e, limb *g, signed_limbs *x
         row_unit(v, true, negative);
         qn = 0;   // y = 1 - q 0
     } else {
-        gn = gcdext_pair(E, S, p.finish, g, A, B, nb, v, negative);
+        gn = gcdext_pair(E, S, p.finish, g, A, B, nb, v, negative, need_y);
     }
     // x = sigma X; y = -sigma (Y + q X).
     if (ty) {
@@ -760,10 +777,13 @@ status gcdext_one(const exec &e, limb *g, size_t &gn, signed_limbs *x, signed_li
         g[0] = a[0] == b[0] ? a[0] : gcdext_1(u, v, a[0], b[0]);
         gn = 1;
         if (a[0] == b[0]) u = 0;
-        const __int128 t = (__int128(g[0]) - __int128(u) * __int128(a[0])) / __int128(b[0]);
-        const limb um = limb(u < 0 ? -u : u), tm = limb(t < 0 ? -t : t);
+        const limb um = limb(u < 0 ? -u : u);
         put(x, &um, um ? 1 : 0, u < 0);
-        put(y, &tm, tm ? 1 : 0, t < 0);
+        if (y) {
+            const __int128 t = (__int128(g[0]) - __int128(u) * __int128(a[0])) / __int128(b[0]);
+            const limb tm = limb(t < 0 ? -t : t);
+            put(y, &tm, tm ? 1 : 0, t < 0);
+        }
         return ok_status();
     }
     if (sbn4::algo::max(na, nb) <= gcdext_small_max) {   // the Lehmer method in a frame on the machine stack
