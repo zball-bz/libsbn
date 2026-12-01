@@ -119,7 +119,7 @@ struct siqs_gpu_chunk_dev {
     uint32_t radix_wgs = 16u;
     uint32_t max_reps_per_b = 256u;
     uint32_t max_hits_per_rep = 40u;
-    uint32_t k6_chunks = 1u;         // number of consecutive chunks batched into one K6 launch (1..4)
+    uint32_t k6_chunks = 1u;         // number of consecutive chunks batched into one K6 launch (up to 512 B-polys)
     // Scratch buffers (MALL / L2 resident); d_flat_* unused when fused K12 is active
     uint32_t *d_flat_buf = nullptr;  // [b_batch * flat_cap] (optional / legacy 2-pass)
     uint32_t *d_flat_len = nullptr;  // [b_batch]

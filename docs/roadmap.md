@@ -1,6 +1,6 @@
 # libsbn v4 路线图
 
-最后更新：2026-12-01。核心工程规范见 [../AGENTS.md](../AGENTS.md)，文档索引见 [README.md](README.md)。
+最后更新：2026-12-02。核心工程规范见 [../AGENTS.md](../AGENTS.md)，文档索引见 [README.md](README.md)。
 
 ## 1. 现状
 
@@ -12,7 +12,8 @@
 | 筛法与小整数分解（`<= 104b`） | 在 `main`：素数筛、多项式筛、8-lane IFMA 模环、BPSW、`D=210` 仿射 Stage 2 ECM 与批量 `factor_words`（`factor-opt`） |
 | 浮点 `fp`、实 `Ball`、特殊函数与 C++ 值类型 | 在 `main`：`fp` 基本/超越函数、实 `Ball`、Bernoulli / 实 `Γ` 族 / 实 `ζ`、C++ `Integer` / `Ball`（契约 08 草稿 v5，vendored mimalloc） |
 | 模运算、一元模多项式 `poly/` 与通用 ECM/P-1（`mod-nt` 分支） | 已完成待合入：定宽 ADX/BMI2 CIOS（`n=2..16` ASM）、零溢写 8-lane `ring8_wide`（`D=1..20`）、`big_mont` + `powmod`/`invmod`/`batch_inv`/`crt`/`is_prime`/`is_perfect_power`/`sqrtmod`/`cbrtmod`/`rootmod`；零堆 `poly/`（AVX-512 IFMA p48 TFT/CRT-NTT、子乘积树、Bostan-Lecerf-Schost 多点求值）；`factor/`（BBLP 5.3 8-lane IFMA Edwards ECM + SIMD BSGS / `poly/` Stage 2 + Pollard `P-1`） |
-| 下一阶段 | `factor/` SIQS（含 GNFS 复用的批量余因子/Purge-Merge 过滤/GF(2) Block Lanczos & Block Wiedemann 及 RTX 4090 GPU 扩展）、GNFS、复 `CBall`、外存 OOC（契约 06/07）、跨架构可移植性（AVX2 / 运行时分派） |
+| GPU SIQS 与 GF(2) Block Lanczos（`siqs-gpu` 单源统一分支） | 已完成双端合流与验证：统一单源 HIP/CUDA 架构（`K0c` 预展开 + `grid(gy, gx)` `fb_idx` 32-bit 桶 + 零增量 32 KB LDS/SMEM `K3` `uint64_t` 掩码与 `blk_n==1/2` 纯寄存器快路径 + 零 Gray-code `uint4` `K4a` + 512-B 超批 `K6`）+ 128-bit GPU Block Lanczos（`s128k/s256k` 16-bit 分片缓存分块 SpMV）。实测：`c100_0` 8060S `50.14 s` / 4090 `18.28 s`，`rsa100` 8060S `35.64 s` / 4090 `13.01 s`，`c90_0` 8060S `7.03 s` / 4090 `3.24 s`；1M×1M Block Lanczos 8060S `2.41×` / 4090 `14.92×` CPU 16T |
+| 下一阶段 | 推进 **GNFS**（纯 CPU 精确骨架/并行 Filter/代数开方 + GPU 多项式选择/Special-$q$ 格筛/128-bit Block Lanczos）、复 `CBall`、外存 OOC（契约 06/07）、AVX2 可移植性 |
 
 ## 2. 贯穿各阶段的原则
 
@@ -35,6 +36,9 @@
 3. **通用大整数分解 `factor/`**：
    - General ECM / Twisted Edwards EECM（8-lane `ring8_wide` 定宽路径 + 任意精度 `big_mont` 路径，Stage 2 接入 `poly/` 多点求值）；
    - SIQS（多项式筛 + 批量平滑测试 + GF(2) 线性代数），共享 `nt::factor_words` 做大素数余因子分解。
+   - **SIQS 后续优化待办（Backlog，双端合流已完成，其余暂缓以优先启动 GNFS）**：
+     1. **CPU `filter_run` 加速与 GPU 成本比重标定（高优先级，将直接复用于 GNFS；4090 上 `filter_s` 已占 `c100_0` 总耗时 22%）**：用多线程计数/基数排序并行化 `filter_run` 的 purge & clique-merge 阶段，并按 GPU 筛速重标定 `fb_size / M / lp1 / lp2 / spv_min_p`（当前 `spv_min_p=256` 跳过小素数、`kn_bits` 使用整数 `limb_bits` 截断导致阈值量化误差）。
+     2. **`choose_multiplier` 轻微扩展（低优先级，< 1% 均值收益）**：将搜索范围从 `k <= 255, 60p` 放宽至 `k <= 511, 150p`（仅改善 ~10–13% 坏运气长尾样本约 `+0.04..0.14 bit`）。
 
 ### 中远期阶段
 

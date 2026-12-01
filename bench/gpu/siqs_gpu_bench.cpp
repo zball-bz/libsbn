@@ -108,6 +108,7 @@ int main(int argc, char **argv) {
     int bg_override = -1;
     int blog_override = -1;
     int med_cut_override = -1;
+    uint32_t sieve_half_override = 0u;
     bool kernel_timing = true;
     bool run_spmv = true;
     int gpu_la_mode = -1;
@@ -121,6 +122,7 @@ int main(int argc, char **argv) {
         else if (a == "--bg-threads" && i + 1 < argc) bg_override = std::atoi(argv[++i]);
         else if (a == "--b-log" && i + 1 < argc) blog_override = std::atoi(argv[++i]);
         else if (a == "--med-cut" && i + 1 < argc) med_cut_override = std::atoi(argv[++i]);
+        else if (a == "--sieve-half" && i + 1 < argc) sieve_half_override = uint32_t(std::atoi(argv[++i]));
         else if (a == "--device" && i + 1 < argc) dev_id = std::atoi(argv[++i]);
         else if (a == "--gpu-la") gpu_la_mode = 1;
         else if (a == "--cpu-la") gpu_la_mode = 0;
@@ -204,6 +206,7 @@ int main(int argc, char **argv) {
         frame f(fmem, frame_cap);
         exec e{f, tm ? team_all(tm) : team_view{}};
         siqs_params sp{};
+        if (sieve_half_override > 0u) sp.sieve_half = sieve_half_override;
         siqs_gpu_params gp{};
         gp.device_id = dev_id;
         gp.use_custom_profile = has_custom;
