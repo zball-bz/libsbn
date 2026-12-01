@@ -22,6 +22,7 @@ struct siqs_gpu_params {
     gpu::arch_profile profile{};
     const char *arch_module_path = nullptr;  // optional Level-2 .hsaco / .cubin / .ptx override path
     bool enable_kernel_timing = false;       // record per-kernel GPU event timings (zero sync stalls)
+    int8_t use_gpu_la = -1;                  // -1 = auto (>= 48K cols uses GPU 128-bit BL), 0 = CPU, 1 = force GPU
     uint32_t max_reps_per_b = 256u;
     uint32_t max_hits_per_rep = 40u;
 };
