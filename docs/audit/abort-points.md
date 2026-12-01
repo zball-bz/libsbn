@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 349，precondition 372，trap 10，136 个文件。
+合计：invariant 354，precondition 372，trap 10，139 个文件。
 
 ## src/api/fp.hpp
 
@@ -379,10 +379,24 @@
 - invariant: prime_power_chunk: sieve cap
 - invariant: stage1_wnaf_build: chunk cap
 
+## src/factor/filter.cpp
+
+- invariant: filter: CSC sparse_nnz mismatch
+- invariant: filter: CSR sparse_nnz mismatch
+
 ## src/factor/pm1.cpp
 
 - invariant: pm1: wheel baby count
 - invariant: pm1_giant: monotonic j
+
+## src/factor/siqs_poly.cpp
+
+- invariant: siqs: sqrtmod32 failed for QR
+- invariant: siqs: udivexact odd divisor
+
+## src/factor/siqs_sqrt.cpp
+
+- invariant: siqs_sqrt: X^2 != Y^2 mod N
 
 ## src/nt/buckets.hpp
 

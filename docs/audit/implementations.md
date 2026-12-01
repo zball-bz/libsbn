@@ -3,7 +3,7 @@
 src/ 下每个源文件恰好属于 config/families.json 的一个家族；每个家族写明它按函数、按级有哪些实现，并点出同一函数的
 第二份实现（现在没有）。新文件不归类，构建就失败。
 
-24 个家族，395 个文件。
+24 个家族，406 个文件。
 
 ## infrastructure（21 个文件）
 
@@ -113,11 +113,11 @@ Word number theory (Montgomery arithmetic, Miller-Rabin, kronecker, modular inve
 
 `nt/avx512/lanes.hpp`, `nt/avx512/sieve.hpp`, `nt/avx512/trial.hpp`, `nt/backend.hpp`, `nt/buckets.hpp`, `nt/ecm_lanes.hpp`, `nt/factor.hpp`, `nt/factor_tune.hpp`, `nt/factor_word.cpp`, `nt/gen/ecm_tables.hpp`, `nt/gen/sieve_wheel.hpp`, `nt/hrr.cpp`, `nt/hrr.hpp`, `nt/lane_moduli.hpp`, `nt/lanes.hpp`, `nt/poly_sieve.cpp`, `nt/poly_sieve.hpp`, `nt/prime_lanes.hpp`, `nt/prime_sieve.cpp`, `nt/prime_sieve.hpp`, `nt/prime_word.cpp`, `nt/word.cpp`, `nt/word.hpp`
 
-## general factorization（10 个文件）
+## general factorization（21 个文件）
 
-Pollard P-1 and General EECM/ECM (BBLP Theorem 5.3 a = +1 Edwards Stage 1 in 8-lane AVX-512 IFMA ring8_wide plus arbitrary-precision fallback, birational map to Montgomery x-only, dual-tier Stage 2 with 8-lane SIMD affine BSGS and src/poly/ Bostan-Lecerf-Schost multipoint evaluation with two-level zero-collision factor fallback).
+Pollard P-1, General EECM/ECM (BBLP Theorem 5.3 a = +1 Edwards Stage 1 in 8-lane AVX-512 IFMA ring8_wide plus arbitrary-precision fallback, birational map to Montgomery x-only, dual-tier Stage 2 with 8-lane SIMD affine BSGS and src/poly/ Bostan-Lecerf-Schost multipoint evaluation with two-level zero-collision factor fallback), and SIQS with shared GNFS-ready index-calculus backend (canonical relation pool, unified Purge + Cavallar Markowitz k-way Merge, Montgomery Block Lanczos over GF(2), Gray-code Q/Q2 self-initializing polynomials, 32 KB L1 block sieve + 32-bit packed large-prime buckets + 4 KB bitmap resieve + 1LP/2LP cofactorization, and core::mont square root).
 
-`factor/avx512/ecm_edwards8.cpp`, `factor/ecm.cpp`, `factor/ecm.hpp`, `factor/ecm_curves.cpp`, `factor/ecm_internal.hpp`, `factor/ecm_stage2_poly.cpp`, `factor/factor_common.cpp`, `factor/factor_common.hpp`, `factor/pm1.cpp`, `factor/pm1.hpp`
+`factor/avx512/ecm_edwards8.cpp`, `factor/ecm.cpp`, `factor/ecm.hpp`, `factor/ecm_curves.cpp`, `factor/ecm_internal.hpp`, `factor/ecm_stage2_poly.cpp`, `factor/factor_common.cpp`, `factor/factor_common.hpp`, `factor/filter.cpp`, `factor/filter.hpp`, `factor/gf2.cpp`, `factor/gf2.hpp`, `factor/pm1.cpp`, `factor/pm1.hpp`, `factor/relations.hpp`, `factor/siqs.cpp`, `factor/siqs.hpp`, `factor/siqs_internal.hpp`, `factor/siqs_poly.cpp`, `factor/siqs_sieve.cpp`, `factor/siqs_sqrt.cpp`
 
 ## binary splitting and constants（54 个文件）
 

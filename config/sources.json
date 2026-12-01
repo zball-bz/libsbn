@@ -1186,6 +1186,48 @@
    "isa": "any"
   },
   {
+   "path": "src/factor/gf2.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/factor/filter.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/factor/siqs_poly.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/factor/siqs_sieve.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/factor/siqs_sqrt.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/factor/siqs.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
    "path": "src/cxx/integer.cpp",
    "language": "cxx",
    "group": "native",

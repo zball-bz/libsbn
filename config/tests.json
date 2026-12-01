@@ -1174,6 +1174,17 @@
    "support": [
     "allocation_watch"
    ]
+  },
+  {
+   "name": "siqs_gate",
+   "sources": [
+    {
+     "path": "tests/gate/siqs_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
   }
  ]
 }
