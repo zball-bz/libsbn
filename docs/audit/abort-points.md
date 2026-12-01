@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 355，precondition 372，trap 10，139 个文件。
+合计：invariant 362，precondition 376，trap 10，146 个文件。
 
 ## src/api/fp.hpp
 
@@ -383,6 +383,38 @@
 
 - invariant: filter: CSC sparse_nnz mismatch
 - invariant: filter: CSR sparse_nnz mismatch
+
+## src/factor/gnfs/batch_smooth.cpp
+
+- invariant: batch_smooth: zero divisor
+
+## src/factor/gnfs/driver.cpp
+
+- invariant: gnfs: selected polynomial failed verification
+
+## src/factor/gnfs/fb.cpp
+
+- invariant: gnfs_fb_build: prime count exceeded upper bound
+
+## src/factor/gnfs/lattice.cpp
+
+- precondition: plattice_reduce: invalid (p, R_p, W)
+
+## src/factor/gnfs/poly_select.cpp
+
+- invariant: gnfs::sbig_mul overflow
+- invariant: gnfs::sbig_mul_u64 overflow
+- invariant: ropt: vlen exceeds L1 buffer
+- precondition: sbig_divmod_abs: divisor zero
+- precondition: sbig_mod_u64: m == 0
+
+## src/factor/gnfs/sieve.cpp
+
+- invariant: gnfs_sieve: special-q must divide F(a, b)
+
+## src/factor/gnfs/sqrt.cpp
+
+- precondition: zpoly_mul_mod_fhat: dst and e.stack must be disjoint
 
 ## src/factor/pm1.cpp
 

@@ -1,0 +1,450 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// End-to-end GNFS driver: auto parameter calibration (c35..c155), polyselect, FB, free relations,
+// iterative parallel special-q lattice sieving, parallel unified ideal filtering, Block Lanczos (CPU/GPU),
+// and NTT48 product-tree p-adic Hensel algebraic square root. Zero heap, zero TLS (contract 01/02).
+#include "factor/gnfs.hpp"
+#include "common/algo.hpp"
+#include "common/check.hpp"
+#include "factor/filter.hpp"
+#include "factor/gnfs/fb.hpp"
+#include "factor/gnfs/poly.hpp"
+#include "factor/gnfs/rels.hpp"
+#include "factor/gnfs/sieve.hpp"
+#include "factor/gnfs/sqrt.hpp"
+#include "nt/word.hpp"
+#include "plan/gcd.hpp"
+#include "plan/mod.hpp"
+#include <chrono>
+#include <cmath>
+#include <cstring>
+
+namespace sbn4::factor {
+
+namespace {
+
+inline double now_sec() noexcept {
+    using clk = std::chrono::steady_clock;
+    return std::chrono::duration<double>(clk::now().time_since_epoch()).count();
+}
+
+uint32_t limbs_bitlen(const core::limb *n, size_t nm) noexcept {
+    while (nm > 0 && n[nm - 1] == 0) --nm;
+    if (nm == 0) return 0;
+    return uint32_t(nm - 1u) * 64u + uint32_t(64 - __builtin_clzll(n[nm - 1]));
+}
+
+// Calibrated parameter preset table covering c35 through RSA-155 (aligned with CADO-NFS params.c60..params.c155).
+struct gnfs_preset {
+    double digits;
+    uint32_t deg;
+    uint32_t lim0;
+    uint32_t lim1;
+    uint32_t lpb0;
+    uint32_t lpb1;
+    uint32_t mfb0;
+    uint32_t mfb1;
+    uint32_t I;
+    uint32_t max_merge_deg;
+    uint32_t target_avg_weight;
+};
+
+static constexpr gnfs_preset kPresets[] = {
+    // digits, deg,   lim0,     lim1,    lpb0, lpb1, mfb0, mfb1,  I,  mdeg, avgw
+    {40.0,  3,    12000,    12000, 16, 16, 32, 32,  8, 10, 64},
+    {50.0,  3,    22000,    26000, 17, 17, 34, 34,  9, 10, 68},
+    {60.0,  4,    45000,    55000, 18, 18, 36, 36,  9, 12, 72},
+    {70.0,  4,    85000,   110000, 19, 19, 38, 38, 10, 12, 76},
+    {80.0,  4,   160000,   220000, 21, 21, 42, 42, 11, 14, 80},
+    {90.0,  4,   320000,   450000, 22, 22, 44, 44, 11, 16, 86},
+    {100.0, 4,   600000,   900000, 23, 23, 46, 46, 11, 16, 92},
+    {110.0, 5,  1200000,  1800000, 24, 24, 48, 72, 12, 18, 96},
+    {120.0, 5,  2500000,  3800000, 25, 25, 50, 75, 12, 18, 100},
+    {130.0, 5,  4500000,  7000000, 26, 26, 52, 78, 12, 20, 105},
+    {140.0, 5,  8000000, 12000000, 27, 27, 54, 81, 13, 22, 110},
+    {150.0, 5, 14000000, 22000000, 28, 28, 56, 84, 13, 24, 115},
+    {155.0, 5, 18000000, 28000000, 29, 29, 58, 87, 13, 24, 120},
+};
+
+size_t estimate_rel_cap(const gnfs_params &p) noexcept {
+    // Expected FB ideals across both sides ~ pi(lim0) + pi(lim1)
+    const double l0 = double(p.lim0 > 100u ? p.lim0 : 100u);
+    const double l1 = double(p.lim1 > 100u ? p.lim1 : 100u);
+    const double fb_tot = l0 / std::log(l0) + l1 / std::log(l1);
+    // With 2LP/3LP, raw relations needed before singleton pruning is roughly 7x..16x total FB ideals
+    const double mult = (p.lpb1 >= 23u) ? 16.0 : ((p.lpb1 >= 20u) ? 14.0 : ((p.lpb1 >= 17u) ? 10.0 : 7.5));
+    size_t cap = size_t(fb_tot * mult) + 32768u;
+    if (cap < 32768u) cap = 32768u;
+    return cap;
+}
+
+}  // namespace
+
+void gnfs_auto_params(uint32_t nbits, gnfs_params &p) noexcept {
+    const double ndigits = double(nbits) * 0.3010299956639812;
+    constexpr size_t kN = sizeof(kPresets) / sizeof(kPresets[0]);
+    size_t idx = 0;
+    while (idx + 1u < kN && ndigits > kPresets[idx].digits + 4.0) ++idx;
+    const gnfs_preset &pr = kPresets[idx];
+    if (p.degree == 0) p.degree = pr.deg;
+    if (p.lim0 == 0) p.lim0 = pr.lim0;
+    if (p.lim1 == 0) p.lim1 = pr.lim1;
+    if (p.lpb0 == 0) p.lpb0 = pr.lpb0;
+    if (p.lpb1 == 0) p.lpb1 = pr.lpb1;
+    if (p.mfb0 == 0) p.mfb0 = pr.mfb0;
+    if (p.mfb1 == 0) p.mfb1 = pr.mfb1;
+    if (p.I == 0) p.I = pr.I;
+    if (p.J == 0) p.J = 1u << (p.I - 1u);
+    if (p.q_min == 0) p.q_min = uint64_t(p.lim1) + 1ull;
+    if (p.max_merge_deg == 12u) p.max_merge_deg = pr.max_merge_deg;
+    if (p.target_avg_weight == 88u) p.target_avg_weight = pr.target_avg_weight;
+}
+
+size_t gnfs_bytes(const core::limb *n, size_t nm, const gnfs_params &params_in, unsigned team_width) noexcept {
+    gnfs_params p = params_in;
+    gnfs_auto_params(limbs_bitlen(n, nm), p);
+
+    size_t fb_persist = 0, fb_scratch = 0;
+    gnfs::gnfs_fb_bytes(p.lim0, p.lim1, p.degree, fb_persist, fb_scratch);
+
+    const size_t rel_cap = estimate_rel_cap(p);
+    const size_t avg_cols = 28u;
+    const size_t pool_bytes = rel_cap * sizeof(gnfs::gnfs_rel_rec) + rel_cap * avg_cols * sizeof(uint64_t) + 65536u;
+
+    // Sieve scratch
+    gnfs::gnfs_fb dummy_fb{};
+    dummy_fb.lim0 = p.lim0;
+    dummy_fb.lim1 = p.lim1;
+    const uint32_t W = 1u << p.I;
+    dummy_fb.rat_small_end = uint32_t(W / 4u + 64u);
+    dummy_fb.alg_small_end = uint32_t(W / 3u + 64u);
+    gnfs::gnfs_sieve_params sp{};
+    sp.I = p.I;
+    sp.J = p.J;
+    const size_t sieve_scratch = gnfs::gnfs_sieve_bytes(dummy_fb, sp, team_width);
+
+    // Filter persist + scratch
+    const size_t est_surv = rel_cap / 2u + 4096u;
+    size_t filt_persist = 0, filt_scratch = 0;
+    filter_ideals_bytes(rel_cap, rel_cap * avg_cols, est_surv, filt_persist, filt_scratch);
+
+    // LA + Sqrt peak
+    const size_t la_scratch = gf2_lanczos_bytes(uint32_t(est_surv), uint32_t(est_surv + 128u));
+    const size_t sqrt_scratch = gnfs::gnfs_sqrt_bytes(est_surv / 2u + 1024u, p.degree, nm);
+
+    const size_t phase_peak =
+        algo::max({fb_scratch, sieve_scratch, filt_scratch + rel_cap * 18u, la_scratch, sqrt_scratch});
+    return fb_persist + pool_bytes + filt_persist + phase_peak + (8u << 20);
+}
+
+status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params &params_in, core::limb *factor_out,
+                factor_result &out, gnfs_stats *stats, const plan::tuning &tu) noexcept {
+    out = {};
+    if (stats) *stats = {};
+    const double t_total_start = now_sec();
+
+    while (nm > 0 && n[nm - 1] == 0) --nm;
+    if (nm < 2u || nm > 16u) return status{code::unsupported, subject::domain, 0, nm, 16u};
+
+    // Quick trial division by tiny primes & perfect-power guard
+    if ((n[0] & 1ull) == 0) {
+        factor_out[0] = 2u;
+        out.found = true;
+        out.factor_limbs = 1u;
+        return ok_status();
+    }
+    static constexpr uint64_t kTinyDiv[16] = {3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59};
+    for (uint64_t p : kTinyDiv) {
+        nt::u128 rem = 0;
+        for (size_t i = nm; i-- > 0;) rem = ((rem << 64) | n[i]) % p;
+        if (rem == 0) {
+            factor_out[0] = p;
+            out.found = true;
+            out.factor_limbs = 1u;
+            return ok_status();
+        }
+    }
+    {
+        bool is_pp = false;
+        size_t bn = 0;
+        const status pps = plan::is_perfect_power_one(e, is_pp, factor_out, &bn, nullptr, n, nm, tu);
+        if (!pps.ok()) return pps;
+        if (is_pp && bn > 0) {
+            out.found = true;
+            out.factor_limbs = bn;
+            return ok_status();
+        }
+    }
+
+    gnfs_params p = params_in;
+    const uint32_t nbits = limbs_bitlen(n, nm);
+    gnfs_auto_params(nbits, p);
+
+    if (stats) {
+        stats->degree = p.degree;
+        stats->lim0 = p.lim0;
+        stats->lim1 = p.lim1;
+        stats->lpb0 = p.lpb0;
+        stats->lpb1 = p.lpb1;
+        stats->I = p.I;
+    }
+
+    frame_scope top_sc(e.stack);
+
+    // ------------------------------------------------------------------------
+    // Stage 1: Polynomial Selection (Base-m + Kleinjung + size-opt + ropt)
+    // ------------------------------------------------------------------------
+    const double t_poly0 = now_sec();
+    gnfs::poly_select_params ps_p{};
+    ps_p.degree = p.degree;
+    ps_p.ropt_effort = p.ropt_effort;
+    ps_p.enable_kleinjung = p.enable_kleinjung;
+    ps_p.B0 = double(p.lim0);
+    ps_p.B1 = double(p.lim1);
+
+    gnfs::gnfs_poly poly{};
+    gnfs::poly_select_stats ps_st{};
+    bool lucky = false;
+    size_t lucky_n = 0;
+    status st = gnfs::gnfs_poly_select(e, n, nm, ps_p, poly, &ps_st, &lucky, factor_out, &lucky_n);
+    if (!st.ok()) return st;
+    if (stats) {
+        stats->poly_s = now_sec() - t_poly0;
+        stats->poly_lognorm = poly.lognorm;
+        stats->poly_alpha = poly.alpha;
+        stats->poly_murphy_e = poly.murphy_e;
+    }
+    if (lucky && lucky_n > 0) {
+        out.found = true;
+        out.factor_limbs = lucky_n;
+        if (stats) stats->total_s = now_sec() - t_total_start;
+        return ok_status();
+    }
+    SBN4_INVARIANT(gnfs::gnfs_poly_verify(poly, n, nm, e), "gnfs: selected polynomial failed verification");
+
+    // ------------------------------------------------------------------------
+    // Stage 2: Factor Base + Free Relations + 40 Quadratic Characters + Bad-Ideal Trees
+    // ------------------------------------------------------------------------
+    const double t_fb0 = now_sec();
+    size_t fb_persist_b = 0, fb_scratch_b = 0;
+    gnfs::gnfs_fb_bytes(p.lim0, p.lim1, poly.deg, fb_persist_b, fb_scratch_b);
+    if (e.stack.room() < fb_persist_b + fb_scratch_b + 65536u)
+        return status{code::insufficient, subject::memory_bytes, 0, fb_persist_b + fb_scratch_b + 65536u, e.stack.room()};
+
+    frame fb_persist = e.stack.sub(fb_persist_b);
+    const uint32_t W = 1u << p.I;
+    // Choose log_scale = 1.0 when algebraic norm <= 220 bits, 0.75 for RSA-140..RSA-200
+    const float log_scale0 = 1.0f;
+    const float log_scale1 = (nbits >= 420u) ? 0.75f : 1.0f;
+
+    gnfs::gnfs_fb fb{};
+    st = gnfs::gnfs_fb_build(e, poly, p.lim0, p.lim1, W, log_scale0, log_scale1, fb_persist, e.stack, fb);
+    if (!st.ok()) return st;
+    if (stats) {
+        stats->fb_s = now_sec() - t_fb0;
+        stats->rat_fb_size = fb.rat_count;
+        stats->alg_fb_size = fb.alg_count;
+    }
+
+    // ------------------------------------------------------------------------
+    // Stage 3: Allocate Relation Pool, Emit Free Relations, and Run Adaptive Sieve + Filter Waves
+    // ------------------------------------------------------------------------
+    const size_t rel_cap = estimate_rel_cap(p);
+    const size_t col_cap = rel_cap * 32u;
+    const size_t pool_need = rel_cap * sizeof(gnfs::gnfs_rel_rec) + col_cap * sizeof(uint64_t) + 65536u;
+    if (e.stack.room() < pool_need + (4u << 20))
+        return status{code::insufficient, subject::memory_bytes, 0, pool_need + (4u << 20), e.stack.room()};
+
+    frame pool_frame = e.stack.sub(pool_need);
+    gnfs::gnfs_rel_pool pool{};
+    pool.init(pool_frame, rel_cap, col_cap);
+
+    // Load checkpoint if present, otherwise emit free relations
+    uint64_t q_cur = p.q_min;
+    if (p.checkpoint_path) {
+        uint64_t q_loaded = 0;
+        if (gnfs::gnfs_rels_load_checkpoint(p.checkpoint_path, pool, q_loaded).ok() && q_loaded >= q_cur) {
+            q_cur = q_loaded + 1ull;
+        }
+    }
+    if (pool.size() == 0) {
+        const size_t n_free = gnfs::gnfs_emit_free_relations(fb, poly.deg, pool);
+        if (stats) stats->free_rels = uint32_t(n_free);
+    }
+
+    // Estimate initial target relation count near 2LP/3LP percolation threshold so we avoid
+    // running redundant filter passes far below giant-component percolation!
+    const size_t fb_total_ideals = size_t(fb.rat_count) + size_t(fb.alg_count) + gnfs::kNumQC;
+    const size_t init_mult = (p.lpb1 >= 21u) ? 5u : ((p.lpb1 >= 17u) ? 4u : 3u);
+    size_t wave_target = fb_total_ideals * init_mult + 1024u;
+    if (wave_target > rel_cap) wave_target = rel_cap;
+
+    filter_params fp{};
+    fp.target_excess = p.target_excess;
+    fp.max_merge_deg = p.max_merge_deg;
+    fp.target_avg_weight = p.target_avg_weight;
+    fp.max_dense_rows = 64u;
+
+    filter_result filt{};
+    frame filt_persist{};
+    bool got_matrix = false;
+
+    for (int wave = 0; wave < 40 && !got_matrix; ++wave) {
+        // Sieve until pool reaches wave_target
+        if (pool.size() < wave_target && pool.size() < rel_cap) {
+            const double ts0 = now_sec();
+            gnfs::gnfs_sieve_params sp{};
+            sp.I = p.I;
+            sp.J = p.J;
+            sp.lpb0 = p.lpb0;
+            sp.lpb1 = p.lpb1;
+            sp.mfb0 = p.mfb0;
+            sp.mfb1 = p.mfb1;
+            sp.q_min = q_cur;
+            sp.target_rels = wave_target;
+            sp.use_batch_smooth = p.use_batch_smooth;
+
+            gnfs::gnfs_sieve_stats ss{};
+            st = gnfs::gnfs_sieve_run(e, poly, fb, sp, pool, e.stack, &ss);
+            if (!st.ok()) return st;
+            if (ss.q_last >= q_cur) q_cur = ss.q_last + 1ull;
+            if (stats) {
+                stats->sieve_s += now_sec() - ts0;
+                stats->special_qs += ss.special_qs_done;
+                stats->survivors_raw += ss.survivors_raw;
+                stats->raw_rels = pool.size();
+            }
+            if (p.checkpoint_path) (void)gnfs::gnfs_rels_save_checkpoint(p.checkpoint_path, pool, q_cur);
+            if (ss.special_qs_done == 0) break;
+        }
+
+        // Run parallel unified ideal filter to test if we have enough excess for LA!
+        const double tf0 = now_sec();
+        const size_t n_rels = pool.size();
+        const size_t n_cols = pool.total_cols();
+        const size_t est_surv = algo::min<size_t>(n_rels, fb_total_ideals * 2u + 4096u);
+        size_t fp_bytes = 0, fs_bytes = 0;
+        filter_ideals_bytes(n_rels, n_cols, est_surv, fp_bytes, fs_bytes);
+
+        // Allocate flat view arrays in temporary scratch & persistent matrix space
+        const size_t view_bytes = n_rels * (sizeof(uint64_t) * 2u + sizeof(uint16_t)) + 4096u;
+        if (e.stack.room() < fp_bytes + fs_bytes + view_bytes + 65536u) {
+            // Tighten fp_bytes to half of available room if conservative quote overshot
+            if (e.stack.room() > view_bytes + fs_bytes + 131072u) {
+                fp_bytes = (e.stack.room() - view_bytes - fs_bytes - 65536u) & ~size_t(63u);
+            } else {
+                return status{code::insufficient, subject::memory_bytes, 0, fp_bytes + fs_bytes + view_bytes, e.stack.room()};
+            }
+        }
+
+        const frame::mark m_before_filt = e.stack.save();
+        filt_persist = e.stack.sub(fp_bytes);
+        {
+            frame_scope fsc(e.stack);
+            uint64_t *rel_off = e.stack.take<uint64_t>(n_rels);
+            uint16_t *rel_len = e.stack.take<uint16_t>(n_rels);
+            uint64_t *rel_qc = e.stack.take<uint64_t>(n_rels);
+            for (size_t r = 0; r < n_rels; ++r) {
+                rel_off[r] = pool.rels[r].col_offset;
+                rel_len[r] = pool.rels[r].col_count;
+                rel_qc[r] = pool.rels[r].qc_mask;
+            }
+            ideal_source_view view{};
+            view.col_ids = pool.col_ids;
+            view.rel_off = rel_off;
+            view.rel_len = rel_len;
+            view.rel_dense = rel_qc;
+            view.num_rels = n_rels;
+            view.total_entries = n_cols;
+            view.num_fixed_dense = fb.qc_count;
+
+            st = filter_run_ideals(view, fp, e.team, filt_persist, e.stack, filt);
+            if (!st.ok()) return st;
+        }
+        if (stats) {
+            stats->filter_s += now_sec() - tf0;
+            stats->unique_rels = filt.unique_rels;
+            stats->purged_rels = filt.purged_rels;
+        }
+
+        if (filt.enough_relations && filt.merged_cols >= filt.merged_rows + 8u) {
+            got_matrix = true;
+            if (stats) {
+                stats->matrix_rows = filt.merged_rows;
+                stats->matrix_cols = filt.merged_cols;
+                stats->matrix_nnz = filt.merged_nnz;
+            }
+            break;
+        }
+
+        // Not enough excess yet: rewind filter persist and sieve another wave sized to exact shortfall!
+        e.stack.rewind(m_before_filt);
+        size_t step = algo::max<size_t>(fb_total_ideals / 2u, 2048u);
+        if (filt.purged_rels == 0u) {
+            // Still below giant-component percolation: advance decisively!
+            step = algo::max<size_t>(fb_total_ideals, pool.size() / 4u);
+        } else if (filt.purged_cols >= filt.purged_rels) {
+            const size_t deficit = size_t(filt.purged_cols - filt.purged_rels) + p.target_excess + 512u;
+            step = algo::max<size_t>(deficit * 2u, fb_total_ideals / 3u);
+        }
+        wave_target = algo::min<size_t>(rel_cap, pool.size() + step);
+        if (pool.size() >= rel_cap) break;
+    }
+
+    if (!got_matrix) {
+        if (stats) stats->total_s = now_sec() - t_total_start;
+        return ok_status();
+    }
+
+    // ------------------------------------------------------------------------
+    // Stage 4: Sparse GF(2) Linear Algebra (CPU Block Lanczos or GPU Callback!)
+    // ------------------------------------------------------------------------
+    const double t_la0 = now_sec();
+    uint64_t *col_deps = e.stack.take<uint64_t>(filt.matrix.ncols);
+    gf2_solve_result la_res{};
+    if (p.la_solve_cb) {
+        st = p.la_solve_cb(p.la_solve_ctx, filt.matrix, e, col_deps, la_res, p.seed);
+    } else {
+        st = gf2_block_lanczos(filt.matrix, e, col_deps, la_res, p.seed);
+    }
+    if (!st.ok()) return st;
+    if (stats) {
+        stats->la_s = now_sec() - t_la0;
+        stats->lanczos_iters = la_res.iterations;
+        stats->deps_found = la_res.num_deps;
+    }
+    if (la_res.num_deps == 0) {
+        if (stats) stats->total_s = now_sec() - t_total_start;
+        return ok_status();
+    }
+
+    // ------------------------------------------------------------------------
+    // Stage 5: Expand Dependencies & Extract Algebraic Square Root
+    // ------------------------------------------------------------------------
+    const double t_sq0 = now_sec();
+    const size_t n_rels = pool.size();
+    uint64_t *rel_parity = e.stack.take<uint64_t>(n_rels);
+    filter_expand_deps(filt, col_deps, n_rels, rel_parity, e.stack);
+
+    gnfs::gnfs_sqrt_stats sq_st{};
+    bool found = false;
+    size_t flimbs = 0;
+    st = gnfs::gnfs_sqrt_extract(e, n, nm, poly, pool.rels, n_rels, rel_parity, la_res.num_deps, factor_out, flimbs,
+                                 found, &sq_st, tu);
+    if (!st.ok()) return st;
+    if (stats) {
+        stats->sqrt_s = now_sec() - t_sq0;
+        stats->deps_tried = sq_st.deps_tried;
+        stats->rat_square_ok = sq_st.rat_square_ok;
+        stats->alg_square_ok = sq_st.alg_square_ok;
+        stats->cong_ok = sq_st.cong_ok;
+        stats->sqrt_fail_stage = sq_st.fail_stage;
+        stats->total_s = now_sec() - t_total_start;
+    }
+    if (found) {
+        out.found = true;
+        out.factor_limbs = flimbs;
+    }
+    return ok_status();
+}
+
+}  // namespace sbn4::factor

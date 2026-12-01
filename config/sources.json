@@ -1250,6 +1250,85 @@
    "isa": "any"
   },
   {
+   "path": "src/factor/gnfs/poly_select.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/factor/gnfs/fb.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/factor/gnfs/lattice.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any",
+   "extra_flags": [
+    "-O3",
+    "-falign-functions=64"
+   ]
+  },
+  {
+   "path": "src/factor/gnfs/rels.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/factor/avx512/gnfs_avx512.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "avx512",
+   "extra_flags": [
+    "-O3",
+    "-falign-functions=64"
+   ]
+  },
+  {
+   "path": "src/factor/gnfs/batch_smooth.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any",
+   "extra_flags": [
+    "-O3",
+    "-falign-functions=64"
+   ]
+  },
+  {
+   "path": "src/factor/gnfs/sieve.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any",
+   "extra_flags": [
+    "-O3",
+    "-falign-functions=64"
+   ]
+  },
+  {
+   "path": "src/factor/gnfs/sqrt.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
+   "path": "src/factor/gnfs/driver.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "any"
+  },
+  {
    "path": "src/cxx/integer.cpp",
    "language": "cxx",
    "group": "native",

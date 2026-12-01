@@ -1185,6 +1185,17 @@
    "support": [
     "allocation_watch"
    ]
+  },
+  {
+   "name": "gnfs_gate",
+   "sources": [
+    {
+     "path": "tests/gate/gnfs_gate.cpp"
+    }
+   ],
+   "support": [
+    "allocation_watch"
+   ]
   }
  ]
 }

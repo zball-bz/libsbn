@@ -1230,7 +1230,7 @@ status siqs_gpu_run(const exec &e, const core::limb *n, size_t nm, const siqs_pa
 
             filter_result fres{};
             const uint64_t t_f0 = machine::cycles();
-            st = filter_run(src, fparams, persist_f, scratch_f, fres);
+            st = filter_run_mt(src, fparams, e.team, persist_f, scratch_f, fres);
             if (stats) stats->filter_cycles += machine::cycles() - t_f0;
             if (!st.ok()) return st;
 

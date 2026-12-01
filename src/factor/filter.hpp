@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// Unified index-calculus relation filter (shared by SIQS 0LP/1LP/2LP/3LP and future GNFS).
+// Unified index-calculus relation filter (shared by SIQS 0LP/1LP/2LP/3LP and GNFS 0LP..4LP).
 // Zero heap allocation, zero TLS (contract 01).
 // Pipeline:
-//   1. Canonicalization & deduplication of relations by odd-parity ideal vector
-//   2. Pass-1 Large-Prime singleton elimination + compact LP column assignment
+//   1. Canonicalization & deduplication of relations by odd-parity ideal vector (parallelized via sbn4::team)
+//   2. Pass-1 Large-Prime / ideal singleton elimination + compact column assignment (parallel radix-partitioned sort)
 //   3. Full-graph iterative singleton peeling (O(nnz) via XOR-trick, zero CSC needed)
 //   4. Excess clique pruning (drop heaviest non-singleton-creating relations when excess >> target)
-//   5. Cavallar Markowitz k-way merge (k = 2 .. max_merge_deg) recording linear `merge_history` DAG
-//   6. Matrix packing: top <= 64 heaviest rows bit-packed in dense_cols + sparse CSR & CSC
+//   5. Cavallar/Bouvier Markowitz k-way merge (k = 2 .. max_merge_deg) recording linear `merge_history` DAG
+//      and carrying fixed dense rows (e.g. GNFS quadratic characters) via O(1) XOR
+//   6. Matrix packing: fixed dense rows + top heaviest rows (total <= 64) bit-packed in dense_cols + sparse CSR & CSC
 #pragma once
 #include "common/frame.hpp"
 #include "common/status.hpp"
 #include "factor/gf2.hpp"
 #include "factor/relations.hpp"
+#include "team/exec.hpp"
 #include <cstddef>
 #include <cstdint>
 
@@ -20,9 +22,9 @@ namespace sbn4::factor {
 
 struct filter_params {
     uint32_t target_excess = 96;      // desired ncols - nrows (>= 64 so Block Lanczos finds rich nullspace)
-    uint32_t max_merge_deg = 8;       // max k-way merge degree for FB/LP columns (k >= 2)
-    uint32_t target_avg_weight = 56;  // stop merging non-LP columns once avg column weight exceeds this
-    uint32_t max_dense_rows = 64;     // <= 64 heaviest rows packed into gf2_matrix::dense_cols
+    uint32_t max_merge_deg = 8;       // max k-way merge degree for sparse columns (k >= 2)
+    uint32_t target_avg_weight = 56;  // stop merging once avg column weight exceeds this (SIQS ~56, GNFS ~96..120)
+    uint32_t max_dense_rows = 64;     // <= 64 total rows packed into gf2_matrix::dense_cols
 };
 
 // One linear merge step: active slot `dst_slot` absorbed `src_slot` (row[dst] ^= row[src]).
@@ -36,7 +38,7 @@ struct filter_result {
     bool enough_relations = false;    // true iff ncols > nrows after purge
     uint32_t unique_rels = 0;         // after dedup
     uint32_t purged_rels = 0;         // surviving relations after singleton + clique pruning (slots S)
-    uint32_t purged_cols = 0;         // surviving columns after purge
+    uint32_t purged_cols = 0;         // surviving columns after purge (incl. fixed dense rows)
     uint32_t merged_rows = 0;         // final matrix.nrows
     uint32_t merged_cols = 0;         // final matrix.ncols
     size_t merged_nnz = 0;            // total nonzeros (dense + sparse)
@@ -44,22 +46,44 @@ struct filter_result {
     gf2_matrix matrix;                // allocated in `persist`
 
     // Replay metadata (allocated in `persist`) to map matrix column dependencies back to original relation indices:
-    uint32_t num_slots = 0;           // S = purged_rels
-    uint32_t *slot_orig_rel = nullptr;  // [num_slots]: original relation index in relation_source_view
-    uint32_t *col_slot = nullptr;       // [matrix.ncols]: surviving slot ID for each matrix column
-    merge_op *history = nullptr;        // [history_len]
+    uint32_t num_slots = 0;              // S = purged_rels
+    uint32_t *slot_orig_rel = nullptr;   // [num_slots]: original relation index
+    uint32_t *col_slot = nullptr;        // [matrix.ncols]: surviving slot ID for each matrix column
+    merge_op *history = nullptr;         // [history_len]
     size_t history_len = 0;
 };
 
-// Conservative persistent & temporary byte quotes for filtering `num_rels` relations with `fb_size` FB primes
-// and approximate total raw ideal entries `raw_entries`.
+// General canonical 64-bit ideal stream consumed by `filter_run_ideals` (GNFS: rational primes, algebraic ideals,
+// projective ideals, sign bits, count-parity, bad-ideal cols, arbitrary LP count, plus optional fixed dense QC mask).
+struct ideal_source_view {
+    const uint64_t *col_ids = nullptr;     // flat sorted odd-parity 64-bit ideal IDs across all relations
+    const uint64_t *rel_off = nullptr;     // [num_rels]: offset into col_ids for relation r
+    const uint16_t *rel_len = nullptr;     // [num_rels]: count of ideal IDs for relation r
+    const uint64_t *rel_dense = nullptr;   // optional [num_rels]: fixed dense rows (e.g. 40 GNFS quadratic chars)
+    size_t num_rels = 0;
+    size_t total_entries = 0;
+    uint32_t num_fixed_dense = 0;          // low bits used in rel_dense[] (0..64)
+};
+
+// Conservative persistent & temporary byte quotes for SIQS `filter_run`.
 void filter_bytes(size_t num_rels, uint32_t fb_size, size_t raw_entries, size_t &persist_bytes,
                   size_t &scratch_bytes) noexcept;
 
-// Run full Purge + Merge + Matrix Packing from `src`, allocating outputs into `persist` and temporaries in `scratch`.
-// If surviving relations <= surviving columns, sets `out.enough_relations = false` and returns status::ok().
+// Run full Purge + Merge + Matrix Packing from SIQS `relation_source_view`.
 status filter_run(const relation_source_view &src, const filter_params &params, frame &persist, frame &scratch,
                   filter_result &out) noexcept;
+
+// Parallel-capable overload for SIQS `relation_source_view` (uses `team` for hash/LP sorting when width > 1).
+status filter_run_mt(const relation_source_view &src, const filter_params &params, const team_view &tv, frame &persist,
+                     frame &scratch, filter_result &out) noexcept;
+
+// Conservative persistent & temporary byte quotes for GNFS / canonical `filter_run_ideals`.
+void filter_ideals_bytes(size_t num_rels, size_t total_entries, size_t est_surv_slots, size_t &persist_bytes,
+                         size_t &scratch_bytes) noexcept;
+
+// Run parallel Purge + Cavallar/Bouvier Markowitz Merge + Dense QC Matrix Packing on `ideal_source_view`.
+status filter_run_ideals(const ideal_source_view &src, const filter_params &params, const team_view &tv, frame &persist,
+                         frame &scratch, filter_result &out) noexcept;
 
 // Expand up to 64 matrix-column dependency bitvectors `col_deps[0 .. filt.matrix.ncols)` back into
 // `orig_rel_parity[0 .. num_orig_rels)` (bit d = 1 iff original relation r appears an odd number of times in dep d).
