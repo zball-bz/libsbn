@@ -338,7 +338,7 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
     const size_t fb_total_ideals = size_t(fb.rat_count) + size_t(fb.alg_count) + gnfs::kNumQC;
     const bool is_3lp = (p.mfb1 > 2u * p.lpb1);
     const size_t init_mult =
-        is_3lp ? ((p.lpb1 >= 28u) ? 27u : ((p.lpb1 >= 27u) ? 22u : ((p.lpb1 >= 26u) ? 19u : 17u)))
+        is_3lp ? ((p.lpb1 >= 28u) ? 29u : ((p.lpb1 >= 27u) ? 24u : ((p.lpb1 >= 26u) ? 19u : 17u)))
                : ((p.lpb1 >= 28u)
                       ? 24u
                       : ((p.lpb1 >= 27u)

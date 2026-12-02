@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 362，precondition 376，trap 10，146 个文件。
+合计：invariant 365，precondition 377，trap 10，146 个文件。
 
 ## src/api/fp.hpp
 
@@ -414,6 +414,10 @@
 
 ## src/factor/gnfs/sqrt.cpp
 
+- invariant: zint_divexact_u64: inexact division
+- invariant: zpoly_mul_mod_fhat: fhat-reduced coeff fits w_limbs
+- invariant: zpoly_mul_mod_fhat: raw product fits w_limbs
+- precondition: zint_divexact_barrett: requires positive odd M
 - precondition: zpoly_mul_mod_fhat: dst and e.stack must be disjoint
 
 ## src/factor/pm1.cpp

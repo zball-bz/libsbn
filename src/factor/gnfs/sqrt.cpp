@@ -11,6 +11,7 @@
 #include "plan/mod.hpp"
 #include "plan/mul.hpp"
 #include "plan/sqrt.hpp"
+#include "team/team.hpp"
 #include <cmath>
 #include <cstring>
 
@@ -117,6 +118,105 @@ status zint_mul(const exec &e, frame &dst, const zint &a, const zint &b, zint &o
     return ok_status();
 }
 
+// Square a * a using plan::sqr_call with result in `dst` and temps in `e.stack`.
+status zint_sqr(const exec &e, frame &dst, const zint &a, zint &out, const plan::tuning &tu) noexcept {
+    out = {};
+    if (a.n == 0) return ok_status();
+    const size_t rn = 2u * a.n;
+    core::limb *rw = dst.take<core::limb>(rn);
+    const status st = plan::sqr_call(e, rw, a.w, a.n, tu);
+    if (!st.ok()) return st;
+    out = {rw, rn, false};
+    out.norm();
+    return ok_status();
+}
+
+// Linear-time multiply of signed zint `a` by small positive uint64_t `b` into `dst`.
+zint zint_mul_u64(frame &dst, const zint &a, uint64_t b) noexcept {
+    if (a.n == 0 || b == 0u) return zint{};
+    if (b == 1u) return zint_alloc_copy(dst, a.w, a.n, a.neg);
+    core::limb *out = dst.take<core::limb>(a.n + 1u);
+    core::limb cy = 0;
+    for (size_t i = 0; i < a.n; ++i) {
+        const nt::u128 prod = nt::u128(a.w[i]) * b + cy;
+        out[i] = core::limb(prod);
+        cy = core::limb(prod >> 64);
+    }
+    size_t rn = a.n;
+    if (cy) out[rn++] = cy;
+    zint r{out, rn, a.neg};
+    r.norm();
+    return r;
+}
+
+// Linear-time exact division of signed zint `a` by tiny positive `d` (known `d | a`) into `dst`.
+zint zint_divexact_u64(frame &dst, const zint &a, uint64_t d) noexcept {
+    if (a.is_zero() || d <= 1u) return zint_alloc_copy(dst, a.w, a.n, a.neg);
+    const unsigned tz = unsigned(__builtin_ctzll(d));
+    const uint64_t odd = d >> tz;
+    core::limb *out = dst.take<core::limb>(a.n);
+    size_t n = a.n;
+    if (tz > 0u) {
+        for (size_t i = 0; i < n; ++i) {
+            out[i] = a.w[i] >> tz;
+            if (i + 1u < n) out[i] |= a.w[i + 1u] << (64u - tz);
+        }
+        while (n > 0 && out[n - 1] == 0) --n;
+    } else {
+        std::memcpy(out, a.w, n * sizeof(core::limb));
+    }
+    if (odd > 1u && n > 0) {
+        const uint64_t inv = nt::binvert(odd);
+        uint64_t borrow = 0;
+        for (size_t i = 0; i < n; ++i) {
+            const uint64_t xi = out[i];
+            const uint64_t diff = xi - borrow;
+            const uint64_t b1 = (xi < borrow) ? 1ull : 0ull;
+            const uint64_t qi = diff * inv;
+            out[i] = qi;
+            borrow = uint64_t((nt::u128(qi) * odd) >> 64) + b1;
+        }
+        SBN4_INVARIANT(borrow == 0, "zint_divexact_u64: inexact division");
+        while (n > 0 && out[n - 1] == 0) --n;
+    }
+    return zint{out, n, n ? a.neg : false};
+}
+
+// Precomputed Barrett reciprocal mu = floor(2^(128*m) / M) for fast repeated reduction mod M (m limbs).
+struct barrett_ctx {
+    const core::limb *M = nullptr;
+    size_t m = 0;
+    core::limb *mu = nullptr;
+    size_t mun = 0;
+};
+
+status barrett_init(const exec &e, frame &dst, const core::limb *M, size_t Mn, barrett_ctx &ctx,
+                    const plan::tuning &tu) noexcept {
+    ctx = {};
+    while (Mn > 0 && M[Mn - 1] == 0) --Mn;
+    ctx.M = M;
+    ctx.m = Mn;
+    if (Mn < 48u) return ok_status();  // below 48 limbs, fdiv_residue is already < 2 us
+    frame_scope sc(e.stack);
+    const size_t num_n = 2u * Mn + 1u;
+    if (e.stack.room() < (num_n + Mn + 4u) * sizeof(core::limb) * 4u ||
+        dst.room() < (Mn + 2u) * sizeof(core::limb) + 64u) {
+        return ok_status();  // gracefully fall back to fdiv_residue if frame is tight
+    }
+    core::limb *num = e.stack.take<core::limb>(num_n);
+    std::memset(num, 0, (num_n - 1u) * sizeof(core::limb));
+    num[num_n - 1u] = 1ull;
+    core::limb *q = dst.take<core::limb>(Mn + 2u);
+    std::memset(q, 0, (Mn + 2u) * sizeof(core::limb));
+    const status st = plan::fdiv_residue(e, q, nullptr, num, num_n, M, Mn, plan::residue_want::quotient, tu);
+    if (!st.ok()) return st;
+    size_t qn = Mn + 2u;
+    while (qn > 0 && q[qn - 1] == 0) --qn;
+    ctx.mu = q;
+    ctx.mun = qn;
+    return ok_status();
+}
+
 // Compute nonnegative Euclidean remainder `a mod M` (M > 0, `Mn` limbs) into `dst` (safe even when &dst == &e.stack!).
 status zint_mod_pos(const exec &e, frame &dst, const zint &a, const core::limb *M, size_t Mn, zint &out,
                     const plan::tuning &tu) noexcept {
@@ -153,6 +253,192 @@ status zint_mod_pos(const exec &e, frame &dst, const zint &a, const core::limb *
         while (rn > 0 && r[rn - 1] == 0) --rn;
     }
     out = {r, rn, false};
+    return ok_status();
+}
+
+// Fast nonnegative Euclidean remainder `a mod ctx.M` using precomputed Barrett reciprocal `ctx.mu` (exact!).
+// Falls back cleanly to `zint_mod_pos` when `ctx.mu == nullptr` or `e.stack` is tight.
+status zint_mod_barrett(const exec &e, frame &dst, const zint &a, const barrett_ctx &ctx, zint &out,
+                        const plan::tuning &tu) noexcept {
+    out = {};
+    const size_t m = ctx.m;
+    if (m == 0 || a.n == 0) return ok_status();
+
+    const zint M_z{const_cast<core::limb *>(ctx.M), m, false};
+    if (a.n < m || (a.n == m && zint_cmp_abs(a, M_z) < 0)) {
+        if (!a.neg) {
+            out = zint_alloc_copy(dst, a.w, a.n, false);
+            return ok_status();
+        }
+        core::limb *r = dst.take<core::limb>(m);
+        core::limb bw = core::sub_n(r, ctx.M, a.w, a.n);
+        for (size_t i = a.n; i < m; ++i) {
+            const core::limb v = ctx.M[i];
+            r[i] = v - bw;
+            bw = v < bw;
+        }
+        size_t rn = m;
+        while (rn > 0 && r[rn - 1] == 0) --rn;
+        out = {r, rn, false};
+        return ok_status();
+    }
+
+    // For tiny quotients (a.n <= m + 4) or missing reciprocal or tight stack, fdiv_residue is already optimal!
+    const size_t need_barrett = (12u * m + 64u) * sizeof(core::limb) + 8192u;
+    if (!ctx.mu || a.n <= m + 4u || e.stack.room() < need_barrett) {
+        return zint_mod_pos(e, dst, a, ctx.M, m, out, tu);
+    }
+
+    // Reduce |a| in m-limb blocks from top down; each block has length <= 2*m limbs -> 1 Barrett step!
+    frame_scope sc(e.stack);
+    core::limb *rem = e.stack.take<core::limb>(m + 2u);
+    core::limb *cur = e.stack.take<core::limb>(2u * m + 2u);
+    core::limb *q2 = e.stack.take<core::limb>(m + 1u + ctx.mun + 1u);
+    core::limb *qm = e.stack.take<core::limb>(2u * m + 2u);
+
+    size_t pos = a.n;
+    size_t rem_n = 0;
+    {
+        const size_t top_take = (pos >= m) ? m : pos;
+        pos -= top_take;
+        std::memcpy(rem, a.w + pos, top_take * sizeof(core::limb));
+        rem_n = top_take;
+        while (rem_n > 0 && rem[rem_n - 1] == 0) --rem_n;
+        if (rem_n == m && zint_cmp_abs(zint{rem, rem_n, false}, M_z) >= 0) {
+            core::sub_n(rem, rem, ctx.M, m);
+            while (rem_n > 0 && rem[rem_n - 1] == 0) --rem_n;
+        }
+    }
+
+    while (pos > 0) {
+        const size_t take = (pos >= m) ? m : pos;
+        pos -= take;
+        std::memcpy(cur, a.w + pos, take * sizeof(core::limb));
+        if (rem_n > 0) std::memcpy(cur + take, rem, rem_n * sizeof(core::limb));
+        size_t cn = take + rem_n;
+        while (cn > 0 && cur[cn - 1] == 0) --cn;
+        if (cn < m || (cn == m && zint_cmp_abs(zint{cur, cn, false}, M_z) < 0)) {
+            if (cn > 0) std::memcpy(rem, cur, cn * sizeof(core::limb));
+            rem_n = cn;
+            continue;
+        }
+
+        const size_t q1n = cn - (m - 1u);  // 1 <= q1n <= m + 1
+        status st = plan::mul_call(e, q2, cur + (m - 1u), q1n, ctx.mu, ctx.mun, tu);
+        if (!st.ok()) return st;
+        const size_t q2n = q1n + ctx.mun;
+        size_t qn = (q2n > m + 1u) ? (q2n - (m + 1u)) : 0u;
+        const core::limb *qptr = q2 + (m + 1u);
+        while (qn > 0 && qptr[qn - 1] == 0) --qn;
+
+        // rem = (cur - q * M) mod B^(m+1); proven in [0, 3*M) < B^(m+1)
+        const size_t lo_n = (cn < m + 1u) ? cn : (m + 1u);
+        std::memcpy(rem, cur, lo_n * sizeof(core::limb));
+        if (lo_n < m + 1u) std::memset(rem + lo_n, 0, (m + 1u - lo_n) * sizeof(core::limb));
+        if (qn > 0) {
+            st = plan::mul_call(e, qm, qptr, qn, ctx.M, m, tu);
+            if (!st.ok()) return st;
+            const size_t qm_lo = ((qn + m) < (m + 1u)) ? (qn + m) : (m + 1u);
+            core::limb bw = core::sub_n(rem, rem, qm, qm_lo);
+            for (size_t i = qm_lo; i < m + 1u && bw; ++i) {
+                const core::limb v = rem[i];
+                rem[i] = v - bw;
+                bw = v < bw;
+            }
+        }
+        rem_n = m + 1u;
+        while (rem_n > 0 && rem[rem_n - 1] == 0) --rem_n;
+        while (rem_n > m || (rem_n == m && zint_cmp_abs(zint{rem, rem_n, false}, M_z) >= 0)) {
+            core::limb bw = core::sub_n(rem, rem, ctx.M, m);
+            for (size_t i = m; i < rem_n && bw; ++i) {
+                const core::limb v = rem[i];
+                rem[i] = v - bw;
+                bw = v < bw;
+            }
+            while (rem_n > 0 && rem[rem_n - 1] == 0) --rem_n;
+        }
+    }
+
+    if (rem_n == 0) return ok_status();
+    core::limb *r = dst.take<core::limb>(m);
+    if (!a.neg) {
+        std::memcpy(r, rem, rem_n * sizeof(core::limb));
+        out = {r, rem_n, false};
+        return ok_status();
+    }
+    core::limb bw = core::sub_n(r, ctx.M, rem, rem_n);
+    for (size_t i = rem_n; i < m; ++i) {
+        const core::limb v = ctx.M[i];
+        r[i] = v - bw;
+        bw = v < bw;
+    }
+    size_t rn = m;
+    while (rn > 0 && r[rn - 1] == 0) --rn;
+    out = {r, rn, false};
+    return ok_status();
+}
+
+// Fast exact division q = a / ctx.M for nonnegative multiple `a` of odd `ctx.M` with `a < ctx.M^2 < B^(2m)`.
+// Uses precomputed Barrett `mu` + 1-limb mod 2^64 tie-break (ONLY 1 half-size multiply, ZERO residue multiply!).
+status zint_divexact_barrett(const exec &e, frame &dst, const zint &a, const barrett_ctx &ctx, zint &out,
+                             const plan::tuning &tu) noexcept {
+    out = {};
+    if (a.is_zero()) return ok_status();
+    const size_t m = ctx.m;
+    SBN4_REQUIRE(!a.neg && m > 0 && (ctx.M[0] & 1ull) != 0ull, "zint_divexact_barrett: requires positive odd M");
+
+    if (ctx.mu && a.n >= m && a.n <= 2u * m && e.stack.room() >= (3u * m + 16u) * sizeof(core::limb) + 4096u) {
+        frame_scope sc(e.stack);
+        const size_t q1n = a.n - (m - 1u);
+        core::limb *q2 = e.stack.take<core::limb>(q1n + ctx.mun + 1u);
+        const status st = plan::mul_call(e, q2, a.w + (m - 1u), q1n, ctx.mu, ctx.mun, tu);
+        if (!st.ok()) return st;
+        const size_t q2n = q1n + ctx.mun;
+        size_t qn = (q2n > m + 1u) ? (q2n - (m + 1u)) : 0u;
+        const core::limb *qptr = q2 + (m + 1u);
+        while (qn > 0 && qptr[qn - 1] == 0) --qn;
+
+        // Exact error delta = q_true - q in {0, 1, 2}; uniquely identified mod 2^64 since M[0] is odd!
+        const uint64_t q_lo = qn ? qptr[0] : 0ull;
+        const uint64_t m0 = ctx.M[0];
+        const uint64_t r0 = a.w[0] - q_lo * m0;
+        uint64_t delta = 3ull;
+        if (r0 == 0ull)
+            delta = 0ull;
+        else if (r0 == m0)
+            delta = 1ull;
+        else if (r0 == (m0 << 1u))
+            delta = 2ull;
+
+        if (delta <= 2ull) {
+            core::limb *res = dst.take<core::limb>(qn + 1u);
+            if (qn > 0) std::memcpy(res, qptr, qn * sizeof(core::limb));
+            size_t rn = qn;
+            if (delta > 0ull) {
+                core::limb cy = delta;
+                for (size_t i = 0; i < rn && cy; ++i) {
+                    const core::limb s = res[i] + cy;
+                    cy = s < cy;
+                    res[i] = s;
+                }
+                if (cy) res[rn++] = cy;
+            }
+            while (rn > 0 && res[rn - 1] == 0) --rn;
+            out = {res, rn, false};
+            return ok_status();
+        }
+    }
+
+    // Fallback: exact division via plan::fdiv_residue
+    if (a.n < m) return ok_status();
+    const size_t qn = a.n - m + 1u;
+    core::limb *q = dst.take<core::limb>(qn);
+    std::memset(q, 0, qn * sizeof(core::limb));
+    const status st = plan::fdiv_residue(e, q, nullptr, a.w, a.n, ctx.M, m, plan::residue_want::exact, tu);
+    if (!st.ok()) return st;
+    size_t rn = qn;
+    while (rn > 0 && q[rn - 1] == 0) --rn;
+    out = {q, rn, false};
     return ok_status();
 }
 
@@ -199,63 +485,290 @@ struct zpoly {
     zint c[kMaxDegree]{};
 };
 
-// Reduce degree <= 2*deg - 2 polynomial `W` modulo monic `fhat[0..deg]` (with fhat[deg] == 1),
-// storing `deg` coefficients into `dst`. If `M != nullptr`, reduces modulo `M[0..Mn)` at every step!
-status zpoly_mul_mod_fhat(const exec &e, frame &dst, const zpoly &A, const zpoly &B, const zint *fhat, uint32_t deg,
-                          const core::limb *M, size_t Mn, zpoly &out, const plan::tuning &tu) noexcept {
-    // Notice: if `dst` aliases `e.stack`, do NOT rewind `e.stack` over `out`!
-    // Always pass disjoint `dst` and `e.stack` (enforced by caller splitting `out_f` and `work_f`).
-    SBN4_REQUIRE(&dst != &e.stack, "zpoly_mul_mod_fhat: dst and e.stack must be disjoint");
+// Evaluate A(+t) and A(-t) simultaneously (for t in {1, 2, 3}, deg in {3, 4, 5}) into `dst`.
+void zpoly_eval_pm(frame &dst, const zpoly &A, uint32_t deg, uint64_t t, zint &pos_out, zint &neg_out) noexcept {
+    const uint64_t t2 = t * t;
+    zint even = A.c[0];
+    if (deg > 2u) {
+        zint ehi = A.c[2];
+        if (deg > 4u && !A.c[4].is_zero()) {
+            const zint t2a4 = (t2 == 1u) ? A.c[4] : zint_mul_u64(dst, A.c[4], t2);
+            ehi = zint_add(dst, ehi, t2a4);
+        }
+        if (!ehi.is_zero()) {
+            const zint t2e = (t2 == 1u) ? ehi : zint_mul_u64(dst, ehi, t2);
+            even = zint_add(dst, even, t2e);
+        }
+    }
+    zint odd = A.c[1];
+    if (deg > 3u && !A.c[3].is_zero()) {
+        const zint t2a3 = (t2 == 1u) ? A.c[3] : zint_mul_u64(dst, A.c[3], t2);
+        odd = zint_add(dst, odd, t2a3);
+    }
+    if (t > 1u && !odd.is_zero()) odd = zint_mul_u64(dst, odd, t);
+    pos_out = zint_add(dst, even, odd);
+    neg_out = zint_sub(dst, even, odd);
+}
+
+// Evaluate A(t) via Horner's rule (t >= 2) into `dst`.
+zint zpoly_eval_pos(frame &dst, const zpoly &A, uint32_t deg, uint64_t t) noexcept {
+    zint v = A.c[deg - 1u];
+    for (uint32_t i = deg - 1u; i-- > 0;) {
+        if (!v.is_zero()) v = zint_mul_u64(dst, v, t);
+        if (!A.c[i].is_zero()) v = zint_add(dst, v, A.c[i]);
+    }
+    return v;
+}
+
+// Schoolbook raw product W[0 .. 2*deg - 2] = A * B into `w_dst` (exploits symmetry when &A == &B).
+status zpoly_mul_raw_schoolbook(const exec &e, frame &w_dst, const zpoly &A, const zpoly &B, uint32_t deg, zint *W,
+                                const plan::tuning &tu) noexcept {
     frame_scope sc(e.stack);
-    zint W[2 * kMaxDegree]{};
-    for (uint32_t i = 0; i < deg; ++i) {
-        if (A.c[i].is_zero()) continue;
-        for (uint32_t j = 0; j < deg; ++j) {
-            if (B.c[j].is_zero()) continue;
-            zint p{};
-            status st = zint_mul(e, e.stack, A.c[i], B.c[j], p, tu);
+    zint acc[2 * kMaxDegree]{};
+    const bool is_sqr = (&A == &B);
+    if (is_sqr) {
+        for (uint32_t i = 0; i < deg; ++i) {
+            if (A.c[i].is_zero()) continue;
+            zint sq{};
+            const status st = zint_sqr(e, e.stack, A.c[i], sq, tu);
             if (!st.ok()) return st;
-            if (M) {
-                zint pm{};
-                st = zint_mod_pos(e, e.stack, p, M, Mn, pm, tu);
-                if (!st.ok()) return st;
-                p = pm;
+            acc[2u * i] = zint_add(e.stack, acc[2u * i], sq);
+            for (uint32_t j = i + 1u; j < deg; ++j) {
+                if (A.c[j].is_zero()) continue;
+                zint p{};
+                const status mst = zint_mul(e, e.stack, A.c[i], A.c[j], p, tu);
+                if (!mst.ok()) return mst;
+                const zint p2 = zint_add(e.stack, p, p);
+                acc[i + j] = zint_add(e.stack, acc[i + j], p2);
             }
-            W[i + j] = zint_add(e.stack, W[i + j], p);
-            if (M && !W[i + j].is_zero()) {
-                zint wm{};
-                st = zint_mod_pos(e, e.stack, W[i + j], M, Mn, wm, tu);
+        }
+    } else {
+        for (uint32_t i = 0; i < deg; ++i) {
+            if (A.c[i].is_zero()) continue;
+            for (uint32_t j = 0; j < deg; ++j) {
+                if (B.c[j].is_zero()) continue;
+                zint p{};
+                const status st = zint_mul(e, e.stack, A.c[i], B.c[j], p, tu);
                 if (!st.ok()) return st;
-                W[i + j] = wm;
+                acc[i + j] = zint_add(e.stack, acc[i + j], p);
             }
         }
     }
+    for (uint32_t k = 0; k < 2u * deg - 1u; ++k) {
+        W[k] = zint_alloc_copy(w_dst, acc[k].w, acc[k].n, acc[k].neg);
+    }
+    return ok_status();
+}
 
-    // Reduce W[k] for k = 2*deg - 2 down to deg using monic fhat
-    for (uint32_t k = 2u * deg - 1u; k-- > deg;) {
+// Exact Toom evaluation-interpolation raw polynomial multiply W[0 .. 2*deg - 2] = A * B into `w_dst`.
+// Uses 5-pt (deg=3), 7-pt (deg=4), or 9-pt (deg=5) Toom with `zint_sqr` when `&A == &B`.
+status zpoly_mul_raw_toom(const exec &e, frame &w_dst, const zpoly &A, const zpoly &B, uint32_t deg, zint *W,
+                          const plan::tuning &tu) noexcept {
+    size_t max_a = 0, max_b = 0;
+    for (uint32_t i = 0; i < deg; ++i) {
+        if (A.c[i].n > max_a) max_a = A.c[i].n;
+        if (B.c[i].n > max_b) max_b = B.c[i].n;
+    }
+    if (max_a == 0 || max_b == 0) {
+        for (uint32_t k = 0; k < 2u * deg - 1u; ++k) W[k] = {};
+        return ok_status();
+    }
+
+    const size_t min_ab = max_a < max_b ? max_a : max_b;
+    const size_t npts = 2u * size_t(deg) - 1u;
+    const size_t prod_limbs = max_a + max_b + 8u;
+    const size_t pv_bytes = npts * prod_limbs * sizeof(core::limb) + 4096u;
+    // Require generous stack room so Toom point products + NTT scratch never exhaust `e.stack`.
+    const size_t need_bytes = pv_bytes + (14u * prod_limbs + 128u) * sizeof(core::limb) + 16384u;
+    if (deg < 3u || deg > 5u || min_ab < 16u || e.stack.room() < need_bytes) {
+        return zpoly_mul_raw_schoolbook(e, w_dst, A, B, deg, W, tu);
+    }
+
+    frame_scope sc(e.stack);
+    frame pv_f = e.stack.sub(pv_bytes);
+    const bool is_sqr = (&A == &B);
+
+    auto mul_pt = [&](const zint &av, const zint &bv, zint &out_p) noexcept -> status {
+        return is_sqr ? zint_sqr(e, pv_f, av, out_p, tu) : zint_mul(e, pv_f, av, bv, out_p, tu);
+    };
+
+    // P0 = W(0), Pinf = W(inf)
+    zint P0{}, Pinf{};
+    status st = mul_pt(A.c[0], B.c[0], P0);
+    if (!st.ok()) return st;
+    st = mul_pt(A.c[deg - 1u], B.c[deg - 1u], Pinf);
+    if (!st.ok()) return st;
+
+    // Symmetric pairs (+t, -t) for t = 1 .. deg - 2
+    zint Pp[4]{}, Pm[4]{};
+    const uint32_t npairs = deg - 2u;  // 1 (deg=3), 2 (deg=4), 3 (deg=5)
+    for (uint32_t t = 1u; t <= npairs; ++t) {
+        frame_scope psc(e.stack);
+        zint ap{}, am{}, bp{}, bm{};
+        zpoly_eval_pm(e.stack, A, deg, t, ap, am);
+        if (!is_sqr) zpoly_eval_pm(e.stack, B, deg, t, bp, bm);
+        st = mul_pt(ap, is_sqr ? ap : bp, Pp[t]);
+        if (!st.ok()) return st;
+        st = mul_pt(am, is_sqr ? am : bm, Pm[t]);
+        if (!st.ok()) return st;
+    }
+
+    // Extra positive point t_extra = deg - 1 (2 for deg=3, 3 for deg=4, 4 for deg=5)
+    zint Pex{};
+    {
+        frame_scope psc(e.stack);
+        const zint aex = zpoly_eval_pos(e.stack, A, deg, deg - 1u);
+        const zint bex = is_sqr ? aex : zpoly_eval_pos(e.stack, B, deg, deg - 1u);
+        st = mul_pt(aex, bex, Pex);
+        if (!st.ok()) return st;
+    }
+
+    // Exact linear-time integer interpolation in e.stack, copying final W[0..2*deg-2] into w_dst.
+    zint res[2 * kMaxDegree]{};
+    if (deg == 3u) {
+        res[0] = P0;
+        res[4] = Pinf;
+        const zint E1 = zint_divexact_u64(e.stack, zint_add(e.stack, Pp[1], Pm[1]), 2u);
+        res[2] = zint_sub(e.stack, zint_sub(e.stack, E1, res[0]), res[4]);
+        const zint O1 = zint_divexact_u64(e.stack, zint_sub(e.stack, Pp[1], Pm[1]), 2u);
+        const zint ev2 = zint_add(e.stack, res[0],
+                                  zint_add(e.stack, zint_mul_u64(e.stack, res[2], 4u),
+                                           zint_mul_u64(e.stack, res[4], 16u)));
+        const zint O2 = zint_divexact_u64(e.stack, zint_sub(e.stack, Pex, ev2), 2u);
+        res[3] = zint_divexact_u64(e.stack, zint_sub(e.stack, O2, O1), 3u);
+        res[1] = zint_sub(e.stack, O1, res[3]);
+    } else if (deg == 4u) {
+        res[0] = P0;
+        res[6] = Pinf;
+        const zint E1 = zint_divexact_u64(e.stack, zint_add(e.stack, Pp[1], Pm[1]), 2u);
+        const zint E2 = zint_divexact_u64(e.stack, zint_add(e.stack, Pp[2], Pm[2]), 2u);
+        const zint e1 = zint_sub(e.stack, zint_sub(e.stack, E1, res[0]), res[6]);
+        const zint e2_num = zint_sub(e.stack, zint_sub(e.stack, E2, res[0]), zint_mul_u64(e.stack, res[6], 64u));
+        const zint e2 = zint_divexact_u64(e.stack, e2_num, 4u);
+        res[4] = zint_divexact_u64(e.stack, zint_sub(e.stack, e2, e1), 3u);
+        res[2] = zint_sub(e.stack, e1, res[4]);
+
+        const zint O1 = zint_divexact_u64(e.stack, zint_sub(e.stack, Pp[1], Pm[1]), 2u);
+        const zint O2 = zint_divexact_u64(e.stack, zint_sub(e.stack, Pp[2], Pm[2]), 4u);
+        const zint ev3 = zint_add(e.stack,
+                                  zint_add(e.stack, res[0], zint_mul_u64(e.stack, res[2], 9u)),
+                                  zint_add(e.stack, zint_mul_u64(e.stack, res[4], 81u),
+                                           zint_mul_u64(e.stack, res[6], 729u)));
+        const zint O3 = zint_divexact_u64(e.stack, zint_sub(e.stack, Pex, ev3), 3u);
+        const zint a1 = zint_divexact_u64(e.stack, zint_sub(e.stack, O2, O1), 3u);
+        const zint a2 = zint_divexact_u64(e.stack, zint_sub(e.stack, O3, O2), 5u);
+        res[5] = zint_divexact_u64(e.stack, zint_sub(e.stack, a2, a1), 8u);
+        res[3] = zint_sub(e.stack, a1, zint_mul_u64(e.stack, res[5], 5u));
+        res[1] = zint_sub(e.stack, zint_sub(e.stack, O1, res[3]), res[5]);
+    } else {
+        // deg == 5 (9-point Toom)
+        res[0] = P0;
+        res[8] = Pinf;
+        const zint E1 = zint_divexact_u64(e.stack, zint_add(e.stack, Pp[1], Pm[1]), 2u);
+        const zint E2 = zint_divexact_u64(e.stack, zint_add(e.stack, Pp[2], Pm[2]), 2u);
+        const zint E3 = zint_divexact_u64(e.stack, zint_add(e.stack, Pp[3], Pm[3]), 2u);
+        const zint e1 = zint_sub(e.stack, zint_sub(e.stack, E1, res[0]), res[8]);
+        const zint e2 = zint_divexact_u64(
+            e.stack, zint_sub(e.stack, zint_sub(e.stack, E2, res[0]), zint_mul_u64(e.stack, res[8], 256u)), 4u);
+        const zint e3 = zint_divexact_u64(
+            e.stack, zint_sub(e.stack, zint_sub(e.stack, E3, res[0]), zint_mul_u64(e.stack, res[8], 6561u)), 9u);
+        const zint d12 = zint_divexact_u64(e.stack, zint_sub(e.stack, e2, e1), 3u);
+        const zint d23 = zint_divexact_u64(e.stack, zint_sub(e.stack, e3, e2), 5u);
+        res[6] = zint_divexact_u64(e.stack, zint_sub(e.stack, d23, d12), 8u);
+        res[4] = zint_sub(e.stack, d12, zint_mul_u64(e.stack, res[6], 5u));
+        res[2] = zint_sub(e.stack, zint_sub(e.stack, e1, res[4]), res[6]);
+
+        const zint O1 = zint_divexact_u64(e.stack, zint_sub(e.stack, Pp[1], Pm[1]), 2u);
+        const zint O2 = zint_divexact_u64(e.stack, zint_sub(e.stack, Pp[2], Pm[2]), 4u);
+        const zint O3 = zint_divexact_u64(e.stack, zint_sub(e.stack, Pp[3], Pm[3]), 6u);
+        const zint ev4_a = zint_add(e.stack, res[0], zint_mul_u64(e.stack, res[2], 16u));
+        const zint ev4_b = zint_add(e.stack, zint_mul_u64(e.stack, res[4], 256u),
+                                    zint_mul_u64(e.stack, res[6], 4096u));
+        const zint ev4 = zint_add(e.stack, zint_add(e.stack, ev4_a, ev4_b), zint_mul_u64(e.stack, res[8], 65536u));
+        const zint O4 = zint_divexact_u64(e.stack, zint_sub(e.stack, Pex, ev4), 4u);
+
+        const zint a1 = zint_divexact_u64(e.stack, zint_sub(e.stack, O2, O1), 3u);
+        const zint a2 = zint_divexact_u64(e.stack, zint_sub(e.stack, O3, O2), 5u);
+        const zint a3 = zint_divexact_u64(e.stack, zint_sub(e.stack, O4, O3), 7u);
+        const zint b1 = zint_divexact_u64(e.stack, zint_sub(e.stack, a2, a1), 8u);
+        const zint b2 = zint_divexact_u64(e.stack, zint_sub(e.stack, a3, a2), 12u);
+        res[7] = zint_divexact_u64(e.stack, zint_sub(e.stack, b2, b1), 15u);
+        res[5] = zint_sub(e.stack, b1, zint_mul_u64(e.stack, res[7], 14u));
+        res[3] = zint_sub(e.stack, zint_sub(e.stack, a1, zint_mul_u64(e.stack, res[5], 5u)),
+                          zint_mul_u64(e.stack, res[7], 21u));
+        res[1] = zint_sub(e.stack, zint_sub(e.stack, zint_sub(e.stack, O1, res[3]), res[5]), res[7]);
+    }
+
+    for (uint32_t k = 0; k < 2u * deg - 1u; ++k) {
+        W[k] = zint_alloc_copy(w_dst, res[k].w, res[k].n, res[k].neg);
+    }
+    return ok_status();
+}
+
+// Multiply polynomials A * B modulo monic `fhat[0..deg]` (and optionally modulo `bctx->M`),
+// storing `deg` coefficients into `dst` (strictly disjoint from `e.stack`).
+// Uses Toom evaluation-interpolation + unreduced monic fhat reduction + ONLY `deg` final Barrett reductions!
+status zpoly_mul_mod_fhat(const exec &e, frame &dst, const zpoly &A, const zpoly &B, const zint *fhat, uint32_t deg,
+                          const barrett_ctx *bctx, zpoly &out, const plan::tuning &tu) noexcept {
+    SBN4_REQUIRE(&dst != &e.stack, "zpoly_mul_mod_fhat: dst and e.stack must be disjoint");
+    frame_scope sc(e.stack);
+
+    size_t max_a = 1, max_b = 1, max_fh = 1;
+    for (uint32_t i = 0; i < deg; ++i) {
+        if (A.c[i].n > max_a) max_a = A.c[i].n;
+        if (B.c[i].n > max_b) max_b = B.c[i].n;
+        if (fhat[i].n > max_fh) max_fh = fhat[i].n;
+    }
+    const uint32_t nW = 2u * deg - 1u;
+    const size_t w_limbs = max_a + max_b + size_t(deg) * (max_fh + 2u) + 32u;
+    core::limb *w_buf = e.stack.take<core::limb>(size_t(nW) * w_limbs);
+
+    zint W[2 * kMaxDegree]{};
+    {
+        frame_scope rsc(e.stack);
+        const size_t raw_bytes = size_t(nW) * (max_a + max_b + 8u) * sizeof(core::limb) + 4096u;
+        frame raw_f = e.stack.sub(raw_bytes);
+        zint raw_W[2 * kMaxDegree]{};
+        const status st = zpoly_mul_raw_toom(e, raw_f, A, B, deg, raw_W, tu);
+        if (!st.ok()) return st;
+        for (uint32_t k = 0; k < nW; ++k) {
+            core::limb *slot = w_buf + size_t(k) * w_limbs;
+            SBN4_INVARIANT(raw_W[k].n <= w_limbs, "zpoly_mul_mod_fhat: raw product fits w_limbs");
+            if (raw_W[k].n) std::memcpy(slot, raw_W[k].w, raw_W[k].n * sizeof(core::limb));
+            W[k] = {slot, raw_W[k].n, raw_W[k].neg};
+        }
+    }
+
+    // Reduce W[k] for k = 2*deg - 2 down to deg using monic fhat WITHOUT inner modular divisions!
+    // Each step updates fixed-capacity slots in `w_buf` so stack usage stays O(1) across the loop.
+    for (uint32_t k = nW; k-- > deg;) {
         if (W[k].is_zero()) continue;
         const zint wk = W[k];
         const uint32_t sh = k - deg;
         for (uint32_t j = 0; j < deg; ++j) {
             if (fhat[j].is_zero()) continue;
+            frame_scope tsc(e.stack);
             zint term{};
-            status st = zint_mul(e, e.stack, wk, fhat[j], term, tu);
-            if (!st.ok()) return st;
-            W[sh + j] = zint_sub(e.stack, W[sh + j], term);
-            if (M && !W[sh + j].is_zero()) {
-                zint wm{};
-                st = zint_mod_pos(e, e.stack, W[sh + j], M, Mn, wm, tu);
+            if (fhat[j].n == 1u) {
+                term = zint_mul_u64(e.stack, wk, fhat[j].w[0]);
+                if (fhat[j].neg && term.n) term.neg = !term.neg;
+            } else {
+                const status st = zint_mul(e, e.stack, wk, fhat[j], term, tu);
                 if (!st.ok()) return st;
-                W[sh + j] = wm;
             }
+            const zint diff = zint_sub(e.stack, W[sh + j], term);
+            core::limb *slot = w_buf + size_t(sh + j) * w_limbs;
+            SBN4_INVARIANT(diff.n <= w_limbs, "zpoly_mul_mod_fhat: fhat-reduced coeff fits w_limbs");
+            if (diff.n) std::memcpy(slot, diff.w, diff.n * sizeof(core::limb));
+            W[sh + j] = {slot, diff.n, diff.neg};
         }
         W[k] = {};
     }
 
-    // Copy final reduced coefficients into caller's `dst` frame
+    // Copy final reduced coefficients into caller's `dst` frame (at most `deg` Barrett reductions!)
     for (uint32_t i = 0; i < deg; ++i) {
-        if (M) {
-            const status st = zint_mod_pos(e, dst, W[i], M, Mn, out.c[i], tu);
+        if (bctx && bctx->m > 0) {
+            const status st = zint_mod_barrett(e, dst, W[i], *bctx, out.c[i], tu);
             if (!st.ok()) return st;
         } else {
             out.c[i] = zint_alloc_copy(dst, W[i].w, W[i].n, W[i].neg);
@@ -265,6 +778,7 @@ status zpoly_mul_mod_fhat(const exec &e, frame &dst, const zpoly &A, const zpoly
 }
 
 // Balanced binary product tree of rational norms |G(a, b)| (or p for free rels) into `dst` (disjoint from `we.stack`).
+// Uses recursive `exec_fork` across `we.team` for full multi-core utilization at every tree level!
 status rat_product_tree(const exec &we, frame &dst, const gnfs_poly &P, const gnfs_rel_rec *rels, const uint32_t *idx,
                         size_t lo, size_t hi, zint &out, const plan::tuning &tu) noexcept {
     if (lo >= hi) {
@@ -285,17 +799,51 @@ status rat_product_tree(const exec &we, frame &dst, const gnfs_poly &P, const gn
         }
         return ok_status();
     }
-    const size_t mid = lo + ((hi - lo) >> 1);
+
     const frame::mark m_dst = dst.save();
     zint left{}, right{};
-    status st = rat_product_tree(we, dst, P, rels, idx, lo, mid, left, tu);
-    if (!st.ok()) return st;
-    st = rat_product_tree(we, dst, P, rels, idx, mid, hi, right, tu);
-    if (!st.ok()) return st;
+    if (we.team.t && we.team.width >= 2u && (hi - lo) >= 64u && dst.room() >= 131072u && we.stack.room() >= 131072u) {
+        const unsigned split = we.team.width >> 1;
+        const size_t mid = lo + ((hi - lo) * size_t(split)) / size_t(we.team.width);
+        const size_t d_avail = dst.room();
+        const size_t d0 = ((d_avail * size_t(split)) / size_t(we.team.width)) & ~size_t(63u);
+        const size_t d1 = (d_avail - d0) & ~size_t(63u);
+        const size_t w_avail = we.stack.room();
+        const size_t w0 = ((w_avail * size_t(split)) / size_t(we.team.width)) & ~size_t(63u);
+        const size_t w1 = (w_avail - w0) & ~size_t(63u);
+
+        struct rat_fork_ctx {
+            const gnfs_poly *P;
+            const gnfs_rel_rec *rels;
+            const uint32_t *idx;
+            const plan::tuning *tu;
+            size_t lo[2], hi[2];
+            frame dst_part[2];
+            zint res[2];
+            status st[2];
+        } fctx{&P, rels, idx, &tu, {lo, mid}, {mid, hi}, {dst.sub(d0), dst.sub(d1)}, {}, {ok_status(), ok_status()}};
+
+        auto run_part = [](void *p, unsigned part, const exec &pe) noexcept {
+            auto &c = *static_cast<rat_fork_ctx *>(p);
+            c.st[part] = rat_product_tree(pe, c.dst_part[part], *c.P, c.rels, c.idx, c.lo[part], c.hi[part],
+                                          c.res[part], *c.tu);
+        };
+        exec_fork(we, split, w0, w1, run_part, &fctx);
+        if (!fctx.st[0].ok()) return fctx.st[0];
+        if (!fctx.st[1].ok()) return fctx.st[1];
+        left = fctx.res[0];
+        right = fctx.res[1];
+    } else {
+        const size_t mid = lo + ((hi - lo) >> 1);
+        status st = rat_product_tree(we, dst, P, rels, idx, lo, mid, left, tu);
+        if (!st.ok()) return st;
+        st = rat_product_tree(we, dst, P, rels, idx, mid, hi, right, tu);
+        if (!st.ok()) return st;
+    }
 
     frame_scope wsc(we.stack);
     zint prod{};
-    st = zint_mul(we, we.stack, left, right, prod, tu);
+    const status st = zint_mul(we, we.stack, left, right, prod, tu);
     if (!st.ok()) return st;
     dst.rewind(m_dst);
     out = zint_alloc_copy(dst, prod.w, prod.n, prod.neg);
@@ -327,13 +875,48 @@ status alg_product_tree(const exec &we, frame &dst, const gnfs_poly &P, const zi
         }
         return ok_status();
     }
-    const size_t mid = lo + ((hi - lo) >> 1);
+
     const frame::mark m_dst = dst.save();
     zpoly left{}, right{};
-    status st = alg_product_tree(we, dst, P, fhat, rels, idx, lo, mid, left, tu);
-    if (!st.ok()) return st;
-    st = alg_product_tree(we, dst, P, fhat, rels, idx, mid, hi, right, tu);
-    if (!st.ok()) return st;
+    if (we.team.t && we.team.width >= 2u && (hi - lo) >= 64u && dst.room() >= 262144u && we.stack.room() >= 262144u) {
+        const unsigned split = we.team.width >> 1;
+        const size_t mid = lo + ((hi - lo) * size_t(split)) / size_t(we.team.width);
+        const size_t d_avail = dst.room();
+        const size_t d0 = ((d_avail * size_t(split)) / size_t(we.team.width)) & ~size_t(63u);
+        const size_t d1 = (d_avail - d0) & ~size_t(63u);
+        const size_t w_avail = we.stack.room();
+        const size_t w0 = ((w_avail * size_t(split)) / size_t(we.team.width)) & ~size_t(63u);
+        const size_t w1 = (w_avail - w0) & ~size_t(63u);
+
+        struct alg_fork_ctx {
+            const gnfs_poly *P;
+            const zint *fhat;
+            const gnfs_rel_rec *rels;
+            const uint32_t *idx;
+            const plan::tuning *tu;
+            size_t lo[2], hi[2];
+            frame dst_part[2];
+            zpoly res[2];
+            status st[2];
+        } fctx{&P, fhat, rels, idx, &tu, {lo, mid}, {mid, hi}, {dst.sub(d0), dst.sub(d1)}, {}, {ok_status(), ok_status()}};
+
+        auto run_part = [](void *p, unsigned part, const exec &pe) noexcept {
+            auto &c = *static_cast<alg_fork_ctx *>(p);
+            c.st[part] = alg_product_tree(pe, c.dst_part[part], *c.P, c.fhat, c.rels, c.idx, c.lo[part], c.hi[part],
+                                          c.res[part], *c.tu);
+        };
+        exec_fork(we, split, w0, w1, run_part, &fctx);
+        if (!fctx.st[0].ok()) return fctx.st[0];
+        if (!fctx.st[1].ok()) return fctx.st[1];
+        left = fctx.res[0];
+        right = fctx.res[1];
+    } else {
+        const size_t mid = lo + ((hi - lo) >> 1);
+        status st = alg_product_tree(we, dst, P, fhat, rels, idx, lo, mid, left, tu);
+        if (!st.ok()) return st;
+        st = alg_product_tree(we, dst, P, fhat, rels, idx, mid, hi, right, tu);
+        if (!st.ok()) return st;
+    }
 
     frame_scope wsc(we.stack);
     size_t ml = 1, mr = 1;
@@ -341,10 +924,10 @@ status alg_product_tree(const exec &we, frame &dst, const gnfs_poly &P, const zi
         if (left.c[i].n > ml) ml = left.c[i].n;
         if (right.c[i].n > mr) mr = right.c[i].n;
     }
-    const size_t tmp_bytes = (ml + mr + 32u) * sizeof(core::limb) * size_t(P.deg) * 2u + 4096u;
+    const size_t tmp_bytes = (ml + mr + 64u) * sizeof(core::limb) * size_t(P.deg) * 2u + 4096u;
     frame tmp_out = we.stack.sub(tmp_bytes);
     zpoly prod{};
-    st = zpoly_mul_mod_fhat(we, tmp_out, left, right, fhat, P.deg, nullptr, 0, prod, tu);
+    const status st = zpoly_mul_mod_fhat(we, tmp_out, left, right, fhat, P.deg, nullptr, prod, tu);
     if (!st.ok()) return st;
     dst.rewind(m_dst);
     for (uint32_t i = 0; i < P.deg; ++i) out.c[i] = zint_alloc_copy(dst, prod.c[i].w, prod.c[i].n, prod.c[i].neg);
@@ -797,7 +1380,7 @@ status gnfs_sqrt_extract(const exec &e, const core::limb *N, size_t nm, const gn
     }
     zpoly fhat_prime_sq{};
     {
-        const status st = zpoly_mul_mod_fhat(we, out_f, fhat_prime, fhat_prime, fhat_z, deg, nullptr, 0, fhat_prime_sq, tu);
+        const status st = zpoly_mul_mod_fhat(we, out_f, fhat_prime, fhat_prime, fhat_z, deg, nullptr, fhat_prime_sq, tu);
         if (!st.ok()) return st;
     }
 
@@ -896,13 +1479,25 @@ status gnfs_sqrt_extract(const exec &e, const core::limb *N, size_t nm, const gn
         // --------------------------------------------------------------------
         // Step 2: Algebraic Product Tree A(x) = fhat'(x)^2 * prod (c_d*a - b*x) * prod p mod fhat(x)
         // --------------------------------------------------------------------
+        const frame::mark m_alg = out_f.save();
         zpoly raw_alg{};
         st = alg_product_tree(we, out_f, P, fhat_z, rels, dep_idx, 0, n_dep, raw_alg, tu);
         if (!st.ok()) return st;
 
         zpoly A{};
-        st = zpoly_mul_mod_fhat(we, out_f, raw_alg, fhat_prime_sq, fhat_z, deg, nullptr, 0, A, tu);
-        if (!st.ok()) return st;
+        {
+            frame_scope wsc(work_f);
+            size_t max_r = 1;
+            for (uint32_t i = 0; i < deg; ++i)
+                if (raw_alg.c[i].n > max_r) max_r = raw_alg.c[i].n;
+            const size_t a_tmp_bytes = (max_r + 128u) * sizeof(core::limb) * size_t(deg) * 2u + 4096u;
+            frame a_tmp = work_f.sub(a_tmp_bytes);
+            zpoly A_tmp{};
+            st = zpoly_mul_mod_fhat(we, a_tmp, raw_alg, fhat_prime_sq, fhat_z, deg, nullptr, A_tmp, tu);
+            if (!st.ok()) return st;
+            out_f.rewind(m_alg);
+            for (uint32_t i = 0; i < deg; ++i) A.c[i] = zint_alloc_copy(out_f, A_tmp.c[i].w, A_tmp.c[i].n, A_tmp.c[i].neg);
+        }
 
         const size_t beta_bits = estimate_beta_coeff_bits(P, A);
         if (stats) stats->alg_bits = uint32_t(beta_bits);
@@ -939,89 +1534,222 @@ status gnfs_sqrt_extract(const exec &e, const core::limb *N, size_t nm, const gn
         }
 
         // --------------------------------------------------------------------
-        // Step 4: p-adic Newton-Hensel lift: y_{k+1} = y_k + (y_k * (1 - A * y_k^2)) / 2 mod p^(2^(k+1))
-        // `out_f` holds `M_cur, y_cur`; each step uses `work_f` split into `step_out` + `step_work` and rewinds 100%!
+        // Step 4: Truncated-precision p-adic Newton lift + Karp-Markstein direct square root
+        //   - Truncated exponent chain E[0]=1 .. E[L]=ceil(target_bits / log2(p)) avoids 1.0..2.0x precision overshoot!
+        //   - Top-down remainder tower A_mod[L] -> A_mod[0] computes A mod M[k] in O(1) total reductions (not L!).
+        //   - Half-precision Newton steps k = 0..L-2 lift y_k -> y_{k+1} using exact Barrett div & half-size D_hi.
+        //   - Karp-Markstein final step L-1 -> L computes beta directly with ZERO full-size M[L] poly multiplies!
         // --------------------------------------------------------------------
-        core::limb p_w = p_inert;
-        uint32_t lift_steps = 0;
+        constexpr uint32_t kMaxLift = 32u;
         const size_t target_bits = beta_bits + 4u;
-        const frame::mark m_lift_base = out_f.save();
-        zint M_cur = zint_alloc_copy(out_f, &p_w, 1, false);
+        const double p_bits = std::log2(double(p_inert)) - 1e-9;
+        size_t E_target = size_t(std::ceil(double(target_bits) / p_bits)) + 1u;
+        if (E_target < 1u) E_target = 1u;
+
+        // Build backwards chain E[k-1] = ceil(E[k] / 2) so 2*E[k-1] - E[k] in {0, 1}
+        size_t rev_E[kMaxLift]{};
+        uint32_t L = 0;
+        rev_E[0] = E_target;
+        while (rev_E[L] > 1u && L + 1u < kMaxLift) {
+            rev_E[L + 1u] = (rev_E[L] + 1u) >> 1;
+            ++L;
+        }
+        size_t E_chain[kMaxLift]{};
+        for (uint32_t k = 0; k <= L; ++k) E_chain[k] = rev_E[L - k];
+        if (stats) stats->lift_steps = L;
+
+        // Build modulus tower M[0..L] and Barrett reciprocals Bctx[0..L] in `out_f`
+        zint M_tower[kMaxLift]{};
+        barrett_ctx Bctx[kMaxLift]{};
+        core::limb p_w = p_inert;
+        M_tower[0] = zint_alloc_copy(out_f, &p_w, 1, false);
+        st = barrett_init(we, out_f, M_tower[0].w, M_tower[0].n, Bctx[0], tu);
+        if (!st.ok()) return st;
+        for (uint32_t k = 0; k < L; ++k) {
+            const bool odd_step = (E_chain[k + 1u] != 2u * E_chain[k]);
+            if (!odd_step) {
+                st = zint_sqr(we, out_f, M_tower[k], M_tower[k + 1u], tu);
+                if (!st.ok()) return st;
+            } else {
+                frame_scope wsc(work_f);
+                zint sq{};
+                st = zint_sqr(we, work_f, M_tower[k], sq, tu);
+                if (!st.ok()) return st;
+                M_tower[k + 1u] = zint_divexact_u64(out_f, sq, p_inert);
+            }
+            st = barrett_init(we, out_f, M_tower[k + 1u].w, M_tower[k + 1u].n, Bctx[k + 1u], tu);
+            if (!st.ok()) return st;
+        }
+
+        // Top-down remainder tower A_mod[L] -> A_mod[0] in `out_f`
+        zpoly A_mod[kMaxLift]{};
+        for (uint32_t i = 0; i < deg; ++i) {
+            st = zint_mod_barrett(we, out_f, A.c[i], Bctx[L], A_mod[L].c[i], tu);
+            if (!st.ok()) return st;
+        }
+        for (uint32_t k = L; k-- > 0;) {
+            for (uint32_t i = 0; i < deg; ++i) {
+                st = zint_mod_barrett(we, out_f, A_mod[k + 1u].c[i], Bctx[k], A_mod[k].c[i], tu);
+                if (!st.ok()) return st;
+            }
+        }
+
+        const frame::mark m_y_base = out_f.save();
         zpoly y_cur{};
         for (uint32_t i = 0; i < deg; ++i) {
             const uint64_t v = F.M.from(y0_fpd.a[i]);
             if (v) y_cur.c[i] = zint_alloc_copy(out_f, &v, 1, false);
         }
 
-        while (zint_bitlen(M_cur) < target_bits) {
-            ++lift_steps;
+        // Half-precision Newton steps k = 0 .. L - 2 (lifting y_cur from mod M[k] to mod M[k+1])
+        core::limb one_w = 1;
+        const zint one_z{&one_w, 1, false};
+        for (uint32_t k = 0; k + 1u < L; ++k) {
             frame_scope wsc(work_f);
-            // Carve `step_out` from work_f for intermediate polynomials (disjoint from remaining `work_f`!)
-            const size_t mn_est = M_cur.n * 2u + 4u;
-            const size_t step_out_bytes = mn_est * sizeof(core::limb) * size_t(deg) * 10u + 8192u;
+            const zint &M_lo = M_tower[k];
+            const zint &M_hi = M_tower[k + 1u];
+            const bool odd_step = (E_chain[k + 1u] != 2u * E_chain[k]);
+
+            const size_t step_out_need = (8u * size_t(deg) + 8u) * (M_hi.n + 4u) * sizeof(core::limb) + 16384u;
+            const size_t step_out_cap = (work_f.room() * 2u / 5u) & ~size_t(63u);
+            const size_t step_out_bytes = step_out_need < step_out_cap ? step_out_need : step_out_cap;
             frame step_out = work_f.sub(step_out_bytes);
 
-            zint M_next{};
-            st = zint_mul(we, step_out, M_cur, M_cur, M_next, tu);
-            if (!st.ok()) return st;
-
-            zpoly A_mod{};
-            for (uint32_t i = 0; i < deg; ++i) {
-                st = zint_mod_pos(we, step_out, A.c[i], M_next.w, M_next.n, A_mod.c[i], tu);
-                if (!st.ok()) return st;
-            }
             zpoly Y2{};
-            st = zpoly_mul_mod_fhat(we, step_out, y_cur, y_cur, fhat_z, deg, M_next.w, M_next.n, Y2, tu);
+            st = zpoly_mul_mod_fhat(we, step_out, y_cur, y_cur, fhat_z, deg, &Bctx[k + 1u], Y2, tu);
             if (!st.ok()) return st;
 
             zpoly T{};
-            st = zpoly_mul_mod_fhat(we, step_out, A_mod, Y2, fhat_z, deg, M_next.w, M_next.n, T, tu);
+            st = zpoly_mul_mod_fhat(we, step_out, A_mod[k + 1u], Y2, fhat_z, deg, &Bctx[k + 1u], T, tu);
             if (!st.ok()) return st;
 
-            zpoly E{};
-            core::limb one_w = 1;
-            const zint one_z{&one_w, 1, false};
-            const zint diff0 = zint_sub(step_out, one_z, T.c[0]);
-            st = zint_mod_pos(we, step_out, diff0, M_next.w, M_next.n, E.c[0], tu);
-            if (!st.ok()) return st;
-            for (uint32_t i = 1; i < deg; ++i) {
-                if (!T.c[i].is_zero()) E.c[i] = zint_sub(step_out, M_next, T.c[i]);
+            // E = (1 - T) mod M_hi (exact multiple of M_lo), then E_hi = E / M_lo in [0, M_gap)
+            zpoly E_hi{};
+            for (uint32_t i = 0; i < deg; ++i) {
+                zint ei{};
+                if (i == 0u) {
+                    if (T.c[0].n == 1u && T.c[0].w[0] == 1u) {
+                        ei = {};
+                    } else if (T.c[0].is_zero()) {
+                        ei = one_z;
+                    } else {
+                        const zint mp1 = zint_add(step_out, M_hi, one_z);
+                        ei = zint_sub(step_out, mp1, T.c[0]);
+                    }
+                } else if (!T.c[i].is_zero()) {
+                    ei = zint_sub(step_out, M_hi, T.c[i]);
+                }
+                if (!ei.is_zero()) {
+                    st = zint_divexact_barrett(we, step_out, ei, Bctx[k], E_hi.c[i], tu);
+                    if (!st.ok()) return st;
+                }
             }
 
-            zpoly D{};
-            st = zpoly_mul_mod_fhat(we, step_out, y_cur, E, fhat_z, deg, M_next.w, M_next.n, D, tu);
+            // Half-precision D_hi = y_cur * E_hi mod (fhat, M_lo)
+            zpoly D_hi{};
+            st = zpoly_mul_mod_fhat(we, step_out, y_cur, E_hi, fhat_z, deg, &Bctx[k], D_hi, tu);
             if (!st.ok()) return st;
+
+            zint M_gap = M_lo;
+            if (odd_step) M_gap = zint_divexact_u64(step_out, M_lo, p_inert);
 
             zpoly y_tmp{};
             for (uint32_t i = 0; i < deg; ++i) {
-                const zint dh = zint_halve_mod_odd(step_out, D.c[i], M_next.w, M_next.n);
-                const zint sum = zint_add(step_out, y_cur.c[i], dh);
-                st = zint_mod_pos(we, step_out, sum, M_next.w, M_next.n, y_tmp.c[i], tu);
-                if (!st.ok()) return st;
+                zint h = zint_halve_mod_odd(step_out, D_hi.c[i], M_lo.w, M_lo.n);
+                if (odd_step && !h.is_zero()) {
+                    zint hr{};
+                    st = zint_mod_pos(we, step_out, h, M_gap.w, M_gap.n, hr, tu);
+                    if (!st.ok()) return st;
+                    h = hr;
+                }
+                if (h.is_zero()) {
+                    y_tmp.c[i] = y_cur.c[i];
+                } else {
+                    zint mh{};
+                    st = zint_mul(we, step_out, M_lo, h, mh, tu);
+                    if (!st.ok()) return st;
+                    y_tmp.c[i] = zint_add(step_out, y_cur.c[i], mh);
+                }
             }
 
-            // Compactly overwrite (M_cur, y_cur) back at `m_lift_base` in `out_f` (constant peak memory!)
-            out_f.rewind(m_lift_base);
-            M_cur = zint_alloc_copy(out_f, M_next.w, M_next.n, false);
+            // Overwrite y_cur compactly at m_y_base in out_f
+            out_f.rewind(m_y_base);
             for (uint32_t i = 0; i < deg; ++i) {
                 y_cur.c[i] = zint_alloc_copy(out_f, y_tmp.c[i].w, y_tmp.c[i].n, false);
             }
         }
-        if (stats) stats->lift_steps = lift_steps;
 
-        // Compute beta = (A * y_cur) mod (fhat, M_cur) and center-lift into (-M_cur/2, M_cur/2]
+        // Final step: Karp-Markstein direct square root beta mod (fhat, M[L])
+        const zint &M_cur = M_tower[L];
         zpoly beta{};
-        {
-            frame_scope wsc(work_f);
-            const size_t am_bytes = M_cur.n * sizeof(core::limb) * size_t(deg) * 2u + 4096u;
-            frame am_f = work_f.sub(am_bytes);
-            zpoly A_mod{};
-            for (uint32_t i = 0; i < deg; ++i) {
-                st = zint_mod_pos(we, am_f, A.c[i], M_cur.w, M_cur.n, A_mod.c[i], tu);
-                if (!st.ok()) return st;
-            }
-            st = zpoly_mul_mod_fhat(we, out_f, A_mod, y_cur, fhat_z, deg, M_cur.w, M_cur.n, beta, tu);
+        if (L == 0u) {
+            st = zpoly_mul_mod_fhat(we, out_f, A_mod[0], y_cur, fhat_z, deg, &Bctx[0], beta, tu);
             if (!st.ok()) return st;
+        } else {
+            frame_scope wsc(work_f);
+            const zint &M_lo = M_tower[L - 1u];
+            const zint &M_hi = M_tower[L];
+            const bool odd_step = (E_chain[L] != 2u * E_chain[L - 1u]);
+
+            const size_t step_out_need = (7u * size_t(deg) + 8u) * (M_hi.n + 4u) * sizeof(core::limb) + 16384u;
+            const size_t step_out_cap = (work_f.room() * 2u / 5u) & ~size_t(63u);
+            const size_t step_out_bytes = step_out_need < step_out_cap ? step_out_need : step_out_cap;
+            frame step_out = work_f.sub(step_out_bytes);
+
+            // 1. Half-size beta0 = A_mod[L-1] * y_{L-1} mod (fhat, M_lo)
+            zpoly beta0{};
+            st = zpoly_mul_mod_fhat(we, step_out, A_mod[L - 1u], y_cur, fhat_z, deg, &Bctx[L - 1u], beta0, tu);
+            if (!st.ok()) return st;
+
+            // 2. Half-size-input squaring B0_sq = beta0^2 mod (fhat, M_hi)
+            zpoly B0_sq{};
+            st = zpoly_mul_mod_fhat(we, step_out, beta0, beta0, fhat_z, deg, &Bctx[L], B0_sq, tu);
+            if (!st.ok()) return st;
+
+            // 3. R = (A_mod[L] - B0_sq) mod M_hi (exact multiple of M_lo), R_hi = R / M_lo in [0, M_gap)
+            zpoly R_hi{};
+            for (uint32_t i = 0; i < deg; ++i) {
+                zint ri{};
+                const int cmp = zint_cmp_abs(A_mod[L].c[i], B0_sq.c[i]);
+                if (cmp > 0) {
+                    ri = zint_sub(step_out, A_mod[L].c[i], B0_sq.c[i]);
+                } else if (cmp < 0) {
+                    const zint dpos = zint_sub(step_out, B0_sq.c[i], A_mod[L].c[i]);
+                    ri = zint_sub(step_out, M_hi, dpos);
+                }
+                if (!ri.is_zero()) {
+                    st = zint_divexact_barrett(we, step_out, ri, Bctx[L - 1u], R_hi.c[i], tu);
+                    if (!st.ok()) return st;
+                }
+            }
+
+            // 4. Half-size C = y_{L-1} * R_hi mod (fhat, M_lo), H = C / 2 mod M_gap
+            zpoly C{};
+            st = zpoly_mul_mod_fhat(we, step_out, y_cur, R_hi, fhat_z, deg, &Bctx[L - 1u], C, tu);
+            if (!st.ok()) return st;
+
+            zint M_gap = M_lo;
+            if (odd_step) M_gap = zint_divexact_u64(step_out, M_lo, p_inert);
+
+            // 5. beta = beta0 + M_lo * H in [0, M_hi) — copy directly into out_f (reclaiming y_cur!)
+            out_f.rewind(m_y_base);
+            for (uint32_t i = 0; i < deg; ++i) {
+                zint h = zint_halve_mod_odd(step_out, C.c[i], M_lo.w, M_lo.n);
+                if (odd_step && !h.is_zero()) {
+                    zint hr{};
+                    st = zint_mod_pos(we, step_out, h, M_gap.w, M_gap.n, hr, tu);
+                    if (!st.ok()) return st;
+                    h = hr;
+                }
+                if (h.is_zero()) {
+                    beta.c[i] = zint_alloc_copy(out_f, beta0.c[i].w, beta0.c[i].n, false);
+                } else {
+                    zint mh{};
+                    st = zint_mul(we, step_out, M_lo, h, mh, tu);
+                    if (!st.ok()) return st;
+                    beta.c[i] = zint_add(out_f, beta0.c[i], mh);
+                }
+            }
         }
 
         // Center-lift each beta.c[i]: if 2 * beta.c[i] > M_cur, beta.c[i] = -(M_cur - beta.c[i])
