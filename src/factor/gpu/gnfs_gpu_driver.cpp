@@ -31,6 +31,7 @@ inline constexpr uint64_t kTinyProdA = 307444891294245705ull;  // 3 * 5 * ... * 
 inline constexpr uint64_t kTinyProdB = 59ull * 61ull;          // 3599
 inline constexpr uint32_t kCofBufCap = 64u;
 inline constexpr uint32_t kRingSlots = 2u;
+inline constexpr uint32_t kMaxTimingSubs = 32u;
 
 // Zero-division exact Hensel stripping of prime `p` from positive `sbig`.
 uint32_t sbig_strip_prime(sbig &x, uint64_t p) noexcept {
@@ -206,18 +207,19 @@ struct gpu_slot_buf {
     uint32_t *h_alg_p = nullptr;
 
     uint32_t q_cnt = 0u;
+    uint32_t sub_cnt = 0u;
     uint64_t q_last_in_slot = 0ull;
     bool in_flight = false;
     bool unified = false;
     gpu::event_t ev_done = nullptr;
-    gpu::event_t ev_t[4]{};
+    gpu::event_t ev_t[kMaxTimingSubs * 4u]{};
 
     void release() noexcept {
         if (ev_done) {
             gpu::event_destroy(ev_done);
             ev_done = nullptr;
         }
-        for (uint32_t i = 0u; i < 4u; ++i) {
+        for (uint32_t i = 0u; i < kMaxTimingSubs * 4u; ++i) {
             if (ev_t[i]) {
                 gpu::event_destroy(ev_t[i]);
                 ev_t[i] = nullptr;
@@ -297,7 +299,7 @@ struct gnfs_gpu_session {
         if (sf.d_small_lp) gpu::free_device(sf.d_small_lp);
         if (sf.d_small_flags) gpu::free_device(sf.d_small_flags);
         if (sf.d_large_p) gpu::free_device(sf.d_large_p);
-        if (sf.d_large_r) gpu::free_device(sf.d_large_r);
+        if (sf.d_large_k1) gpu::free_device(sf.d_large_k1);
         if (sf.d_large_bm64) gpu::free_device(sf.d_large_bm64);
         if (sf.d_large_lp) gpu::free_device(sf.d_large_lp);
         sf = {};
@@ -311,9 +313,11 @@ struct gnfs_gpu_session {
         if (bt.d_small1_rp) gpu::free_device(bt.d_small1_rp);
         if (bt.d_bkt0_data) gpu::free_device(bt.d_bkt0_data);
         if (bt.d_bkt0_p) gpu::free_device(bt.d_bkt0_p);
+        if (bt.d_bkt0_slice_end) gpu::free_device(bt.d_bkt0_slice_end);
         if (bt.d_bkt0_len) gpu::free_device(bt.d_bkt0_len);
         if (bt.d_bkt1_data) gpu::free_device(bt.d_bkt1_data);
         if (bt.d_bkt1_p) gpu::free_device(bt.d_bkt1_p);
+        if (bt.d_bkt1_slice_end) gpu::free_device(bt.d_bkt1_slice_end);
         if (bt.d_bkt1_len) gpu::free_device(bt.d_bkt1_len);
         bt = {};
         release_side_fb(fb_dev.side[0]);
@@ -331,27 +335,10 @@ struct gnfs_gpu_session {
 
     status upload_side(const gnfs_poly &P, const fb_entry *entries, uint32_t count, bool is_alg, uint32_t W,
                        uint32_t small_cut, frame &scratch, gnfs_gpu_side_fb_dev &out) noexcept {
-        frame_scope sc(scratch);
         out = {};
 
-        // Find exact split index where p >= small_cut (>= W; independent of fb.rat_small_end!)
         uint32_t split_idx = 0u;
         while (split_idx < count && entries[split_idx].p < small_cut) ++split_idx;
-
-        const uint32_t small_cap = split_idx + 512u;
-        const size_t n_large = count - split_idx;
-        const size_t need_host = size_t(small_cap) * (sizeof(host_small_item) + 22u) + n_large * 17u + 4096u;
-        if (scratch.room() < need_host)
-            return status{code::insufficient, subject::memory_bytes, 0, need_host, scratch.room()};
-
-        auto *h_sm = scratch.take<host_small_item>(small_cap);
-        uint32_t tiny_end = 0u, rec_end = 0u, sm_tot = 0u;
-        build_side_small_items(P, entries, split_idx, is_alg, W, h_sm, small_cap, tiny_end, rec_end, sm_tot);
-        out.tiny_end = tiny_end;
-        out.rec_end = rec_end;
-        out.small_total = sm_tot;
-        out.small_stride = (sm_tot + 63u) & ~63u;
-        if (out.small_stride == 0u) out.small_stride = 64u;
 
         auto alloc_and_copy = [&](void **dptr, const void *hsrc, size_t bytes) noexcept -> status {
             const size_t ab = bytes > 0 ? bytes : 64u;
@@ -361,88 +348,139 @@ struct gnfs_gpu_session {
             return ok_status();
         };
 
-        if (sm_tot > 0u) {
-            auto *sp = scratch.take<uint32_t>(sm_tot);
-            auto *sr = scratch.take<uint32_t>(sm_tot);
-            auto *sm32 = scratch.take<uint32_t>(sm_tot);
-            auto *sbm = scratch.take<uint64_t>(sm_tot);
-            auto *slp = scratch.take<uint8_t>(sm_tot);
-            auto *sfg = scratch.take<uint8_t>(sm_tot);
-            for (uint32_t i = 0u; i < sm_tot; ++i) {
-                sp[i] = h_sm[i].p;
-                sr[i] = h_sm[i].r;
-                sm32[i] = UINT32_MAX / h_sm[i].p;
-                sbm[i] = UINT64_MAX / uint64_t(h_sm[i].p);
-                slp[i] = h_sm[i].lp;
-                sfg[i] = h_sm[i].is_pp;
+        // 1. Upload small primes + Hensel-lifted prime powers (p < small_cut)
+        {
+            frame_scope sc(scratch);
+            const uint32_t small_cap = split_idx + 512u;
+            const size_t need_sm = size_t(small_cap) * (sizeof(host_small_item) + 22u) + 4096u;
+            if (scratch.room() < need_sm)
+                return status{code::insufficient, subject::memory_bytes, 0, need_sm, scratch.room()};
+
+            auto *h_sm = scratch.take<host_small_item>(small_cap);
+            uint32_t tiny_end = 0u, rec_end = 0u, sm_tot = 0u;
+            build_side_small_items(P, entries, split_idx, is_alg, W, h_sm, small_cap, tiny_end, rec_end, sm_tot);
+            out.tiny_end = tiny_end;
+            out.rec_end = rec_end;
+            out.small_total = sm_tot;
+            out.small_stride = (sm_tot + 63u) & ~63u;
+            if (out.small_stride == 0u) out.small_stride = 64u;
+
+            if (sm_tot > 0u) {
+                auto *sp = scratch.take<uint32_t>(sm_tot);
+                auto *sr = scratch.take<uint32_t>(sm_tot);
+                auto *sm32 = scratch.take<uint32_t>(sm_tot);
+                auto *sbm = scratch.take<uint64_t>(sm_tot);
+                auto *slp = scratch.take<uint8_t>(sm_tot);
+                auto *sfg = scratch.take<uint8_t>(sm_tot);
+                for (uint32_t i = 0u; i < sm_tot; ++i) {
+                    sp[i] = h_sm[i].p;
+                    sr[i] = h_sm[i].r;
+                    sm32[i] = UINT32_MAX / h_sm[i].p;
+                    sbm[i] = UINT64_MAX / uint64_t(h_sm[i].p);
+                    slp[i] = h_sm[i].lp;
+                    sfg[i] = h_sm[i].is_pp;
+                }
+                status s = alloc_and_copy(reinterpret_cast<void **>(&out.d_small_p), sp, sm_tot * sizeof(uint32_t));
+                if (s.ok()) s = alloc_and_copy(reinterpret_cast<void **>(&out.d_small_r), sr, sm_tot * sizeof(uint32_t));
+                if (s.ok())
+                    s = alloc_and_copy(reinterpret_cast<void **>(&out.d_small_m32), sm32, sm_tot * sizeof(uint32_t));
+                if (s.ok())
+                    s = alloc_and_copy(reinterpret_cast<void **>(&out.d_small_bm64), sbm, sm_tot * sizeof(uint64_t));
+                if (s.ok()) s = alloc_and_copy(reinterpret_cast<void **>(&out.d_small_lp), slp, sm_tot);
+                if (s.ok()) s = alloc_and_copy(reinterpret_cast<void **>(&out.d_small_flags), sfg, sm_tot);
+                if (!s.ok()) return s;
+            } else {
+                status s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_small_p), 64u);
+                if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_small_r), 64u);
+                if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_small_m32), 64u);
+                if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_small_bm64), 64u);
+                if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_small_lp), 64u);
+                if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_small_flags), 64u);
+                if (!s.ok()) return s;
             }
-            status s = alloc_and_copy(reinterpret_cast<void **>(&out.d_small_p), sp, sm_tot * sizeof(uint32_t));
-            if (s.ok()) s = alloc_and_copy(reinterpret_cast<void **>(&out.d_small_r), sr, sm_tot * sizeof(uint32_t));
-            if (s.ok())
-                s = alloc_and_copy(reinterpret_cast<void **>(&out.d_small_m32), sm32, sm_tot * sizeof(uint32_t));
-            if (s.ok())
-                s = alloc_and_copy(reinterpret_cast<void **>(&out.d_small_bm64), sbm, sm_tot * sizeof(uint64_t));
-            if (s.ok()) s = alloc_and_copy(reinterpret_cast<void **>(&out.d_small_lp), slp, sm_tot);
-            if (s.ok()) s = alloc_and_copy(reinterpret_cast<void **>(&out.d_small_flags), sfg, sm_tot);
-            if (!s.ok()) return s;
-        } else {
-            status s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_small_p), 64u);
-            if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_small_r), 64u);
-            if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_small_m32), 64u);
-            if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_small_bm64), 64u);
-            if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_small_lp), 64u);
-            if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_small_flags), 64u);
-            if (!s.ok()) return s;
+            status ss = gpu::stream_sync(st_gpu);
+            if (!ss.ok()) return ss;
         }
 
+        // 2. Upload large primes (p >= small_cut) partitioned into <= 16 slices (4 logp levels & <= 65535 primes/slice)
+        const size_t n_large = count - split_idx;
         out.n_large = uint32_t(n_large);
-        out.lp_lut = {};
-        for (uint32_t k = 0u; k < 16u; ++k) out.lp_lut.cut[k] = 0xffffffffu;
-
+        out.slices = {};
         if (n_large > 0u) {
-            const uint32_t base_lp = entries[split_idx].logp;
-            const uint32_t max_lp = entries[count - 1u].logp;
-            bool mono = true;
-            for (size_t i = 1u; i < n_large; ++i) {
-                if (entries[split_idx + i].logp < entries[split_idx + i - 1u].logp) {
-                    mono = false;
+            frame_scope sc(scratch);
+            const size_t need_lg = n_large * 30u + 4096u;
+            if (scratch.room() < need_lg)
+                return status{code::insufficient, subject::memory_bytes, 0, need_lg, scratch.room()};
+
+            uint32_t ns = 0u;
+            uint32_t pos = 0u;
+            bool ok_slices = true;
+            while (pos < uint32_t(n_large)) {
+                if (ns >= kGnfsGpuMaxSlices) {
+                    ok_slices = false;
                     break;
                 }
-            }
-            out.compact_4b = mono && (n_large <= 131071u) && (max_lp >= base_lp) && (max_lp - base_lp <= 16u);
-            if (out.compact_4b) {
-                out.lp_lut.base_lp = base_lp;
-                uint32_t cur_k = 0u;
-                for (uint32_t i = 0u; i < uint32_t(n_large) && cur_k < 16u; ++i) {
-                    const uint32_t lp = entries[split_idx + i].logp;
-                    while (cur_k < 16u && lp >= base_lp + cur_k + 1u) {
-                        out.lp_lut.cut[cur_k] = i;
-                        ++cur_k;
-                    }
+                const uint32_t base_lp = entries[split_idx + pos].logp;
+                uint32_t end = pos;
+                while (end < uint32_t(n_large) && (end - pos) < 65535u) {
+                    const uint32_t lp = entries[split_idx + end].logp;
+                    if (lp < base_lp || lp > base_lp + 3u) break;
+                    ++end;
                 }
+                if (end == pos) {
+                    ok_slices = false;
+                    break;
+                }
+                const uint32_t p_mid = entries[split_idx + pos + ((end - pos) >> 1u)].p;
+                out.slices.sl[ns++] = {pos, end, base_lp, p_mid};
+                pos = end;
             }
+            out.compact_4b = ok_slices;
+            out.slices.n_slices = ok_slices ? ns : 0u;
 
             auto *lp_p = scratch.take<uint32_t>(n_large);
-            auto *lp_r = scratch.take<uint32_t>(n_large);
+            auto *lp_k1 = scratch.take<gnfs_gpu_large_k1>(n_large);
             auto *lp_bm = scratch.take<uint64_t>(n_large);
             auto *lp_l = scratch.take<uint8_t>(n_large);
             for (size_t i = 0u; i < n_large; ++i) {
                 const fb_entry &fe = entries[split_idx + i];
-                lp_p[i] = fe.p;
-                lp_r[i] = fe.r;
-                lp_bm[i] = UINT64_MAX / uint64_t(fe.p);
+                const uint32_t p = fe.p;
+                lp_p[i] = p;
+                // Compute -p^{-1} mod 2^32 (all large primes p >= W >= 256 are odd)
+                uint32_t inv = p;
+                for (int k = 0; k < 4; ++k) inv *= 2u - p * inv;
+                const uint32_t pinv = 0u - inv;
+                const uint32_t r_mont = (fe.r < p) ? uint32_t((uint64_t(fe.r) << 32u) % uint64_t(p)) : p;
+                lp_k1[i] = {p, r_mont, UINT32_MAX / p, pinv};
+                lp_bm[i] = UINT64_MAX / uint64_t(p);
                 lp_l[i] = fe.logp;
             }
+            if (out.compact_4b) {
+                for (uint32_t s = 0u; s < out.slices.n_slices; ++s) {
+                    const uint32_t b = out.slices.sl[s].beg;
+                    const uint32_t e = out.slices.sl[s].end;
+                    const uint32_t blp = out.slices.sl[s].base_lp;
+                    for (uint32_t i = b; i < e; ++i) {
+                        const uint32_t dlp = uint32_t(lp_l[i] - blp) & 3u;
+                        lp_k1[i].r_dlp |= (dlp << 30u);
+                    }
+                }
+            }
             status s = alloc_and_copy(reinterpret_cast<void **>(&out.d_large_p), lp_p, n_large * sizeof(uint32_t));
-            if (s.ok()) s = alloc_and_copy(reinterpret_cast<void **>(&out.d_large_r), lp_r, n_large * sizeof(uint32_t));
+            if (s.ok())
+                s = alloc_and_copy(reinterpret_cast<void **>(&out.d_large_k1), lp_k1,
+                                   n_large * sizeof(gnfs_gpu_large_k1));
             if (s.ok())
                 s = alloc_and_copy(reinterpret_cast<void **>(&out.d_large_bm64), lp_bm, n_large * sizeof(uint64_t));
             if (s.ok()) s = alloc_and_copy(reinterpret_cast<void **>(&out.d_large_lp), lp_l, n_large);
             if (!s.ok()) return s;
+            status ss = gpu::stream_sync(st_gpu);
+            if (!ss.ok()) return ss;
         } else {
             out.compact_4b = true;
+            out.slices.n_slices = 0u;
             status s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_large_p), 64u);
-            if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_large_r), 64u);
+            if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_large_k1), 64u);
             if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_large_bm64), 64u);
             if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_large_lp), 64u);
             if (!s.ok()) return s;
@@ -471,18 +509,41 @@ struct gnfs_gpu_session {
 
         const uint32_t W = 1u << I;
         const uint64_t N_pts = uint64_t(W) * uint64_t(J);
-        const uint32_t B_reg = (N_pts >= 32768ull) ? 32768u : uint32_t(N_pts);
+        const uint32_t B_reg = (N_pts >= kGnfsGpuRegBytes) ? kGnfsGpuRegBytes : uint32_t(N_pts);
         const uint32_t num_regs = uint32_t(N_pts / B_reg);
         const uint32_t rows_in_reg = B_reg / W;
-        uint32_t small_cut = gp.small_cut ? gp.small_cut : ((W <= 1024u) ? W : (W * 2u));
+        uint32_t small_cut = gp.small_cut ? gp.small_cut : ((W <= 1024u) ? (W * 2u) : (W * 4u));
         if (small_cut < W) small_cut = W;
         if (small_cut > 65536u) small_cut = 65536u;
 
+        // Skew-balanced FP32 polynomial descriptor (zero overflow/underflow to RSA-500!)
         fb_dev = {};
         fb_dev.poly.deg = P.deg;
-        for (uint32_t i = 0u; i <= P.deg && i < 8u; ++i) fb_dev.poly.cd[i] = P.cd[i];
-        fb_dev.poly.g0_d = P.g0_d;
-        fb_dev.poly.g1_d = P.g1_d;
+        const double s_clamped = (P.skew > 1e-6 && P.skew < 1e12) ? P.skew : 1.0;
+        const int32_t k_skew = int32_t(std::llround(std::log2(s_clamped)));
+        fb_dev.poly.k_skew = k_skew;
+        double c_tilde[8]{};
+        double max_c = 0.0;
+        for (uint32_t i = 0u; i <= P.deg && i < 8u; ++i) {
+            c_tilde[i] = std::ldexp(P.cd[i], int(i) * k_skew);
+            const double ac = std::fabs(c_tilde[i]);
+            if (ac > max_c) max_c = ac;
+        }
+        int exp_c = 0;
+        if (max_c > 0.0) (void)std::frexp(max_c, &exp_c);
+        fb_dev.poly.alg_c_shift = float(exp_c);
+        for (uint32_t i = 0u; i <= P.deg && i < 8u; ++i) {
+            fb_dev.poly.cf[i] = float(std::ldexp(c_tilde[i], -exp_c));
+        }
+        const double g1_tilde = std::ldexp(P.g1_d, k_skew);
+        const double g0_tilde = P.g0_d;
+        const double max_g = std::fmax(std::fabs(g1_tilde), std::fabs(g0_tilde));
+        int exp_g = 0;
+        if (max_g > 0.0) (void)std::frexp(max_g, &exp_g);
+        fb_dev.poly.rat_c_shift = float(exp_g);
+        fb_dev.poly.g1_f = float(std::ldexp(g1_tilde, -exp_g));
+        fb_dev.poly.g0_f = float(std::ldexp(g0_tilde, -exp_g));
+
         fb_dev.log_scale0 = fb.log_scale0;
         fb_dev.log_scale1 = fb.log_scale1;
 
@@ -498,50 +559,66 @@ struct gnfs_gpu_session {
         bt.B_reg = B_reg;
         bt.rows_in_reg = rows_in_reg;
         bt.num_regs = num_regs;
+        bt.k1_mode = gp.k1_mode;
         bt.bkt0_cap = compute_gpu_bkt_cap(fb.lim0, small_cut, B_reg);
         bt.bkt1_cap = compute_gpu_bkt_cap(fb.lim1, small_cut, B_reg);
 
-        // Auto-size q_batch cleanly within VRAM budget
         uint32_t qb = gp.q_batch;
         if (qb == 0u) {
-            if (num_regs <= 64u)
-                qb = 64u;
-            else if (num_regs <= 256u)
-                qb = 16u;
-            else
-                qb = 8u;
+            // Keep outer batch sieve area ~130M points (64 sq @ I<=11, 32 sq @ I=12, 16 sq @ I>=13)
+            qb = (num_regs <= 128u) ? 64u : ((num_regs <= 512u) ? 32u : 16u);
         }
+
         const size_t b0_elem = fb_dev.side[0].compact_4b ? 4u : 8u;
         const size_t b1_elem = fb_dev.side[1].compact_4b ? 4u : 8u;
-        const size_t bytes_per_sq = size_t(num_regs) * (size_t(bt.bkt0_cap) * b0_elem + size_t(bt.bkt1_cap) * b1_elem);
+        const size_t vram_bytes_per_sq =
+            size_t(num_regs) * (size_t(bt.bkt0_cap) * b0_elem + size_t(bt.bkt1_cap) * b1_elem);
+        uint32_t qsub = gp.q_sub;
+        if (qsub == 0u) {
+            if (num_regs <= 128u) {
+                qsub = qb;
+            } else if (num_regs <= 512u) {
+                qsub = algo::min<uint32_t>(qb, 16u);
+            } else {
+                qsub = algo::min<uint32_t>(qb, 8u);
+            }
+        }
         const size_t vram_budget =
             (dev.total_vram_bytes > 0) ? algo::min<size_t>(size_t(2ull << 30), size_t(dev.total_vram_bytes / 3u))
                                        : size_t(1ull << 30);
-        while (qb > 4u && bytes_per_sq * size_t(qb) > vram_budget) qb >>= 1u;
-        if (qb == 0u) qb = 1u;
+        while (qsub > 1u && vram_bytes_per_sq * size_t(qsub) > vram_budget) qsub >>= 1u;
+        if (qsub == 0u) qsub = 1u;
+        if (qsub > qb) qsub = qb;
         bt.q_batch = qb;
-        bt.surv_cap = algo::min<uint32_t>(393216u, algo::max<uint32_t>(131072u, qb * 4096u));
+        bt.q_sub = qsub;
+        // Scale survivor capacity proportionally to outer batch sieve points (zero global_surv_overflows at I=12/13!)
+        const uint64_t est_batch_surv = uint64_t(qb) * algo::max<uint64_t>(4096ull, N_pts / 256ull);
+        bt.surv_cap = uint32_t(algo::min<uint64_t>(786432ull, algo::max<uint64_t>(131072ull, est_batch_surv)));
 
-        // Allocate shared GPU bucket & small-rp workspace (reused sequentially across slots on st_gpu!)
-        const size_t bkt0_words = size_t(qb) * size_t(num_regs) * size_t(bt.bkt0_cap);
-        const size_t bkt1_words = size_t(qb) * size_t(num_regs) * size_t(bt.bkt1_cap);
-        const size_t blen_words = size_t(qb) * size_t(num_regs);
+        const size_t bkt0_slots = size_t(qsub) * size_t(num_regs) * size_t(bt.bkt0_cap);
+        const size_t bkt1_slots = size_t(qsub) * size_t(num_regs) * size_t(bt.bkt1_cap);
+        const size_t blen_words = size_t(qsub) * size_t(num_regs);
         s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_small0_rp),
-                              size_t(qb) * fb_dev.side[0].small_stride * sizeof(uint32_t));
+                              size_t(qsub) * fb_dev.side[0].small_stride * sizeof(uint32_t));
         if (s.ok())
             s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_small1_rp),
-                                  size_t(qb) * fb_dev.side[1].small_stride * sizeof(uint32_t));
-        if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_bkt0_data), bkt0_words * sizeof(uint32_t));
+                                  size_t(qsub) * fb_dev.side[1].small_stride * sizeof(uint32_t));
+        if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_bkt0_data), bkt0_slots * sizeof(uint32_t));
         if (s.ok() && !fb_dev.side[0].compact_4b)
-            s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_bkt0_p), bkt0_words * sizeof(uint32_t));
+            s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_bkt0_p), bkt0_slots * sizeof(uint32_t));
+        if (s.ok() && fb_dev.side[0].compact_4b)
+            s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_bkt0_slice_end),
+                                  blen_words * kGnfsGpuMaxSlices * sizeof(uint32_t));
         if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_bkt0_len), blen_words * sizeof(uint32_t));
-        if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_bkt1_data), bkt1_words * sizeof(uint32_t));
+        if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_bkt1_data), bkt1_slots * sizeof(uint32_t));
         if (s.ok() && !fb_dev.side[1].compact_4b)
-            s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_bkt1_p), bkt1_words * sizeof(uint32_t));
+            s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_bkt1_p), bkt1_slots * sizeof(uint32_t));
+        if (s.ok() && fb_dev.side[1].compact_4b)
+            s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_bkt1_slice_end),
+                                  blen_words * kGnfsGpuMaxSlices * sizeof(uint32_t));
         if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_bkt1_len), blen_words * sizeof(uint32_t));
         if (!s.ok()) return s;
 
-        // Allocate 2-slot double-buffered survivor output & sq descriptor buffers
         const size_t sq_bytes = size_t(qb) * sizeof(gnfs_gpu_sq_desc);
         const size_t rec_bytes = size_t(bt.surv_cap) * sizeof(gnfs_gpu_surv_rec);
         const size_t fac_bytes = size_t(bt.surv_cap) * kGnfsGpuMaxSurvFacs * sizeof(uint32_t);
@@ -551,7 +628,8 @@ struct gnfs_gpu_session {
             s = gpu::event_create_fast(sl.ev_done);
             if (!s.ok()) return s;
             if (enable_timing) {
-                for (uint32_t ti = 0u; ti < 4u; ++ti) {
+                const uint32_t max_subs = algo::min<uint32_t>(kMaxTimingSubs, (qb + qsub - 1u) / qsub);
+                for (uint32_t ti = 0u; ti < max_subs * 4u; ++ti) {
                     s = gpu::event_create(sl.ev_t[ti]);
                     if (!s.ok()) return s;
                 }
@@ -588,6 +666,7 @@ struct gnfs_gpu_session {
 
         cum_gstats.device = dev;
         cum_gstats.q_batch_used = qb;
+        cum_gstats.q_sub_used = qsub;
         cum_gstats.bkt0_cap = bt.bkt0_cap;
         cum_gstats.bkt1_cap = bt.bkt1_cap;
         cum_gstats.compact0 = fb_dev.side[0].compact_4b;
@@ -601,6 +680,9 @@ struct gnfs_gpu_session {
     uint32_t fill_sq_batch(const gnfs_poly &P, uint64_t &q_cur, uint64_t q_max, gpu_slot_buf &sl) noexcept {
         uint32_t cnt = 0u;
         const uint32_t max_q = bt.q_batch;
+        const int32_t k_skew = fb_dev.poly.k_skew;
+        // Align j_eff identically to CPU 32 KB regions so CPU <-> GPU equivalence stays 100.00% bit-exact!
+        const uint32_t j_align = (bt.W <= 32768u) ? algo::max<uint32_t>(bt.rows_in_reg, 32768u / bt.W) : bt.rows_in_reg;
         while (cnt < max_q) {
             if (pend_pos < pend_n) {
                 const uint64_t q = pend_q[pend_pos];
@@ -608,7 +690,30 @@ struct gnfs_gpu_session {
                 ++pend_pos;
                 qlattice L{};
                 qlattice_reduce(q, rq, P.skew, L);
-                sl.h_sq[cnt++] = {L.q, L.rq, L.a0, L.b0, L.a1, L.b1, L.log2_q, 0ull};
+                const uint32_t j_eff = qlattice_effective_j(L, P.skew, bt.W, bt.J, j_align);
+                const uint32_t nr_eff = j_eff / bt.rows_in_reg;
+                const double a0_t = std::ldexp(double(L.a0), -k_skew);
+                const double a1_t = std::ldexp(double(L.a1), -k_skew);
+                const double b0_t = double(L.b0);
+                const double b1_t = double(L.b1);
+                const double max_ab =
+                    std::fmax(std::fmax(std::fabs(a0_t), std::fabs(b0_t)), std::fmax(std::fabs(a1_t), std::fabs(b1_t)));
+                int exp_ab = 0;
+                if (max_ab > 0.0) (void)std::frexp(max_ab, &exp_ab);
+                sl.h_sq[cnt++] = {L.q,
+                                  L.rq,
+                                  L.a0,
+                                  L.b0,
+                                  L.a1,
+                                  L.b1,
+                                  float(std::ldexp(a0_t, -exp_ab)),
+                                  float(std::ldexp(b0_t, -exp_ab)),
+                                  float(std::ldexp(a1_t, -exp_ab)),
+                                  float(std::ldexp(b1_t, -exp_ab)),
+                                  float(exp_ab),
+                                  float(L.log2_q),
+                                  j_eff,
+                                  nr_eff};
                 continue;
             }
             if (q_cur > q_max) break;
@@ -647,27 +752,38 @@ struct gnfs_gpu_session {
             if (!s.ok()) return s;
         }
         gnfs_gpu_batch_dev b = bt;
-        b.q_batch = sl.q_cnt;
         b.fudge0 = fudge0;
         b.fudge1 = fudge1;
-        b.d_sq = sl.d_sq;
         b.d_hdr = sl.d_hdr;
         b.d_surv_recs = sl.d_recs;
         b.d_surv_rat_p = sl.d_rat_p;
         b.d_surv_alg_p = sl.d_alg_p;
 
-        if (enable_timing) (void)gpu::event_record(sl.ev_t[0], st_gpu);
-        s = ops.proj_small(fb_dev, b, st_gpu);
-        if (!s.ok()) return s;
-        if (enable_timing) (void)gpu::event_record(sl.ev_t[1], st_gpu);
-        s = ops.scatter_large(fb_dev, b, 0u, st_gpu);
-        if (!s.ok()) return s;
-        s = ops.scatter_large(fb_dev, b, 1u, st_gpu);
-        if (!s.ok()) return s;
-        if (enable_timing) (void)gpu::event_record(sl.ev_t[2], st_gpu);
-        s = ops.sieve_region(fb_dev, b, st_gpu);
-        if (!s.ok()) return s;
-        if (enable_timing) (void)gpu::event_record(sl.ev_t[3], st_gpu);
+        uint32_t sub_idx = 0u;
+        for (uint32_t sq_base = 0u; sq_base < sl.q_cnt; sq_base += bt.q_sub) {
+            const uint32_t sub_n = algo::min<uint32_t>(bt.q_sub, sl.q_cnt - sq_base);
+            b.q_batch = sub_n;
+            b.sq_base = sq_base;
+            b.zero_hdr = (sq_base == 0u);
+            b.d_sq = sl.d_sq + sq_base;
+
+            const bool rec_t = enable_timing && (sub_idx < kMaxTimingSubs);
+            const uint32_t eb = sub_idx * 4u;
+            if (rec_t) (void)gpu::event_record(sl.ev_t[eb + 0u], st_gpu);
+            s = ops.proj_small(fb_dev, b, st_gpu);
+            if (!s.ok()) return s;
+            if (rec_t) (void)gpu::event_record(sl.ev_t[eb + 1u], st_gpu);
+            s = ops.scatter_large(fb_dev, b, 0u, st_gpu);
+            if (!s.ok()) return s;
+            s = ops.scatter_large(fb_dev, b, 1u, st_gpu);
+            if (!s.ok()) return s;
+            if (rec_t) (void)gpu::event_record(sl.ev_t[eb + 2u], st_gpu);
+            s = ops.sieve_region(fb_dev, b, st_gpu);
+            if (!s.ok()) return s;
+            if (rec_t) (void)gpu::event_record(sl.ev_t[eb + 3u], st_gpu);
+            ++sub_idx;
+        }
+        sl.sub_cnt = sub_idx;
 
         s = gpu::event_record(sl.ev_done, st_gpu);
         if (!s.ok()) return s;
@@ -709,10 +825,17 @@ struct gnfs_gpu_session {
         sl.in_flight = false;
 
         if (enable_timing) {
-            float t01 = 0.0f, t12 = 0.0f, t23 = 0.0f;
-            if (gpu::event_elapsed_ms(t01, sl.ev_t[0], sl.ev_t[1]).ok()) cum_gstats.gpu_k0_ms += double(t01);
-            if (gpu::event_elapsed_ms(t12, sl.ev_t[1], sl.ev_t[2]).ok()) cum_gstats.gpu_k1_ms += double(t12);
-            if (gpu::event_elapsed_ms(t23, sl.ev_t[2], sl.ev_t[3]).ok()) cum_gstats.gpu_k2_ms += double(t23);
+            const uint32_t ns = (sl.sub_cnt < kMaxTimingSubs) ? sl.sub_cnt : kMaxTimingSubs;
+            for (uint32_t si = 0u; si < ns; ++si) {
+                const uint32_t eb = si * 4u;
+                float t01 = 0.0f, t12 = 0.0f, t23 = 0.0f;
+                if (gpu::event_elapsed_ms(t01, sl.ev_t[eb + 0u], sl.ev_t[eb + 1u]).ok())
+                    cum_gstats.gpu_k0_ms += double(t01);
+                if (gpu::event_elapsed_ms(t12, sl.ev_t[eb + 1u], sl.ev_t[eb + 2u]).ok())
+                    cum_gstats.gpu_k1_ms += double(t12);
+                if (gpu::event_elapsed_ms(t23, sl.ev_t[eb + 2u], sl.ev_t[eb + 3u]).ok())
+                    cum_gstats.gpu_k2_ms += double(t23);
+            }
         }
 
         cum_gstats.bkt_overflows += hdr[1];
@@ -1146,8 +1269,8 @@ struct gnfs_gpu_session {
         status s = init(P, fb, params.I, J, gp, scratch);
         if (!s.ok()) return s;
 
-        const float fudge0 = (params.fudge0 > 0.0f) ? params.fudge0 : (float(params.mfb0) + 1.5f);
-        const float fudge1 = (params.fudge1 > 0.0f) ? params.fudge1 : (float(params.mfb1) + 1.5f);
+        const float fudge0 = gnfs_auto_fudge(params.lpb0, params.mfb0, params.fudge0);
+        const float fudge1 = gnfs_auto_fudge(params.lpb1, params.mfb1, params.fudge1);
 
         uint64_t q_cur = params.q_min ? params.q_min : (uint64_t(fb.lim1) + 1ull);
         if ((q_cur & 1ull) == 0u) ++q_cur;

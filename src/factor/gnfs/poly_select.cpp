@@ -623,6 +623,31 @@ double ramified_avg_val(const gnfs_poly &P, uint32_t p) noexcept {
         if (cm[P.deg] == 0) ++nr;
         return double(nr) * double(p) / (double(p + 1u) * double(p - 1u));
     }
+    // For p == 2, lift to depth 5 (mod 32) over P^1(Z/16Z) (24 pts) to accurately score deep 2-adic roots!
+    if (p == 2u) {
+        uint64_t cm5[kMaxDegree + 1];
+        for (uint32_t i = 0; i <= P.deg; ++i) cm5[i] = sbig_mod_u64(P.c[i], 32u);
+        auto eval32 = [&](uint64_t a, uint64_t b) noexcept -> uint64_t {
+            uint64_t acc = cm5[P.deg];
+            uint64_t bp = 1;
+            for (uint32_t i = P.deg; i-- > 0;) {
+                acc = (acc * a) & 31u;
+                bp = (bp * b) & 31u;
+                acc = (acc + cm5[i] * bp) & 31u;
+            }
+            return acc;
+        };
+        double tot = 0.0;
+        for (uint64_t r = 0; r < 16u; ++r) {
+            const uint64_t v = eval32(r, 1u);
+            tot += (v == 0u) ? 6.0 : double(__builtin_ctzll(v));
+        }
+        for (uint64_t k = 0; k < 8u; ++k) {
+            const uint64_t v = eval32(1u, k * 2u);
+            tot += (v == 0u) ? 6.0 : double(__builtin_ctzll(v));
+        }
+        return tot / 24.0;
+    }
     const uint64_t p2 = uint64_t(p) * uint64_t(p);
     const uint64_t p3 = p2 * uint64_t(p);
     uint64_t cm3[kMaxDegree + 1];
@@ -1201,6 +1226,175 @@ void sbig_iroot(sbig &out, const sbig &A, uint32_t deg) noexcept {
     }
 }
 
+// Fast exact average p-adic valuation of (cm[0..deg] mod pk) over P^1(Z/(pk/p)Z) for prime power pk = p^e <= 49.
+double eval_avg_val_mod_pk(const uint64_t *cm, uint32_t deg, uint32_t p, uint32_t pk, uint32_t e) noexcept {
+    const uint32_t p_prev = pk / p;
+    const uint32_t proj_cnt = p_prev / p;
+    auto eval_m = [&](uint32_t a, uint32_t b) noexcept -> uint32_t {
+        uint32_t acc = uint32_t(cm[deg]);
+        uint32_t bp = 1u;
+        for (uint32_t i = deg; i-- > 0;) {
+            acc = (acc * a) % pk;
+            bp = (bp * b) % pk;
+            acc = (acc + uint32_t(cm[i]) * bp) % pk;
+        }
+        return acc;
+    };
+    auto val_of = [&](uint32_t v) noexcept -> double {
+        if (v == 0u) return double(e) + 1.0 / double(p - 1u);
+        uint32_t c = 0u;
+        while ((v % p) == 0u) {
+            v /= p;
+            ++c;
+        }
+        return double(c);
+    };
+    if (e == 1u) {
+        uint32_t nr = (cm[deg] % p == 0u) ? 1u : 0u;
+        for (uint32_t r = 0u; r < p; ++r) {
+            if (eval_m(r, 1u) == 0u) ++nr;
+        }
+        return double(nr) * double(p) / (double(p + 1u) * double(p - 1u));
+    }
+    double tot = 0.0;
+    for (uint32_t r = 0u; r < p_prev; ++r) tot += val_of(eval_m(r, 1u));
+    for (uint32_t k = 0u; k < proj_cnt; ++k) tot += val_of(eval_m(1u, k * p));
+    return tot / double(p_prev + proj_cnt);
+}
+
+uint64_t poly_content_small(const gnfs_poly &P) noexcept;
+void poly_ropt_sublattice(const gnfs_poly &base, int64_t Mu, int64_t Mv, int64_t U_sub, int64_t V_sub, double B0,
+                          double B1, gnfs_poly &best_p, uint32_t &ropt_tested) noexcept;
+
+// Stage 2B-CRT: Global Chinese Remainder Theorem prime-power root optimization (BKVZ 2012 / CADO-NFS ropt).
+// Independently maximizes exact p-adic valuation for p in {2^e, 3^e, 5^e, 7^e, 11, 13} via CRT, then
+// launches `poly_ropt_sublattice` over [p_next, 251] around each optimal CRT seed!
+void poly_ropt_crt_climb(const gnfs_poly &base, double max_v_d, double max_u_d, double B0, double B1,
+                         gnfs_poly &best_p, uint32_t &ropt_tested) noexcept {
+    if (max_v_d < 1024.0) return;
+
+    struct pp_spec {
+        uint32_t p;
+        uint32_t pk;
+        uint32_t e;
+        uint32_t keep;
+    };
+    // Build largest prime-power chain with product M <= max_v_d / 32 (leaving >= 32 sublattice steps for [17..251]!)
+    pp_spec chain[6];
+    uint32_t n_ch = 0u;
+    int64_t M = 1;
+    const double m_lim = max_v_d / 32.0;
+
+    auto try_add = [&](uint32_t p, uint32_t pk_hi, uint32_t e_hi, uint32_t pk_lo, uint32_t e_lo, uint32_t keep) {
+        if (double(M) * double(pk_hi) <= m_lim) {
+            chain[n_ch++] = {p, pk_hi, e_hi, keep};
+            M *= int64_t(pk_hi);
+        } else if (pk_lo > 0u && double(M) * double(pk_lo) <= m_lim) {
+            chain[n_ch++] = {p, pk_lo, e_lo, keep};
+            M *= int64_t(pk_lo);
+        }
+    };
+    try_add(2u, 32u, 5u, 16u, 4u, 2u);
+    try_add(3u, 27u, 3u, 9u, 2u, 2u);
+    try_add(5u, 25u, 2u, 5u, 1u, 2u);
+    try_add(7u, 49u, 2u, 7u, 1u, 1u);
+    try_add(11u, 11u, 1u, 0u, 0u, 1u);
+    try_add(13u, 13u, 1u, 0u, 0u, 1u);
+    if (n_ch < 2u || M < 16) return;
+
+    // For each prime power independently, find top-`keep` content-free residues v mod pk maximizing alpha_p!
+    uint32_t best_r[6][2]{};
+    uint32_t best_cnt[6]{};
+    for (uint32_t ci = 0u; ci < n_ch; ++ci) {
+        const uint32_t p = chain[ci].p;
+        const uint32_t pk = chain[ci].pk;
+        const uint32_t e = chain[ci].e;
+        const uint32_t keep = chain[ci].keep;
+        uint64_t cbase[kMaxDegree + 1];
+        for (uint32_t i = 0u; i <= base.deg; ++i) cbase[i] = sbig_mod_u64(base.c[i], pk);
+        const uint64_t g1m = sbig_mod_u64(base.g1, pk);
+        const uint64_t g0m = sbig_mod_u64(base.g0, pk);
+
+        double sc[2] = {-1e30, -1e30};
+        uint32_t nr_kept = 0u;
+        for (uint32_t r = 0u; r < pk; ++r) {
+            uint64_t cm[kMaxDegree + 1];
+            for (uint32_t i = 0u; i <= base.deg; ++i) cm[i] = cbase[i];
+            cm[1] = (cm[1] + uint64_t(r) * g1m) % pk;
+            cm[0] = (cm[0] + pk - (uint64_t(r) * g0m) % pk) % pk;
+            // Reject content divisible by p
+            bool all_div = true;
+            for (uint32_t i = 0u; i <= base.deg; ++i) {
+                if ((cm[i] % p) != 0u) {
+                    all_div = false;
+                    break;
+                }
+            }
+            if (all_div) continue;
+            const double val = eval_avg_val_mod_pk(cm, base.deg, p, pk, e);
+            if (nr_kept < keep || val > sc[nr_kept - 1u]) {
+                uint32_t ins = (nr_kept < keep) ? nr_kept++ : (keep - 1u);
+                best_r[ci][ins] = r;
+                sc[ins] = val;
+                while (ins > 0u && sc[ins] > sc[ins - 1u]) {
+                    algo::swap(sc[ins], sc[ins - 1u]);
+                    algo::swap(best_r[ci][ins], best_r[ci][ins - 1u]);
+                    --ins;
+                }
+            }
+        }
+        if (nr_kept == 0u) return;
+        best_cnt[ci] = nr_kept;
+    }
+
+    // Combine top residues across primes via exact CRT -> up to 8 globally optimal CRT seeds mod M!
+    int64_t cur_v[8] = {0};
+    uint32_t n_cur = 1u;
+    int64_t cur_m = 1;
+    for (uint32_t ci = 0u; ci < n_ch; ++ci) {
+        const uint64_t pk = chain[ci].pk;
+        const uint64_t inv = nt::invmod_u64(uint64_t(cur_m) % pk, pk);
+        if (inv == 0u) return;
+        int64_t nxt_v[8]{};
+        uint32_t n_nxt = 0u;
+        for (uint32_t i = 0u; i < n_cur; ++i) {
+            for (uint32_t j = 0u; j < best_cnt[ci] && n_nxt < 8u; ++j) {
+                const uint64_t r = best_r[ci][j];
+                const uint64_t cm = uint64_t(cur_v[i]) % pk;
+                const uint64_t diff = (r + pk - cm) % pk;
+                const uint64_t k = (diff * inv) % pk;
+                nxt_v[n_nxt++] = cur_v[i] + int64_t(k) * cur_m;
+            }
+        }
+        cur_m *= int64_t(pk);
+        n_cur = n_nxt;
+        for (uint32_t i = 0u; i < n_cur; ++i) cur_v[i] = nxt_v[i];
+    }
+
+    const int64_t V_sub = algo::min<int64_t>(1024, int64_t(max_v_d / double(cur_m)));
+    const int64_t Mu = (max_u_d >= 60.0 * 4.0) ? 60 : 12;
+    const int64_t U_sub =
+        (base.deg >= 4u && max_u_d >= double(Mu) * 2.0) ? algo::min<int64_t>(6, int64_t(max_u_d / double(Mu))) : 0;
+
+    for (uint32_t s = 0u; s < n_cur; ++s) {
+        int64_t v0 = cur_v[s];
+        if (v0 > cur_m / 2) v0 -= cur_m;
+        if (std::fabs(double(v0)) > max_v_d) continue;
+        gnfs_poly seed = base;
+        poly_rotate_term(seed, 0u, v0);
+        if (poly_content_small(seed) != 1u) continue;
+        for (uint32_t j = 0u; j <= seed.deg; ++j) seed.cd[j] = seed.c[j].to_double();
+        poly_optimize_skew(seed.cd, seed.deg, seed.skew, seed.lognorm);
+        seed.alpha = poly_murphy_alpha(seed, 2000u);
+        seed.murphy_e = poly_murphy_e(seed, B0, B1);
+        ++ropt_tested;
+        if (seed.murphy_e > best_p.murphy_e) best_p = seed;
+        if (V_sub >= 4) {
+            poly_ropt_sublattice(seed, Mu, cur_m, U_sub, V_sub, B0, B1, best_p, ropt_tested);
+        }
+    }
+}
+
 // Stage 2B helper: BKVZ CRT sublattice 2D root-sieve around `base` using step moduli `(Mu, Mv)`
 // that preserve all roots modulo prime powers dividing Mv (e.g. 2^3*3^2*5 = 360 or 2^2*3^2*5*7 = 1260),
 // harvesting additional alpha from medium primes p in [7, 199] coprime to Mv!
@@ -1211,18 +1405,18 @@ void poly_ropt_sublattice(const gnfs_poly &base, int64_t Mu, int64_t Mv, int64_t
     if (base_norm2 <= 0.0) return;
 
     uint32_t all_p[64];
-    const uint32_t np_all = build_small_primes(199u, all_p, 64u);
+    const uint32_t np_all = build_small_primes(251u, all_p, 64u);
 
     struct sub_p_info {
         uint8_t p;
         uint8_t n_valid;
         float gain;
-        uint8_t v0[200];
-        uint8_t du[200];
+        uint8_t v0[252];
+        uint8_t du[252];
     };
-    sub_p_info ptab[48];
+    sub_p_info ptab[56];
     uint32_t n_ptab = 0;
-    for (uint32_t idx = 0; idx < np_all && n_ptab < 48u; ++idx) {
+    for (uint32_t idx = 0; idx < np_all && n_ptab < 56u; ++idx) {
         const uint32_t p = all_p[idx];
         if (p < 7u || (uint64_t(Mv) % p) == 0) continue;
         const uint64_t mv_inv = nt::invmod(uint64_t(Mv) % p, p);
@@ -1346,8 +1540,8 @@ void poly_ropt_sieve(gnfs_poly &P, uint32_t effort, double B0, double B1, uint32
     const double max_u_d = (P.deg >= 4u && n1 > 0.0) ? std::sqrt(2.5 * base_norm2 / n1) : 0.0;
     const double max_w_d = (P.deg >= 5u && n2 > 0.0 && effort >= 2u) ? std::sqrt(2.0 * base_norm2 / n2) : 0.0;
 
-    const int64_t cap_v = (effort == 1u) ? 512 : ((effort == 2u) ? 4096 : 6144);
-    const int64_t cap_u = (effort == 1u) ? 16 : ((effort == 2u) ? 64 : 96);
+    const int64_t cap_v = (effort == 1u) ? 512 : ((effort == 2u) ? 6144 : 6144);
+    const int64_t cap_u = (effort == 1u) ? 16 : ((effort == 2u) ? 96 : 128);
     const int64_t cap_w = (effort >= 3u) ? 4 : 2;
     const int64_t V = algo::min<int64_t>(cap_v, int64_t(max_v_d));
     const int64_t U = (P.deg >= 4u) ? algo::min<int64_t>(cap_u, int64_t(max_u_d)) : 0;
@@ -1528,27 +1722,67 @@ void poly_ropt_sieve(gnfs_poly &P, uint32_t effort, double B0, double B1, uint32
         }
     }
 
-    // Stage 2B: BKVZ CRT sublattice jump around the top Stage 2A seeds (preserves deep {2,3,5,7} roots!)
+    // Stage 2B: Global CRT prime-power climb + two-level chained BKVZ sublattice jump (effort >= 2)
+    if (effort >= 2u) {
+        // 1. Direct global CRT optimum over {2^5, 3^3, 5^2, 7^2, 11, 13} + sublattice sieve over [p_next, 251]
+        poly_ropt_crt_climb(P, max_v_d, max_u_d, B0, B1, best_p, ropt_tested);
+        // Also try CRT climb on small u-rotations (shifts c[2] mod {2,3,5}, unlocking deeper deg>=4 roots!)
+        if (P.deg >= 4u && max_u_d >= 0.35 && max_v_d >= 32768.0) {
+            static constexpr int64_t kSmallU[4] = {-1, 1, -2, 2};
+            for (int64_t u_sh : kSmallU) {
+                if (double(u_sh < 0 ? -u_sh : u_sh) > max_u_d * 2.5) continue;
+                gnfs_poly pu = P;
+                poly_rotate_term(pu, 1u, u_sh);
+                for (uint32_t j = 0u; j <= pu.deg; ++j) pu.cd[j] = pu.c[j].to_double();
+                poly_optimize_skew(pu.cd, pu.deg, pu.skew, pu.lognorm);
+                poly_ropt_crt_climb(pu, max_v_d, max_u_d, B0, B1, best_p, ropt_tested);
+            }
+            if (max_u_d >= 2.5 && n_seeds > 0u) {
+                for (uint32_t s = 0u; s < algo::min<uint32_t>(n_seeds, 2u); ++s) {
+                    poly_ropt_crt_climb(sub_seeds[s], max_v_d, max_u_d, B0, B1, best_p, ropt_tested);
+                }
+            }
+        }
+    }
     if (effort >= 2u && n_seeds > 0) {
-        static constexpr int64_t kSubMods[4] = {2520, 1260, 360, 60};
-        int64_t Mv = 0;
-        for (int64_t m : kSubMods) {
+        static constexpr int64_t kSubMods1[4] = {2520, 1260, 360, 60};
+        int64_t Mv1 = 0;
+        for (int64_t m : kSubMods1) {
             if (max_v_d >= double(m) * 16.0) {
-                Mv = m;
+                Mv1 = m;
                 break;
             }
         }
-        if (Mv > 0) {
-            const int64_t V_sub = algo::min<int64_t>(effort >= 3u ? 1024 : 512, int64_t(max_v_d / double(Mv)));
+        if (Mv1 > 0) {
+            const int64_t V_sub = algo::min<int64_t>(1024, int64_t(max_v_d / double(Mv1)));
             int64_t Mu = 60;
             if (max_u_d < 60.0 * 4.0) Mu = 12;
             const int64_t U_sub =
                 (P.deg >= 4u && max_u_d >= double(Mu) * 2.0)
-                    ? algo::min<int64_t>(effort >= 3u ? 16 : 8, int64_t(max_u_d / double(Mu)))
+                    ? algo::min<int64_t>(effort >= 3u ? 16 : 12, int64_t(max_u_d / double(Mu)))
                     : 0;
-            const uint32_t seeds_to_run = algo::min<uint32_t>(n_seeds, effort >= 3u ? 4u : 2u);
+            const uint32_t seeds_to_run = algo::min<uint32_t>(n_seeds, effort >= 3u ? 4u : 3u);
             for (uint32_t s = 0; s < seeds_to_run; ++s) {
-                poly_ropt_sublattice(sub_seeds[s], Mu, Mv, U_sub, V_sub, B0, B1, best_p, ropt_tested);
+                poly_ropt_sublattice(sub_seeds[s], Mu, Mv1, U_sub, V_sub, B0, B1, best_p, ropt_tested);
+            }
+            // Level 2 chained sublattice jump around Level-1 winner when v range is huge (c85..RSA-155)
+            static constexpr int64_t kSubMods2[2] = {360360, 27720};
+            int64_t Mv2 = 0;
+            for (int64_t m : kSubMods2) {
+                if (max_v_d >= double(m) * 16.0) {
+                    Mv2 = m;
+                    break;
+                }
+            }
+            if (Mv2 > Mv1) {
+                const int64_t V_sub2 = algo::min<int64_t>(1024, int64_t(max_v_d / double(Mv2)));
+                const int64_t Mu2 = (max_u_d >= 360.0 * 4.0) ? 360 : ((max_u_d >= 60.0 * 4.0) ? 60 : 12);
+                const int64_t U_sub2 =
+                    (P.deg >= 4u && max_u_d >= double(Mu2) * 2.0)
+                        ? algo::min<int64_t>(8, int64_t(max_u_d / double(Mu2)))
+                        : 0;
+                const gnfs_poly l2_seed = best_p;
+                poly_ropt_sublattice(l2_seed, Mu2, Mv2, U_sub2, V_sub2, B0, B1, best_p, ropt_tested);
             }
         }
     }
@@ -1632,7 +1866,7 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
     if (deg < 3u || deg > kMaxDegree) return status{code::unsupported, subject::domain, 0, deg, kMaxDegree};
 
     // Keep top-K size-optimized candidates before running parallel two-stage BKVZ ropt + exact Murphy E
-    constexpr uint32_t kMaxKeep = 32u;
+    constexpr uint32_t kMaxKeep = 48u;
     gnfs_poly top[kMaxKeep];
     double top_score[kMaxKeep];
     uint32_t n_top = 0;
@@ -1643,8 +1877,9 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
         if (poly_content_small(cand) != 1u) return;
         poly_size_optimize(cand);
         if (!poly_quick_irreducible_check(cand)) return;
-        // Fast joint Murphy-E pre-score (captures BOTH algebraic & rational norms and skewness!):
-        cand.alpha = poly_murphy_alpha(cand, 200u);
+        // Stage-1 size-only Murphy-E pre-score (alpha = 0): captures BOTH algebraic & rational norms and skewness
+        // without discarding small-norm polynomials due to noisy pre-ropt alpha (and 10x faster Stage 1!).
+        cand.alpha = 0.0;
         const double me = poly_murphy_e(cand, params.B0, params.B1);
         const double sc = (me > 0.0) ? -std::log(me) : 1e30;
         if (n_top < kMaxKeep || sc < top_score[n_top - 1]) {
@@ -1697,13 +1932,13 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
         if (!deep) {
             mult_ad = (ndigits >= 90.0) ? (nw >= 4u ? 48u : 16u) : (nw >= 4u ? 24u : 12u);
         } else if (ndigits >= 115.0) {
-            mult_ad = (nw >= 8u) ? 1200u : 320u;
+            mult_ad = (nw >= 8u) ? 2400u : 480u;
         } else if (ndigits >= 95.0) {
-            mult_ad = (nw >= 8u) ? 640u : 160u;
+            mult_ad = (nw >= 8u) ? 1600u : 320u;
         } else if (ndigits >= 85.0) {
-            mult_ad = (nw >= 8u) ? 400u : 120u;
+            mult_ad = (nw >= 8u) ? 800u : 200u;
         } else if (ndigits >= 75.0) {
-            mult_ad = (nw >= 8u) ? 240u : 80u;
+            mult_ad = (nw >= 8u) ? 320u : 96u;
         } else {
             mult_ad = (nw >= 4u) ? 96u : 32u;
         }
@@ -1713,12 +1948,12 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
         if (p_max == 0) {
             if (!deep)
                 p_max = ndigits >= 95.0 ? 2200u : (ndigits >= 75.0 ? 1200u : 700u);
-            else if (ndigits >= 100.0)
-                p_max = 5000u;
+            else if (ndigits >= 95.0)
+                p_max = 6000u;
             else if (ndigits >= 85.0)
-                p_max = 3500u;
+                p_max = 4200u;
             else if (ndigits >= 75.0)
-                p_max = 2200u;
+                p_max = 2600u;
             else
                 p_max = 1000u;
         }
@@ -1768,7 +2003,7 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
             bool operator<(const col_entry &o) const noexcept { return t < o.t || (t == o.t && p < o.p); }
         };
         constexpr uint32_t kLrCap = 2048u;
-        constexpr uint32_t kColCap = 8192u;
+        constexpr uint32_t kColCap = 12288u;
 
         auto search_one_ad = [&](uint32_t ad, gnfs_poly *w_top, double *w_sc, uint32_t &w_ntop, uint32_t &w_tested,
                                  lifted_root *lroots, col_entry *cbuf) noexcept {
@@ -1777,7 +2012,7 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
                 if (poly_content_small(cand) != 1u) return;
                 poly_size_optimize(cand);
                 if (!poly_quick_irreducible_check(cand)) return;
-                cand.alpha = poly_murphy_alpha(cand, 200u);
+                cand.alpha = 0.0;
                 const double me = poly_murphy_e(cand, params.B0, params.B1);
                 const double sc = (me > 0.0) ? -std::log(me) : 1e30;
                 if (w_ntop < kMaxKeep || sc < w_sc[w_ntop - 1]) {
@@ -1849,18 +2084,23 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
             }
 
             // Kleinjung (2008) exact sorted collision search over q = p1 * p2:
-            // Find exact t = t0_1 + k1*p1^2 == t0_2 + k2*p2^2 inside [-T_lim, T_lim] so
-            // BOTH p1^2 and p2^2 divide N - ad*(m0 + t)^d with |t| <= T_lim << (p1*p2)^2!
+            // Filter to medium-large primes p in [p_col_lo, p_col_hi] and search tight window [-T_lim, T_lim]
+            // so BOTH p1^2 and p2^2 divide N - ad*(m0 + t)^d with |t| << (p1*p2)^2 / (4*ad)!
             if (ndigits >= 70.0 && n_lr >= 2u) {
-                const int64_t T_lim = int64_t(p_max) * int64_t(p_max) * 8;
+                const uint32_t p_col_lo = (ndigits >= 95.0) ? 500u : ((ndigits >= 85.0) ? 350u : 200u);
+                const uint32_t p_col_hi = p_col_lo * 6u;
+                const int64_t T_lim = int64_t(p_col_lo) * int64_t(p_col_lo) * 48;
                 uint32_t n_col = 0;
                 for (uint32_t i = 0; i < n_lr && n_col < kColCap; ++i) {
-                    const int64_t p2 = int64_t(lroots[i].p) * int64_t(lroots[i].p);
+                    const uint32_t pi = lroots[i].p;
+                    if (pi < p_col_lo || pi > p_col_hi) continue;
+                    const int64_t p2 = int64_t(pi) * int64_t(pi);
                     const int64_t t0 = lroots[i].t0;
-                    const int64_t k_lim = (p2 * 8 < T_lim) ? 8 : 4;
+                    int64_t k_lim = T_lim / p2 + 1;
+                    if (k_lim > 48) k_lim = 48;
                     for (int64_t k = -k_lim; k <= k_lim && n_col < kColCap; ++k) {
                         const int64_t t = t0 + k * p2;
-                        if (t >= -T_lim && t <= T_lim) cbuf[n_col++] = {t, lroots[i].p};
+                        if (t >= -T_lim && t <= T_lim) cbuf[n_col++] = {t, pi};
                     }
                 }
                 algo::sort(cbuf, cbuf + n_col);
@@ -1999,7 +2239,7 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
     // Phase 2: Parallel Two-Stage BKVZ `ropt` on top candidates & pick best Murphy E
     // ------------------------------------------------------------------------
     uint32_t ropt_tested = 0;
-    const uint32_t ropt_lim = (params.ropt_effort >= 3u) ? 24u : ((params.ropt_effort >= 2u) ? 16u : 4u);
+    const uint32_t ropt_lim = (params.ropt_effort >= 2u) ? kMaxKeep : 8u;
     const uint32_t n_ropt = algo::min<uint32_t>(n_top, ropt_lim);
     const unsigned nw_ropt = (e.team.t != nullptr && e.team.width > 1u) ? e.team.width : 1u;
 

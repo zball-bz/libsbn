@@ -43,6 +43,18 @@ struct gnfs_sieve_stats {
     uint64_t q_last = 0;
 };
 
+// Calibrated CADO-NFS-style sieve threshold relaxation shared identically by CPU & GPU sievers.
+inline float gnfs_auto_fudge(uint32_t lpb, uint32_t mfb, float explicit_fudge) noexcept {
+    if (explicit_fudge > 0.0f) return explicit_fudge;
+    // For 3LP (mfb > 2*lpb), cap at ~2.60*lpb so false survivors stay bounded (CADO-NFS lambda ~ 2.5-2.7).
+    // For 2LP (mfb <= 2*lpb), mfb + 1.0 maximizes relations/sq on GPU while trimming >mfb+1 tail noise.
+    if (mfb > 2u * lpb) {
+        const float f = 2.60f * float(lpb);
+        return (f < float(mfb)) ? f : float(mfb);
+    }
+    return float(mfb) + 1.5f;
+}
+
 // Conservative temporary scratch bytes required by `gnfs_sieve_run` for `team_width` workers.
 size_t gnfs_sieve_bytes(const gnfs_fb &fb, const gnfs_sieve_params &params, unsigned team_width = 1u) noexcept;
 

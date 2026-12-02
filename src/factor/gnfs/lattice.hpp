@@ -23,6 +23,11 @@ struct qlattice {
 // Skewed 2D Gauss reduction of L_q = Z*(q, 0) + Z*(rq, 1) minimizing a^2 / skew + b^2 * skew.
 void qlattice_reduce(uint64_t q, uint64_t rq, double skew, qlattice &out) noexcept;
 
+// Dynamic CADO-NFS-style sieve height truncation J_eff <= J for skewed basis L:
+// avoids wasting upper rows where ||e1||_s * j >> ||e0||_s * (W/2).
+// Always returns a multiple of `rows_in_reg` in [rows_in_reg, J].
+uint32_t qlattice_effective_j(const qlattice &L, double skew, uint32_t W, uint32_t J, uint32_t rows_in_reg) noexcept;
+
 // Transform factor base ideal (p, r) (affine r < p, or projective r == p) into (i, j) coordinates of L_q:
 //   returns R_p in [0, p) such that i == j * R_p (mod p),
 //   or returns p if projective in (i, j) (i.e. p | j),

@@ -54,15 +54,15 @@ static constexpr gnfs_preset kPresets[] = {
     {50.0,  3,    22000,    26000, 17, 17, 34, 34,  9, 10, 68},
     {60.0,  4,    45000,    55000, 18, 18, 36, 36,  9, 12, 72},
     {70.0,  4,    85000,   110000, 19, 19, 38, 38, 10, 12, 76},
-    {80.0,  4,   160000,   220000, 21, 21, 42, 42, 11, 14, 80},
-    {90.0,  4,   320000,   450000, 22, 22, 44, 44, 11, 16, 86},
-    {100.0, 4,   600000,   900000, 23, 23, 46, 46, 11, 16, 92},
-    {110.0, 5,  1200000,  1800000, 24, 24, 48, 72, 12, 18, 96},
-    {120.0, 5,  2500000,  3800000, 25, 25, 50, 75, 12, 18, 100},
-    {130.0, 5,  4500000,  7000000, 26, 26, 52, 78, 12, 20, 105},
-    {140.0, 5,  8000000, 12000000, 27, 27, 54, 81, 13, 22, 110},
-    {150.0, 5, 14000000, 22000000, 28, 28, 56, 84, 13, 24, 115},
-    {155.0, 5, 18000000, 28000000, 29, 29, 58, 87, 13, 24, 120},
+    {80.0,  4,   160000,   220000, 21, 21, 42, 42, 11, 16, 88},
+    {90.0,  4,   450000,   650000, 23, 23, 46, 46, 11, 20, 116},
+    {100.0, 4,   850000,  1300000, 24, 24, 48, 48, 11, 22, 136},
+    {110.0, 5,  1500000,  2400000, 25, 25, 50, 75, 12, 24, 145},
+    {120.0, 5,  2800000,  4200000, 26, 26, 52, 78, 12, 26, 152},
+    {130.0, 5,  4800000,  7500000, 27, 27, 54, 81, 12, 28, 160},
+    {140.0, 5,  8000000, 12500000, 28, 28, 56, 84, 13, 30, 166},
+    {150.0, 5, 14000000, 22000000, 29, 29, 58, 87, 13, 32, 172},
+    {155.0, 5, 18000000, 28000000, 29, 29, 58, 87, 13, 32, 176},
 };
 
 size_t estimate_rel_cap(const gnfs_params &p) noexcept {
@@ -70,8 +70,9 @@ size_t estimate_rel_cap(const gnfs_params &p) noexcept {
     const double l0 = double(p.lim0 > 100u ? p.lim0 : 100u);
     const double l1 = double(p.lim1 > 100u ? p.lim1 : 100u);
     const double fb_tot = l0 / std::log(l0) + l1 / std::log(l1);
-    // With 2LP/3LP, raw relations needed before singleton pruning is roughly 7x..16x total FB ideals
-    const double mult = (p.lpb1 >= 23u) ? 16.0 : ((p.lpb1 >= 20u) ? 14.0 : ((p.lpb1 >= 17u) ? 10.0 : 7.5));
+    // With 2LP/3LP, raw relations needed before singleton pruning is roughly 7x..20x total FB ideals
+    const double mult =
+        (p.lpb1 >= 24u) ? 20.0 : ((p.lpb1 >= 23u) ? 18.0 : ((p.lpb1 >= 20u) ? 14.0 : ((p.lpb1 >= 17u) ? 10.0 : 7.5)));
     size_t cap = size_t(fb_tot * mult) + 32768u;
     if (cap < 32768u) cap = 32768u;
     return cap;
@@ -271,10 +272,16 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
         if (stats) stats->free_rels = uint32_t(n_free);
     }
 
-    // Estimate initial target relation count near 2LP/3LP percolation threshold so we avoid
-    // running redundant filter passes far below giant-component percolation!
+    // Estimate initial target relation count near ~85% of 2LP/3LP percolation threshold so we avoid
+    // running 3-4 redundant filter passes far below giant-component percolation!
     const size_t fb_total_ideals = size_t(fb.rat_count) + size_t(fb.alg_count) + gnfs::kNumQC;
-    const size_t init_mult = (p.lpb1 >= 21u) ? 5u : ((p.lpb1 >= 17u) ? 4u : 3u);
+    const size_t init_mult =
+        (p.lpb1 >= 24u) ? 12u
+                        : ((p.lpb1 >= 23u) ? 10u
+                                           : ((p.lpb1 >= 22u) ? 8u
+                                                              : ((p.lpb1 >= 21u) ? 7u
+                                                                                 : ((p.lpb1 >= 19u) ? 5u
+                                                                                                    : ((p.lpb1 >= 17u) ? 4u : 3u)))));
     size_t wave_target = fb_total_ideals * init_mult + 1024u;
     if (wave_target > rel_cap) wave_target = rel_cap;
 
@@ -299,6 +306,8 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
             sp.lpb1 = p.lpb1;
             sp.mfb0 = p.mfb0;
             sp.mfb1 = p.mfb1;
+            sp.fudge0 = (p.lambda0 > 0.0f) ? (p.lambda0 * float(p.lpb0)) : 0.0f;
+            sp.fudge1 = (p.lambda1 > 0.0f) ? (p.lambda1 * float(p.lpb1)) : 0.0f;
             sp.q_min = q_cur;
             sp.target_rels = wave_target;
             sp.use_batch_smooth = p.use_batch_smooth;
@@ -388,7 +397,7 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
             step = algo::max<size_t>(fb_total_ideals, pool.size() / 4u);
         } else if (filt.purged_cols >= filt.purged_rels) {
             const size_t deficit = size_t(filt.purged_cols - filt.purged_rels) + p.target_excess + 512u;
-            step = algo::max<size_t>(deficit * 2u, fb_total_ideals / 3u);
+            step = algo::max<size_t>((deficit * 3u) / 2u, fb_total_ideals / 4u);
         }
         wave_target = algo::min<size_t>(rel_cap, pool.size() + step);
         if (pool.size() >= rel_cap) break;

@@ -234,7 +234,7 @@ status filter_prune_merge_pack(size_t R, uint32_t total_cols, uint32_t lp_col_st
         return status{code::insufficient, subject::memory_bytes, 0, fixed_56 + min_an_bytes, scratch.room()};
     }
     const size_t max_an_units = (scratch.room() - fixed_56) / (sizeof(uint32_t) + sizeof(col_node));
-    const size_t want_cap = purged_nnz * 5u + size_t(S) * 32u + 4096u;
+    const size_t want_cap = purged_nnz * 10u + size_t(S) * 64u + 4096u;
     const size_t arena_cap = want_cap < max_an_units ? want_cap : max_an_units;
     const size_t node_cap = arena_cap;
 

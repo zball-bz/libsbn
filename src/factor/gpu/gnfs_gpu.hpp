@@ -18,8 +18,10 @@ namespace sbn4::factor {
 
 struct gnfs_gpu_params {
     int device_id = 0;
-    uint32_t q_batch = 0;          // 0 = auto (64 for num_regs<=16, 32 for <=64, 16 for <=256, 8 for >256)
+    uint32_t q_batch = 0;          // 0 = auto outer CPU double-buffer batch size (e.g. 64)
+    uint32_t q_sub = 0;            // 0 = auto MALL/L2-resident GPU sub-batch size (reuses 16-32MB cache buckets!)
     uint32_t small_cut = 0;        // 0 = auto (primes < small_cut sieved directly in K2 LDS; >= W)
+    uint8_t k1_mode = 0;           // 0 = auto, 1 = barrier-free 64-thr direct, 2 = 256-thr LDS radix
     bool use_gpu_la = true;        // true => plug in 128-bit GPU Block Lanczos (`gf2_block_lanczos_gpu`)
     bool enable_timing = false;    // collect per-kernel GPU event timings (K0/K1/K2 vs CPU drain)
 };
@@ -27,6 +29,7 @@ struct gnfs_gpu_params {
 struct gnfs_gpu_sieve_stats {
     gpu::device_info device{};
     uint32_t q_batch_used = 0;
+    uint32_t q_sub_used = 0;
     uint32_t bkt0_cap = 0;
     uint32_t bkt1_cap = 0;
     bool compact0 = false;

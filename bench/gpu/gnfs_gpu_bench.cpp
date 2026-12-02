@@ -70,6 +70,10 @@ int main(int argc, char **argv) {
             ov.ropt_effort = unsigned(std::atoi(argv[++i]));
         else if (std::strcmp(argv[i], "--qbatch") == 0 && i + 1 < argc)
             gp.q_batch = unsigned(std::atoi(argv[++i]));
+        else if (std::strcmp(argv[i], "--qsub") == 0 && i + 1 < argc)
+            gp.q_sub = unsigned(std::atoi(argv[++i]));
+        else if (std::strcmp(argv[i], "--k1-mode") == 0 && i + 1 < argc)
+            gp.k1_mode = uint8_t(std::atoi(argv[++i]));
         else if (std::strcmp(argv[i], "--small-cut") == 0 && i + 1 < argc)
             gp.small_cut = unsigned(std::atoi(argv[++i]));
         else if (std::strcmp(argv[i], "--no-timing") == 0)
@@ -90,6 +94,10 @@ int main(int argc, char **argv) {
             ov.mfb1 = unsigned(std::atoi(argv[++i]));
         else if (std::strcmp(argv[i], "--I") == 0 && i + 1 < argc)
             ov.I = unsigned(std::atoi(argv[++i]));
+        else if (std::strcmp(argv[i], "--lambda0") == 0 && i + 1 < argc)
+            ov.lambda0 = float(std::atof(argv[++i]));
+        else if (std::strcmp(argv[i], "--lambda1") == 0 && i + 1 < argc)
+            ov.lambda1 = float(std::atof(argv[++i]));
     }
 
     gpu::device_info info{};
@@ -150,16 +158,16 @@ int main(int argc, char **argv) {
 
         const double rels_s = st.sieve_s > 1e-6 ? (double(st.raw_rels) / st.sieve_s) : 0.0;
         std::printf(
-            "%-7s (%3dd,%3db) %s | d=%u lim=%u/%u lpb=%u/%u I=%u Q=%u c=%d%d | alpha=%5.2f E=%.2e | "
-            "sq=%llu raw=%llu (%.0f/s) uniq=%u mat=%ux%u it=%u | "
-            "poly=%.2fs sieve=%.2fs[K0=%.2fs K1=%.2fs K2=%.2fs cpu=%.2fs] filt=%.2fs la=%.2fs sqrt=%.2fs TOT=%.2fs "
-            "(bad=%llu ovf=%llu)\n",
+            "%-7s (%3dd,%3db) %s | d=%u lim=%u/%u lpb=%u/%u I=%u Q=%u/%u c=%d%d | alpha=%5.2f E=%.2e | "
+            "sq=%llu surv=%llu raw=%llu (%.0f/s) uniq=%u mat=%ux%u it=%u | "
+            "poly=%.2fs sieve=%.2fs[K0=%.2fs K1=%.2fs K2=%.2fs cpu=%.2fs] filt=%.2fs la=%.2fs sqrt=%.2fs "
+            "TOT=%.2fs (bad=%llu ovf=%llu)\n",
             c.name, c.digits, c.bits, exact_ok ? "PASS" : "FAIL", st.degree, st.lim0, st.lim1, st.lpb0, st.lpb1, st.I,
-            gst.q_batch_used, int(gst.compact0), int(gst.compact1), st.poly_alpha, st.poly_murphy_e,
-            (unsigned long long)st.special_qs, (unsigned long long)st.raw_rels, rels_s, st.unique_rels,
-            st.matrix_rows, st.matrix_cols, st.lanczos_iters, st.poly_s, st.sieve_s, gst.gpu_k0_ms * 1e-3,
-            gst.gpu_k1_ms * 1e-3, gst.gpu_k2_ms * 1e-3, gst.cpu_drain_ms * 1e-3, st.filter_s, st.la_s, st.sqrt_s,
-            st.total_s, (unsigned long long)gst.bad_div_checks,
+            gst.q_batch_used, gst.q_sub_used, int(gst.compact0), int(gst.compact1), st.poly_alpha, st.poly_murphy_e,
+            (unsigned long long)st.special_qs, (unsigned long long)st.survivors_raw, (unsigned long long)st.raw_rels,
+            rels_s, st.unique_rels, st.matrix_rows, st.matrix_cols, st.lanczos_iters, st.poly_s, st.sieve_s,
+            gst.gpu_k0_ms * 1e-3, gst.gpu_k1_ms * 1e-3, gst.gpu_k2_ms * 1e-3, gst.cpu_drain_ms * 1e-3, st.filter_s,
+            st.la_s, st.sqrt_s, st.total_s, (unsigned long long)gst.bad_div_checks,
             (unsigned long long)(gst.bkt_overflows + gst.reg_surv_overflows + gst.global_surv_overflows));
         std::fflush(stdout);
     }

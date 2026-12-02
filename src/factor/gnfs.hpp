@@ -40,6 +40,8 @@ struct gnfs_params {
     uint32_t mfb1 = 0;             // algebraic max cofactor bits (0 = auto)
     uint32_t I = 0;                // lattice sieve half-width exponent W = 2^I (0 = auto)
     uint32_t J = 0;                // lattice sieve height (0 = auto W/2)
+    float lambda0 = 0.0f;          // rational sieve threshold multiplier fudge0 = lambda0 * lpb0 (0 = auto)
+    float lambda1 = 0.0f;          // algebraic sieve threshold multiplier fudge1 = lambda1 * lpb1 (0 = auto)
     uint64_t q_min = 0;            // starting special-q (0 = auto)
     uint32_t ropt_effort = 1;      // 0..3
     bool enable_kleinjung = true;

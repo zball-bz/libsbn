@@ -592,6 +592,11 @@ void sieve_one_special_q(const gnfs_poly &P, const gnfs_fb &fb, const gnfs_sieve
     qlattice L{};
     qlattice_reduce(sq.q, sq.rq, P.skew, L);
 
+    const uint32_t rows_in_reg = B_reg / W;
+    const uint32_t j_align = (W <= 32768u) ? (32768u / W) : 1u;
+    const uint32_t j_eff = qlattice_effective_j(L, P.skew, W, J, j_align > rows_in_reg ? j_align : rows_in_reg);
+    const uint32_t num_regs_eff = j_eff / rows_in_reg;
+
     // 1. Transform small primes (p < W) + prime powers (p^k < W, p <= 29) into L_q on both sides
     uint32_t n_small0 = 0;
     for (uint32_t idx = 0; idx < fb.rat_small_end; ++idx) {
@@ -606,13 +611,12 @@ void sieve_one_special_q(const gnfs_poly &P, const gnfs_fb &fb, const gnfs_sieve
     append_prime_powers(P, fb, L, W, wm.small0, n_small0, fb.rat_small_end + 192u, wm.small1, n_small1,
                         fb.alg_small_end + 320u);
 
-    // 2. Scatter large primes (p >= W) into per-region sliced buckets on both sides
-    scatter_side_buckets(L, fb.rat, slices0, W, J, B_reg, num_regs, bkt0_cap, wm.bkt0, wm.bkt_ptr, wm.bkt_end,
+    // 2. Scatter large primes (p >= W) into per-region sliced buckets on both sides (only up to j_eff!)
+    scatter_side_buckets(L, fb.rat, slices0, W, j_eff, B_reg, num_regs_eff, bkt0_cap, wm.bkt0, wm.bkt_ptr, wm.bkt_end,
                          wm.slice0_end, local_stats.bucket_overflows);
-    scatter_side_buckets(L, fb.alg, slices1, W, J, B_reg, num_regs, bkt1_cap, wm.bkt1, wm.bkt_ptr, wm.bkt_end,
+    scatter_side_buckets(L, fb.alg, slices1, W, j_eff, B_reg, num_regs_eff, bkt1_cap, wm.bkt1, wm.bkt_ptr, wm.bkt_end,
                          wm.slice1_end, local_stats.bucket_overflows);
-
-    const uint32_t rows_in_reg = B_reg / W;
+    (void)num_regs;
     const int64_t i_half = int64_t(W >> 1);
     const uint32_t w_mask = W - 1u;
     const uint32_t w_shift = uint32_t(__builtin_ctz(W));
@@ -919,8 +923,8 @@ void sieve_one_special_q(const gnfs_poly &P, const gnfs_fb &fb, const gnfs_sieve
         rat_buf_n = 0;
     };
 
-    // 3. Process each 32 KB bucket region in L1 cache
-    for (uint32_t reg = 0; reg < num_regs; ++reg) {
+    // 3. Process each active 32 KB bucket region in L1 cache (up to num_regs_eff!)
+    for (uint32_t reg = 0; reg < num_regs_eff; ++reg) {
         if (params.target_rels && pool.size() >= params.target_rels) break;
         const uint32_t j_beg = reg * rows_in_reg;
 
@@ -1192,8 +1196,8 @@ status gnfs_sieve_run(const exec &e, const gnfs_poly &P, const gnfs_fb &fb, cons
     build_slices(fb.rat, fb.rat_small_end, fb.rat_count, slices0);
     build_slices(fb.alg, fb.alg_small_end, fb.alg_count, slices1);
 
-    const float fudge0 = (params.fudge0 > 0.0f) ? params.fudge0 : (float(params.mfb0) + 1.5f);
-    const float fudge1 = (params.fudge1 > 0.0f) ? params.fudge1 : (float(params.mfb1) + 1.5f);
+    const float fudge0 = gnfs_auto_fudge(params.lpb0, params.mfb0, params.fudge0);
+    const float fudge1 = gnfs_auto_fudge(params.lpb1, params.mfb1, params.fudge1);
 
     // Allocate per-worker memory slices
     worker_mem *wmem = scratch.take<worker_mem>(nw);

@@ -105,6 +105,26 @@ void qlattice_reduce(uint64_t q, uint64_t rq, double skew, qlattice &out) noexce
     out.b1 = b1;
 }
 
+uint32_t qlattice_effective_j(const qlattice &L, double skew, uint32_t W, uint32_t J, uint32_t rows_in_reg) noexcept {
+    if (rows_in_reg == 0u || J <= rows_in_reg) return J;
+    const double s = (skew > 1e-6 && skew < 1e12) ? skew : 1.0;
+    const double inv_s = 1.0 / s;
+    const double n0 = double(L.a0) * double(L.a0) * inv_s + double(L.b0) * double(L.b0) * s;
+    const double n1 = double(L.a1) * double(L.a1) * inv_s + double(L.b1) * double(L.b1) * s;
+    if (n0 <= 0.0 || n1 <= n0) return J;
+    // Only truncate genuinely skewed bases (||e1||_s > 2.5 * ||e0||_s) where upper rows yield negligible relations,
+    // preserving high per-special-q yield so fixed K1 projection cost isn't inflated!
+    const double ratio = std::sqrt(n0 / n1) * 2.5;
+    if (ratio >= 1.0) return J;
+    const double j_raw = double(W >> 1u) * ratio;
+    uint32_t j_eff = (j_raw < double(rows_in_reg)) ? rows_in_reg : uint32_t(j_raw + 0.5);
+    // Round up to a multiple of rows_in_reg and clamp to [rows_in_reg, J]
+    j_eff = ((j_eff + rows_in_reg - 1u) / rows_in_reg) * rows_in_reg;
+    if (j_eff < rows_in_reg) j_eff = rows_in_reg;
+    if (j_eff > J) j_eff = J;
+    return j_eff;
+}
+
 uint32_t transform_ideal_to_qlat(const qlattice &L, uint32_t p, uint32_t r) noexcept {
     // Check if (p, r) == (q, rq) (the special-q ideal itself!)
     if (uint64_t(p) == L.q && uint64_t(r) == L.rq) return UINT32_MAX;
