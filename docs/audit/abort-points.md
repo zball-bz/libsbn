@@ -404,7 +404,7 @@
 
 - invariant: gnfs::sbig_mul overflow
 - invariant: gnfs::sbig_mul_u64 overflow
-- invariant: ropt: vlen exceeds L1 buffer
+- invariant: ropt: vlen exceeds buffer
 - precondition: sbig_divmod_abs: divisor zero
 - precondition: sbig_mod_u64: m == 0
 

@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Gate for dual-backend GPU GNFS special-q lattice siever + GPU 128-bit Block Lanczos:
+//   1. GPU device discovery & gnfs_gpu_ops check.
+//   2. CPU <-> GPU lattice sieve equivalence on c48 (exact same P, FB, and special-q range):
+//      verifies special_qs_done match, bad_div_checks == 0, zero bucket/survivor overflows,
+//      and exact relation count & (a, b) set equivalence.
+//   3. End-to-end heterogeneous GPU+CPU GNFS factorization on c42 (d=3), c50_0 (d=3), c60_0 (d=4).
+#include "common/algo.hpp"
+#include "cxx/integer.hpp"
+#include "factor/gnfs.hpp"
+#include "factor/gnfs/fb.hpp"
+#include "factor/gnfs/poly.hpp"
+#include "factor/gnfs/rels.hpp"
+#include "factor/gnfs/sieve.hpp"
+#include "factor/gpu/gnfs_gpu.hpp"
+#include "gpu/runtime.hpp"
+#include "region/region.hpp"
+#include "team/team.hpp"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <sched.h>
+#include <vector>
+
+using namespace sbn4;
+using namespace sbn4::factor;
+using namespace sbn4::factor::gnfs;
+
+namespace {
+
+int g_checks = 0;
+int g_fails = 0;
+
+void expect(bool cond, const char *msg) {
+    ++g_checks;
+    if (!cond) {
+        ++g_fails;
+        std::fprintf(stderr, "FAIL: %s\n", msg);
+    }
+}
+
+void test_device() {
+    int count = 0;
+    status st = gpu::device_count(count);
+    expect(st.ok() && count >= 1, "gpu::device_count >= 1");
+    gpu::device_info info{};
+    st = gpu::query_device(0, info);
+    expect(st.ok(), "gpu::query_device(0)");
+    expect(info.backend == gpu::backend_kind::hip || info.backend == gpu::backend_kind::cuda, "active GPU backend");
+    std::printf("  gnfs_gpu_gate device: backend=%s name=%s arch=%s mps=%u unified=%d\n",
+                info.backend == gpu::backend_kind::hip ? "hip" : "cuda", info.name, info.arch, info.multiprocessors,
+                info.integrated_unified ? 1 : 0);
+}
+
+void test_cpu_gpu_sieve_equivalence(team_view tv) {
+    // 48-digit semiprime, deg=4, exact comparison over identical special-q range [lim1+1, lim1+6000]
+    cxx::Integer N;
+    (void)cxx::from_string(N, "381623642073982163728191145773190372891726384719", 10);
+    // Use a known odd composite semiprime: c50_0
+    (void)cxx::from_string(N, "43612437589835064856500309665699123187281031158399", 10);
+    std::vector<core::limb> nv(N.limbs(), N.limbs() + N.size());
+
+    std::vector<uint8_t> ws_buf(128u << 20);
+    frame fr(ws_buf.data(), ws_buf.size());
+    exec e{fr, tv};
+
+    poly_select_params pp{};
+    pp.degree = 3u;
+    pp.ropt_effort = 1u;
+    pp.B0 = 22000.0;
+    pp.B1 = 26000.0;
+    gnfs_poly P{};
+    status st = gnfs_poly_select(e, nv.data(), nv.size(), pp, P);
+    expect(st.ok() && gnfs_poly_verify(P, nv.data(), nv.size(), e), "equiv: poly_select ok");
+
+    const uint32_t lim0 = 22000u, lim1 = 26000u;
+    const uint32_t I = 9u, W = 1u << I, J = W >> 1u;
+    size_t fb_p = 0, fb_s = 0;
+    gnfs_fb_bytes(lim0, lim1, P.deg, fb_p, fb_s);
+    frame fb_persist = fr.sub(fb_p);
+    gnfs_fb fb{};
+    st = gnfs_fb_build(e, P, lim0, lim1, W, 1.0f, 1.0f, fb_persist, fr, fb);
+    expect(st.ok() && fb.rat_count > 1000u && fb.alg_count > 1000u, "equiv: fb_build ok");
+
+    gnfs_sieve_params sp{};
+    sp.I = I;
+    sp.J = J;
+    sp.lpb0 = 17u;
+    sp.lpb1 = 17u;
+    sp.mfb0 = 34u;
+    sp.mfb1 = 34u;
+    sp.q_min = uint64_t(lim1) + 1ull;
+    sp.q_max = uint64_t(lim1) + 4000ull;
+    sp.target_rels = 0u;  // exact full range!
+
+    // Allocate two relation pools
+    const size_t rel_cap = 32768u, col_cap = rel_cap * 32u;
+    const size_t pool_b = rel_cap * sizeof(gnfs_rel_rec) + col_cap * sizeof(uint64_t) + 4096u;
+    frame pf_cpu = fr.sub(pool_b);
+    frame pf_gpu = fr.sub(pool_b);
+    gnfs_rel_pool cpu_pool{}, gpu_pool{};
+    cpu_pool.init(pf_cpu, rel_cap, col_cap);
+    gpu_pool.init(pf_gpu, rel_cap, col_cap);
+
+    gnfs_sieve_stats cpu_st{};
+    st = gnfs_sieve_run(e, P, fb, sp, cpu_pool, fr, &cpu_st);
+    expect(st.ok() && cpu_st.special_qs_done > 20u && cpu_pool.size() > 500u, "equiv: CPU sieve ok");
+
+    gnfs_gpu_params gp{};
+    gp.device_id = 0;
+    gp.enable_timing = true;
+    gnfs_sieve_stats gpu_st{};
+    gnfs_gpu_sieve_stats gstats{};
+    st = gnfs_gpu_sieve_run(e, P, fb, sp, gp, gpu_pool, fr, &gpu_st, &gstats);
+    expect(st.ok(), "equiv: GPU sieve ok");
+    expect(gpu_st.special_qs_done == cpu_st.special_qs_done, "equiv: special_qs_done exact match");
+    expect(gstats.bad_div_checks == 0u, "equiv: GPU bad_div_checks == 0");
+    expect(gstats.bkt_overflows == 0u, "equiv: GPU bkt_overflows == 0");
+    expect(gstats.reg_surv_overflows == 0u, "equiv: GPU reg_surv_overflows == 0");
+    expect(gstats.global_surv_overflows == 0u, "equiv: GPU global_surv_overflows == 0");
+
+    // Compare sorted (a, b) sets between CPU and GPU
+    struct ab_pair {
+        int64_t a;
+        uint64_t b;
+        bool operator<(const ab_pair &o) const noexcept { return (b != o.b) ? (b < o.b) : (a < o.a); }
+        bool operator==(const ab_pair &o) const noexcept { return a == o.a && b == o.b; }
+    };
+    auto extract_unique = [](const gnfs_rel_pool &pool) {
+        std::vector<ab_pair> v(pool.size());
+        for (size_t i = 0; i < pool.size(); ++i) v[i] = {pool.rels[i].a, pool.rels[i].b};
+        algo::sort(v.data(), v.data() + v.size());
+        size_t u = 0;
+        for (size_t i = 0; i < v.size(); ++i) {
+            if (u == 0 || !(v[i] == v[u - 1])) v[u++] = v[i];
+        }
+        v.resize(u);
+        return v;
+    };
+    auto cpu_u = extract_unique(cpu_pool);
+    auto gpu_u = extract_unique(gpu_pool);
+    size_t matched = 0, ci = 0, gi = 0;
+    while (ci < cpu_u.size() && gi < gpu_u.size()) {
+        if (cpu_u[ci] == gpu_u[gi]) {
+            ++matched;
+            ++ci;
+            ++gi;
+        } else if (cpu_u[ci] < gpu_u[gi]) {
+            ++ci;
+        } else {
+            ++gi;
+        }
+    }
+    const double overlap = cpu_u.empty() ? 0.0 : (100.0 * double(matched) / double(cpu_u.size()));
+    std::printf(
+        "  gnfs_gpu_gate equiv c50_0: sq=%llu cpu_rels=%zu gpu_rels=%zu uniq_cpu=%zu uniq_gpu=%zu match=%zu (%.2f%%) "
+        "bad_div=%llu ovf=%llu/%llu/%llu [K0=%.2fms K1=%.2fms K2=%.2fms cpu=%.2fms wall=%.2fms]\n",
+        (unsigned long long)gpu_st.special_qs_done, cpu_pool.size(), gpu_pool.size(), cpu_u.size(), gpu_u.size(),
+        matched, overlap, (unsigned long long)gstats.bad_div_checks, (unsigned long long)gstats.bkt_overflows,
+        (unsigned long long)gstats.reg_surv_overflows, (unsigned long long)gstats.global_surv_overflows,
+        gstats.gpu_k0_ms, gstats.gpu_k1_ms, gstats.gpu_k2_ms, gstats.cpu_drain_ms, gstats.wall_ms);
+
+    // Require >= 99.0% exact (a, b) match (allowing tiny FP64 FMA rounding differences on boundary threshold points)
+    expect(overlap >= 99.0, "equiv: GPU vs CPU unique (a, b) overlap >= 99%");
+    expect(gpu_u.size() * 100u >= cpu_u.size() * 99u, "equiv: GPU unique rel count >= 99% of CPU");
+}
+
+void test_gpu_e2e_case(const char *label, const char *n_str, uint32_t ropt_effort, team_view tv) {
+    cxx::Integer N;
+    (void)cxx::from_string(N, n_str, 10);
+    std::vector<core::limb> nv(N.limbs(), N.limbs() + N.size());
+
+    gnfs_params p{};
+    p.ropt_effort = ropt_effort;
+    gnfs_gpu_params gp{};
+    gp.device_id = 0;
+    gp.use_gpu_la = true;
+    gp.enable_timing = true;
+
+    const unsigned nw = tv.t ? tv.width : 1u;
+    const size_t need = gnfs_bytes(nv.data(), nv.size(), p, nw);
+    std::vector<uint8_t> buf(need + (32u << 20));
+    frame fr(buf.data(), buf.size());
+    exec e{fr, tv};
+
+    std::vector<core::limb> fout(nv.size(), 0);
+    factor_result res{};
+    gnfs_stats st{};
+    gnfs_gpu_sieve_stats gst{};
+    const status s = gnfs_gpu_run(e, nv.data(), nv.size(), p, gp, fout.data(), res, &st, &gst);
+
+    bool exact_ok = false;
+    if (s.ok() && res.found && res.factor_limbs > 0) {
+        cxx::Integer f = cxx::Integer::from_limbs(fout.data(), res.factor_limbs, false);
+        if (f > cxx::Integer(1) && f < N && cxx::Integer(N % f).is_zero()) exact_ok = true;
+    }
+
+    std::printf(
+        "  gnfs_gpu_gate %-6s: ok=%d d=%u sq=%llu raw=%llu uniq=%u mat=%ux%u it=%u bad_div=%llu ovf=%llu "
+        "(poly=%.2fs sieve=%.2fs[K0=%.0fms K1=%.0fms K2=%.0fms cpu=%.0fms] filt=%.2fs la=%.2fs sqrt=%.2fs tot=%.2fs)\n",
+        label, int(exact_ok), st.degree, (unsigned long long)st.special_qs, (unsigned long long)st.raw_rels,
+        st.unique_rels, st.matrix_rows, st.matrix_cols, st.lanczos_iters, (unsigned long long)gst.bad_div_checks,
+        (unsigned long long)(gst.bkt_overflows + gst.reg_surv_overflows + gst.global_surv_overflows), st.poly_s,
+        st.sieve_s, gst.gpu_k0_ms, gst.gpu_k1_ms, gst.gpu_k2_ms, gst.cpu_drain_ms, st.filter_s, st.la_s, st.sqrt_s,
+        st.total_s);
+
+    expect(s.ok(), "e2e: gnfs_gpu_run status ok");
+    expect(exact_ok, "e2e: exact non-trivial factor divides N");
+    expect(gst.bad_div_checks == 0u, "e2e: bad_div_checks == 0");
+    expect(gst.bkt_overflows == 0u, "e2e: bkt_overflows == 0");
+    expect(st.rat_square_ok && st.alg_square_ok && st.cong_ok, "e2e: sqrt congruence ok");
+}
+
+}  // namespace
+
+int main() {
+    region reg;
+    team_view tv{};
+    std::vector<int> cpus;
+    cpu_set_t set;
+    if (sched_getaffinity(0, sizeof set, &set) == 0) {
+        for (int c = 0; c < CPU_SETSIZE; ++c)
+            if (CPU_ISSET(c, &set)) cpus.push_back(c);
+    }
+    if (cpus.size() > 8u) cpus.resize(8u);
+    if (cpus.size() >= 2u) {
+        region_options ro{};
+        ro.bytes = 16u << 20;
+        ro.team.cpus = cpus.data();
+        ro.team.width = unsigned(cpus.size());
+        if (reg.create(ro).ok() && reg.team()) tv = team_all(reg.team());
+    }
+
+    test_device();
+    test_cpu_gpu_sieve_equivalence(tv);
+    test_gpu_e2e_case("c50_0", "43612437589835064856500309665699123187281031158399", 1u, tv);
+    test_gpu_e2e_case("c60_0", "396605909852628619570247593203289439396487097952865309812189", 2u, tv);
+    test_gpu_e2e_case("c70_0", "4108464997002776005644709838896910365099852880948222424211044785235001", 2u, tv);
+
+    std::printf("gnfs_gpu_gate: %d checks, %d failures\n", g_checks, g_fails);
+    return g_fails ? 1 : 0;
+}

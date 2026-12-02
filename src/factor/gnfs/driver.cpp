@@ -304,7 +304,11 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
             sp.use_batch_smooth = p.use_batch_smooth;
 
             gnfs::gnfs_sieve_stats ss{};
-            st = gnfs::gnfs_sieve_run(e, poly, fb, sp, pool, e.stack, &ss);
+            if (p.sieve_cb) {
+                st = p.sieve_cb(p.sieve_ctx, e, poly, fb, sp, pool, e.stack, &ss);
+            } else {
+                st = gnfs::gnfs_sieve_run(e, poly, fb, sp, pool, e.stack, &ss);
+            }
             if (!st.ok()) return st;
             if (ss.q_last >= q_cur) q_cur = ss.q_last + 1ull;
             if (stats) {

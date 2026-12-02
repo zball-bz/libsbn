@@ -253,6 +253,9 @@ class GpuBuilder:
         if bench_target == 'gf2':
             bench_src = 'bench/gpu/gf2_gpu_bench.cpp'
             exe_name = 'gf2_gpu_bench'
+        elif bench_target == 'gnfs':
+            bench_src = 'bench/gpu/gnfs_gpu_bench.cpp'
+            exe_name = 'gnfs_gpu_bench'
         else:
             bench_src = 'bench/gpu/siqs_gpu_bench.cpp'
             exe_name = 'siqs_gpu_bench'
@@ -336,7 +339,7 @@ def main():
     ap.add_argument('action', choices=('lib', 'check', 'bench', 'disasm'))
     ap.add_argument('--backend', choices=('auto', 'hip', 'cuda'), default='auto')
     ap.add_argument('--arch', default='auto')
-    ap.add_argument('--target', choices=('siqs', 'gf2'), default='siqs')
+    ap.add_argument('--target', choices=('siqs', 'gf2', 'gnfs'), default='siqs')
     ap.add_argument('--only', action='append', default=[])
     ap.add_argument('--locks-held', action='store_true')
     ap.add_argument('--lock-timeout', type=int, default=600)

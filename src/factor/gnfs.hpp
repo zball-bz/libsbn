@@ -8,13 +8,22 @@
 #include "core/word.hpp"
 #include "factor/factor_common.hpp"
 #include "factor/gf2.hpp"
+#include "factor/gnfs/fb.hpp"
 #include "factor/gnfs/poly.hpp"
+#include "factor/gnfs/rels.hpp"
+#include "factor/gnfs/sieve.hpp"
 #include "plan/tuning.hpp"
 #include "team/exec.hpp"
 #include <cstddef>
 #include <cstdint>
 
 namespace sbn4::factor {
+
+// Optional special-q lattice siever callback (e.g. plugs in GPU lattice siever `gnfs_gpu_sieve_run`
+// without creating any GPU dependency in pure-CPU libsbn4.a!).
+using gnfs_sieve_fn = status (*)(void *ctx, const exec &e, const gnfs::gnfs_poly &P, const gnfs::gnfs_fb &fb,
+                                 const gnfs::gnfs_sieve_params &params, gnfs::gnfs_rel_pool &pool, frame &scratch,
+                                 gnfs::gnfs_sieve_stats *stats) noexcept;
 
 // Optional linear-algebra solver callback (e.g. plugs in GPU 128-bit Block Lanczos `gf2_block_lanczos_gpu`
 // without creating any GPU dependency in pure-CPU libsbn4.a!).
@@ -40,6 +49,10 @@ struct gnfs_params {
     uint32_t target_avg_weight = 88;
     uint64_t seed = 0x6ef50001ull;
     const char *checkpoint_path = nullptr;  // optional binary relation checkpoint path
+
+    // Optional custom special-q siever (nullptr => built-in CPU sbn4::factor::gnfs::gnfs_sieve_run)
+    gnfs_sieve_fn sieve_cb = nullptr;
+    void *sieve_ctx = nullptr;
 
     // Optional custom GF(2) LA solver (nullptr => built-in CPU sbn4::factor::gf2_block_lanczos)
     gnfs_la_solve_fn la_solve_cb = nullptr;

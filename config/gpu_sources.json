@@ -26,6 +26,16 @@
       "path": "src/factor/gpu/gf2_gpu_driver.cpp",
       "kind": "host",
       "note": "Pure C++ host driver for 128-bit GPU Block Lanczos (Montgomery 1995) and 256-candidate kernel extraction."
+    },
+    {
+      "path": "src/factor/gpu/kernels/gnfs_sieve.gpu.cpp",
+      "kind": "gpu",
+      "note": "Single-source GPU GNFS special-q Franke-Kleinjung bucket lattice siever (K0 small proj, K1 LDS-radix scatter, K2 3-way-reused 32KB LDS sieve + in-LDS factor recovery)."
+    },
+    {
+      "path": "src/factor/gpu/gnfs_gpu_driver.cpp",
+      "kind": "host",
+      "note": "Pure C++ host heterogeneous GPU+CPU GNFS driver (double-buffered GPU lattice sieve + parallel CPU AVX-512 Hensel/IFMA ECM + GPU 128-bit Block Lanczos)."
     }
   ],
   "gates": [
@@ -33,6 +43,11 @@
       "name": "siqs_gpu_gate",
       "path": "tests/gate/siqs_gpu_gate.cpp",
       "timeout_s": 30
+    },
+    {
+      "name": "gnfs_gpu_gate",
+      "path": "tests/gate/gnfs_gpu_gate.cpp",
+      "timeout_s": 45
     }
   ]
 }
