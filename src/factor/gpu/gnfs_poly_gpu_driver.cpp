@@ -601,12 +601,9 @@ status gnfs_poly_select_gpu(const exec &e, const core::limb *N, size_t nm, const
         if (!st.ok()) return st;
         if (gp.enable_timing) (void)gpu::event_record(sl.ev_t1, st_gpu);
 
-        if (!sl.unified) {
-            st = gpu::memcpy_d2h(sl.h_n_jobs, sl.bt.d_n_jobs, sizeof(uint32_t), st_gpu);
-            if (!st.ok()) return st;
-            st = gpu::memcpy_d2h(sl.h_match_hdr, sl.bt.d_match_hdr, 4u * sizeof(uint32_t), st_gpu);
-            if (!st.ok()) return st;
-        }
+        // Keep st_gpu strictly free of D2H transfers on discrete GPUs: queueing D2H on st_gpu
+        // causes head-of-line blocking on the single D2H copy engine against the previous slot's
+        // st_d2h match readout, serializing GPU and CPU!
         st = gpu::event_record(sl.ev_done, st_gpu);
         if (!st.ok()) return st;
         (void)gpu::event_flush(sl.ev_done);
@@ -623,6 +620,15 @@ status gnfs_poly_select_gpu(const exec &e, const core::limb *N, size_t nm, const
         if (gp.enable_timing) {
             float ms = 0.0f;
             if (gpu::event_elapsed_ms(ms, sl.ev_t0, sl.ev_t1).ok()) total_gpu_ms += double(ms);
+        }
+
+        if (!sl.unified) {
+            st = gpu::memcpy_d2h(sl.h_n_jobs, sl.bt.d_n_jobs, sizeof(uint32_t), st_d2h);
+            if (!st.ok()) return st;
+            st = gpu::memcpy_d2h(sl.h_match_hdr, sl.bt.d_match_hdr, 4u * sizeof(uint32_t), st_d2h);
+            if (!st.ok()) return st;
+            st = gpu::stream_sync(st_d2h);
+            if (!st.ok()) return st;
         }
 
         total_jobs += uint64_t(sl.h_n_jobs[0]);
@@ -749,7 +755,7 @@ status gnfs_poly_select_gpu(const exec &e, const core::limb *N, size_t nm, const
         cur ^= 1;
     }
     for (int i = 0; i < 2; ++i) {
-        s = drain_slot(slots[i]);
+        s = drain_slot(slots[(cur + i) & 1]);
         if (!s.ok()) {
             cleanup_all();
             return s;

@@ -650,11 +650,12 @@ status check_launch() noexcept {
 }
 
 #if SBN4_GPU_CUDA
-template <typename KernelFn>
-inline void cuda_prefer_max_shared_poly(KernelFn fn) noexcept {
+template <uint32_t kHtBits, bool kPosIvOnly>
+inline void cuda_prefer_max_shared_poly() noexcept {
     static bool done = false;
     if (!done) {
-        (void)cudaFuncSetAttribute(fn, cudaFuncAttributePreferredSharedMemoryCarveout, cudaSharedmemCarveoutMaxShared);
+        (void)cudaFuncSetAttribute(p2_collide_ht_kernel<kHtBits, kPosIvOnly>,
+                                   cudaFuncAttributePreferredSharedMemoryCarveout, cudaSharedmemCarveoutMaxShared);
         done = true;
     }
 }
@@ -713,14 +714,14 @@ status op_collide_ht(const gnfs_poly_gpu_ctx_dev &ctx, const gnfs_poly_gpu_batch
     } else {
         if (ctx.pos_iv_only) {
 #if SBN4_GPU_CUDA
-            cuda_prefer_max_shared_poly(p2_collide_ht_kernel<13u, true>);
+            cuda_prefer_max_shared_poly<13u, true>();
 #endif
             SBN4_GPU_LAUNCH_T2(p2_collide_ht_kernel, 13u, true, grid, block, 0u, nst, bt.d_jobs, bt.d_n_jobs,
                                bt.d_job_nroots, bt.d_roots, bt.d_crt32, ctx.deg, ctx.k_cap, bt.root_stride, ctx.umax,
                                bt.d_match_hdr, bt.d_matches, bt.match_cap);
         } else {
 #if SBN4_GPU_CUDA
-            cuda_prefer_max_shared_poly(p2_collide_ht_kernel<13u, false>);
+            cuda_prefer_max_shared_poly<13u, false>();
 #endif
             SBN4_GPU_LAUNCH_T2(p2_collide_ht_kernel, 13u, false, grid, block, 0u, nst, bt.d_jobs, bt.d_n_jobs,
                                bt.d_job_nroots, bt.d_roots, bt.d_crt32, ctx.deg, ctx.k_cap, bt.root_stride, ctx.umax,
