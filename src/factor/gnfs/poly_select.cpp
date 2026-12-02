@@ -984,10 +984,64 @@ void double_to_sbig(sbig &out, double v) noexcept {
     }
 }
 
-// Alternating translation + exact multi-degree rotation size optimization (Bai-Bouvier-Kruppa-Zimmermann style).
+// Evaluate Taylor-shifted coefficients of f(x + t) in FP64 (zero-heap, ~15 ns).
+void shift_cd_double(const double *cd, uint32_t deg, double t, double *out) noexcept {
+    for (uint32_t i = 0u; i <= deg; ++i) out[i] = cd[i];
+    if (t == 0.0) return;
+    for (uint32_t k = 0u; k < deg; ++k) {
+        for (uint32_t i = deg; i-- > k;) out[i] += t * out[i + 1u];
+    }
+}
+
+// Solve small m x m (m <= 6) symmetric positive-definite linear system A * x = b
+// with diagonal scaling + partial pivoting for rock-solid FP64 conditioning.
+bool solve_spd_small(const double A_in[6][6], const double b_in[6], uint32_t m, double x_out[6]) noexcept {
+    double D[6];
+    for (uint32_t i = 0u; i < m; ++i) {
+        if (!(A_in[i][i] > 0.0) || !std::isfinite(A_in[i][i])) return false;
+        D[i] = 1.0 / std::sqrt(A_in[i][i]);
+    }
+    double M[6][7]{};
+    for (uint32_t i = 0u; i < m; ++i) {
+        for (uint32_t j = 0u; j < m; ++j) M[i][j] = A_in[i][j] * D[i] * D[j];
+        M[i][i] += 1e-12;
+        M[i][m] = b_in[i] * D[i];
+    }
+    for (uint32_t col = 0u; col < m; ++col) {
+        uint32_t piv = col;
+        double max_a = std::fabs(M[col][col]);
+        for (uint32_t r = col + 1u; r < m; ++r) {
+            const double v = std::fabs(M[r][col]);
+            if (v > max_a) {
+                max_a = v;
+                piv = r;
+            }
+        }
+        if (!(max_a > 1e-14)) return false;
+        if (piv != col) {
+            for (uint32_t c = col; c <= m; ++c) algo::swap(M[col][c], M[piv][c]);
+        }
+        const double inv_p = 1.0 / M[col][col];
+        for (uint32_t r = col + 1u; r < m; ++r) {
+            const double f = M[r][col] * inv_p;
+            for (uint32_t c = col + 1u; c <= m; ++c) M[r][c] -= f * M[col][c];
+        }
+    }
+    for (uint32_t i = m; i-- > 0u;) {
+        double s = M[i][m];
+        for (uint32_t c = i + 1u; c < m; ++c) s -= M[i][c] * x_out[c];
+        x_out[i] = s / M[i][i];
+        if (!std::isfinite(x_out[i])) return false;
+    }
+    for (uint32_t i = 0u; i < m; ++i) x_out[i] *= D[i];
+    return true;
+}
+
+// Joint continuous (t, s) translation + simultaneous multi-degree rotation (up to x^{d-2} * g(x))
+// size optimization (Kleinjung / Bai-Bouvier-Kruppa-Zimmermann style).
 void poly_size_optimize(gnfs_poly &P) noexcept {
     auto refresh_d = [&]() noexcept {
-        for (uint32_t i = 0; i <= P.deg; ++i) {
+        for (uint32_t i = 0u; i <= P.deg; ++i) {
             P.c[i].normalize();
             P.cd[i] = P.c[i].to_double();
         }
@@ -1000,23 +1054,144 @@ void poly_size_optimize(gnfs_poly &P) noexcept {
     refresh_d();
     poly_optimize_skew(P.cd, P.deg, P.skew, P.lognorm);
 
-    const uint32_t max_rot_k = (P.deg >= 4u) ? (P.deg - 3u) : 1u;  // up to x^(d-3)*g(x) (never changes c_d, c_{d-1})
-    for (int outer = 0; outer < 6; ++outer) {
+    const uint32_t d = P.deg;
+    const uint32_t max_rot_k = (d >= 3u) ? (d - 2u) : 0u;  // up to x^(d-2)*g(x), matching CADO size_optimization.c!
+
+    for (int outer = 0; outer < 8; ++outer) {
         bool changed = false;
 
-        // 1. Optimal translation t = round(-c_{d-1} / (d * c_d))
-        if (std::fabs(P.cd[P.deg]) > 0.0) {
-            const double td = -P.cd[P.deg - 1] / (double(P.deg) * P.cd[P.deg]);
-            if (std::fabs(td) >= 0.6 && std::fabs(td) < 4.0e18) {
-                const int64_t t = int64_t(std::llround(td));
-                if (t != 0) {
-                    gnfs_poly cand = P;
-                    poly_translate(cand, t);
-                    double cd_tmp[kMaxDegree + 1];
-                    for (uint32_t i = 0; i <= cand.deg; ++i) cd_tmp[i] = cand.c[i].to_double();
+        // 1. Joint (t, s) translation minimization of L2_skew_lognorm(f(x + t)):
+        //    Includes quadratic c_{d-2}(t) == 0 seeds so Kleinjung polys (c_{d-1} ~ 0, c_{d-2} < 0)
+        //    translate directly into the global L2-norm valley!
+        if (std::fabs(P.cd[d]) > 0.0 && P.g1_d > 0.0 && P.g0_d > 0.0) {
+            const double t_cap = algo::min<double>(4.0e18, 0.25 * (P.g0_d / P.g1_d));
+            if (t_cap >= 1.0) {
+                auto eval_t_ln = [&](double t) noexcept -> double {
+                    if (std::fabs(t) > t_cap) return 1e30;
+                    double cd_sh[kMaxDegree + 1];
+                    shift_cd_double(P.cd, d, t, cd_sh);
                     double sk = 1.0, ln = 1e30;
-                    poly_optimize_skew(cd_tmp, cand.deg, sk, ln);
-                    if (ln < P.lognorm - 1e-6) {
+                    poly_optimize_skew(cd_sh, d, sk, ln);
+                    return ln;
+                };
+
+                double seeds[8];
+                uint32_t ns = 0u;
+                seeds[ns++] = 0.0;
+                const double t_lin = -P.cd[d - 1u] / (double(d) * P.cd[d]);
+                if (std::isfinite(t_lin) && std::fabs(t_lin) <= t_cap) seeds[ns++] = t_lin;
+                const double qa = 0.5 * double(d) * double(d - 1u) * P.cd[d];
+                const double qb = double(d - 1u) * P.cd[d - 1u];
+                const double qc = P.cd[d - 2u];
+                const double disc = qb * qb - 4.0 * qa * qc;
+                double span = algo::max<double>(16.0, 0.5 * P.skew);
+                if (disc > 0.0 && qa > 0.0) {
+                    const double sdisc = std::sqrt(disc);
+                    const double r1 = (-qb - sdisc) / (2.0 * qa);
+                    const double r2 = (-qb + sdisc) / (2.0 * qa);
+                    if (std::fabs(r1) <= t_cap) seeds[ns++] = r1;
+                    if (std::fabs(r2) <= t_cap) seeds[ns++] = r2;
+                    if (std::fabs(0.5 * (t_lin + r1)) <= t_cap) seeds[ns++] = 0.5 * (t_lin + r1);
+                    if (std::fabs(0.5 * (t_lin + r2)) <= t_cap) seeds[ns++] = 0.5 * (t_lin + r2);
+                    span = algo::max<double>(span, 0.5 * std::fabs(r2 - r1));
+                }
+                if (span > t_cap) span = t_cap;
+
+                double best_t = 0.0;
+                double best_v = P.lognorm;
+                for (uint32_t i = 0u; i < ns; ++i) {
+                    const double v = eval_t_ln(seeds[i]);
+                    if (v < best_v) {
+                        best_v = v;
+                        best_t = seeds[i];
+                    }
+                }
+
+                // Golden-section refinement around best_t
+                double lo = best_t - span;
+                double hi = best_t + span;
+                if (lo < -t_cap) lo = -t_cap;
+                if (hi > t_cap) hi = t_cap;
+                constexpr double kPhi = 0.6180339887498948482;
+                double x1 = hi - kPhi * (hi - lo);
+                double x2 = lo + kPhi * (hi - lo);
+                double f1 = eval_t_ln(x1);
+                double f2 = eval_t_ln(x2);
+                for (int it = 0; it < 28; ++it) {
+                    if (f1 < f2) {
+                        hi = x2;
+                        x2 = x1;
+                        f2 = f1;
+                        x1 = hi - kPhi * (hi - lo);
+                        f1 = eval_t_ln(x1);
+                    } else {
+                        lo = x1;
+                        x1 = x2;
+                        f1 = f2;
+                        x2 = lo + kPhi * (hi - lo);
+                        f2 = eval_t_ln(x2);
+                    }
+                }
+                const double t_opt = (f1 < f2) ? x1 : x2;
+                const int64_t t_int = int64_t(std::llround(t_opt));
+                if (t_int != 0) {
+                    gnfs_poly cand = P;
+                    poly_translate(cand, t_int);
+                    if (!cand.g0.is_zero() && !cand.g0.neg) {
+                        double cd_tmp[kMaxDegree + 1];
+                        for (uint32_t i = 0u; i <= d; ++i) cd_tmp[i] = cand.c[i].to_double();
+                        double sk = 1.0, ln = 1e30;
+                        poly_optimize_skew(cd_tmp, d, sk, ln);
+                        if (ln < P.lognorm - 1e-6 && sk <= 1.0e9) {
+                            P = cand;
+                            refresh_d();
+                            P.skew = sk;
+                            P.lognorm = ln;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Simultaneous multi-degree rotation along b_k(x) = x^k * g(x) for k = 0 .. d - 2
+        //    (solves exact (d-1) x (d-1) skewed-L2 Gram system — eliminates coordinate-descent zig-zagging!).
+        const uint32_t m_rot = max_rot_k + 1u;
+        if (m_rot >= 2u && m_rot <= 5u) {
+            double basis[5][kMaxDegree + 1]{};
+            for (uint32_t k = 0u; k < m_rot; ++k) {
+                basis[k][k + 1u] = P.g1_d;
+                basis[k][k] = -P.g0_d;
+            }
+            double G[6][6]{};
+            double rhs[6]{};
+            for (uint32_t i = 0u; i < m_rot; ++i) {
+                rhs[i] = -skewed_dot(P.cd, basis[i], d, P.skew);
+                for (uint32_t j = i; j < m_rot; ++j) {
+                    const double gij = skewed_dot(basis[i], basis[j], d, P.skew);
+                    G[i][j] = gij;
+                    G[j][i] = gij;
+                }
+            }
+            double u_sol[6]{};
+            if (solve_spd_small(G, rhs, m_rot, u_sol)) {
+                gnfs_poly cand = P;
+                bool any_u = false;
+                for (uint32_t k = 0u; k < m_rot; ++k) {
+                    if (std::fabs(u_sol[k]) < 0.5) continue;
+                    sbig us;
+                    double_to_sbig(us, u_sol[k]);
+                    if (!us.is_zero()) {
+                        poly_rotate_term_sbig(cand, k, us);
+                        any_u = true;
+                    }
+                }
+                if (any_u) {
+                    double cd_tmp[kMaxDegree + 1];
+                    for (uint32_t i = 0u; i <= d; ++i) cd_tmp[i] = cand.c[i].to_double();
+                    double sk = 1.0, ln = 1e30;
+                    poly_optimize_skew(cd_tmp, d, sk, ln);
+                    if (ln < P.lognorm - 1e-6 && sk <= algo::max<double>(P.skew * 16.0, 1.0e7)) {
                         P = cand;
                         refresh_d();
                         P.skew = sk;
@@ -1027,38 +1202,14 @@ void poly_size_optimize(gnfs_poly &P) noexcept {
             }
         }
 
-        // 2. Optimal rotation along basis vectors b_k(x) = x^k * g(x) for k = max_rot_k down to 0.
-        // Guard against runaway skewness feedback: never inflate |c[0]| above 16 * |g0| or skew > 16x!
-        for (uint32_t k = max_rot_k + 1u; k-- > 0;) {
-            if (k + 1u >= P.deg) continue;
-            if (k == 0u) {
-                // Only center c[0] modulo g0 if translation pushed |c[0]| > |g0|; never inflate c[0] into runaway skew!
-                if (std::fabs(P.cd[0]) <= std::fabs(P.g0_d)) continue;
-                const double u_c = P.cd[0] / P.g0_d;
-                sbig us;
-                double_to_sbig(us, u_c);
-                if (us.is_zero()) continue;
-                gnfs_poly cand = P;
-                poly_rotate_term_sbig(cand, 0u, us);
-                double cd_tmp[kMaxDegree + 1];
-                for (uint32_t i = 0; i <= cand.deg; ++i) cd_tmp[i] = cand.c[i].to_double();
-                double sk = 1.0, ln = 1e30;
-                poly_optimize_skew(cd_tmp, cand.deg, sk, ln);
-                if (std::fabs(cd_tmp[0]) < std::fabs(P.cd[0]) && ln < P.lognorm + 0.05) {
-                    P = cand;
-                    refresh_d();
-                    P.skew = sk;
-                    P.lognorm = ln;
-                    changed = true;
-                }
-                continue;
-            }
+        // 3. Single-axis fallback sweep k = d - 2 down to 0 (catches discrete rounding improvements).
+        for (uint32_t k = max_rot_k + 1u; k-- > 0u;) {
             double bk[kMaxDegree + 1]{};
             bk[k + 1u] = P.g1_d;
             bk[k] = -P.g0_d;
-            const double denom = skewed_dot(bk, bk, P.deg, P.skew);
+            const double denom = skewed_dot(bk, bk, d, P.skew);
             if (denom <= 0.0) continue;
-            const double num = skewed_dot(P.cd, bk, P.deg, P.skew);
+            const double num = skewed_dot(P.cd, bk, d, P.skew);
             const double u_opt = -num / denom;
             if (std::fabs(u_opt) < 0.6) continue;
             sbig us;
@@ -1067,10 +1218,10 @@ void poly_size_optimize(gnfs_poly &P) noexcept {
             gnfs_poly cand = P;
             poly_rotate_term_sbig(cand, k, us);
             double cd_tmp[kMaxDegree + 1];
-            for (uint32_t i = 0; i <= cand.deg; ++i) cd_tmp[i] = cand.c[i].to_double();
+            for (uint32_t i = 0u; i <= d; ++i) cd_tmp[i] = cand.c[i].to_double();
             double sk = 1.0, ln = 1e30;
-            poly_optimize_skew(cd_tmp, cand.deg, sk, ln);
-            if (ln < P.lognorm - 1e-6 && sk <= P.skew * 16.0) {
+            poly_optimize_skew(cd_tmp, d, sk, ln);
+            if (ln < P.lognorm - 1e-6 && sk <= algo::max<double>(P.skew * 16.0, 1.0e7)) {
                 P = cand;
                 refresh_d();
                 P.skew = sk;
@@ -1179,6 +1330,179 @@ bool build_mixed_base_poly(gnfs_poly &P, const sbig &N, uint32_t deg, uint64_t a
     return true;
 }
 
+// Build exact Kleinjung (2008) polynomial pair given pre-solved (ad, adm1, m, l) satisfying
+// l^2 | (N - ad*m^d - adm1*m^(d-1)*l) and gcd(m, l) == 1. Exact Base-(m, l) centered expansion.
+bool build_kleinjung_poly(gnfs_poly &P, const sbig &N, uint32_t deg, uint64_t ad, int64_t adm1, const sbig &m,
+                          uint64_t l) noexcept {
+    if (l == 0u || m.is_zero() || m.neg) return false;
+    P = {};
+    P.deg = deg;
+    P.c[deg].set_u64(ad);
+    P.c[deg - 1u].set_i64(adm1);
+    P.g1.set_u64(l);
+    P.g0 = m;
+
+    sbig mp[kMaxDegree + 1];
+    mp[0].set_u64(1);
+    for (uint32_t i = 1u; i <= deg; ++i) sbig_mul(mp[i], mp[i - 1u], m);
+
+    sbig T, term, l_sb, quot, rem;
+    l_sb.set_u64(l);
+    sbig_mul_u64(term, mp[deg], ad);
+    sbig_sub(T, N, term);
+    if (sbig_mod_u64(T, l) != 0u) return false;
+    sbig_divmod_abs(quot, rem, T, l_sb);
+    if (!rem.is_zero()) return false;
+    if (T.neg && !quot.is_zero()) quot.neg = true;
+    T = quot;
+
+    sbig_mul_i64(term, mp[deg - 1u], adm1);
+    sbig_sub(T, T, term);
+
+    const uint64_t m_mod_l = sbig_mod_u64(m, l);
+    const uint64_t m_inv_l = nt::invmod_u64(m_mod_l, l);
+    if (m_inv_l == 0u) return false;
+
+    uint64_t minv_pow[kMaxDegree + 1];
+    minv_pow[0] = 1u;
+    for (uint32_t i = 1u; i <= deg; ++i) minv_pow[i] = uint64_t((nt::u128(minv_pow[i - 1u]) * m_inv_l) % l);
+
+    for (uint32_t j = deg - 2u; j >= 1u; --j) {
+        if (sbig_mod_u64(T, l) != 0u) return false;
+        sbig_divmod_abs(quot, rem, T, l_sb);
+        if (!rem.is_zero()) return false;
+        if (T.neg && !quot.is_zero()) quot.neg = true;
+        T = quot;
+
+        // Centered residue a_j == T * m^{-j} (mod l) nearest to T / m^j:
+        sbig qj, rj;
+        sbig_divmod_abs(qj, rj, T, mp[j]);
+        if (T.neg && !qj.is_zero()) qj.neg = true;
+        const uint64_t t_mod = sbig_mod_u64(T, l);
+        const uint64_t target = uint64_t((nt::u128(t_mod) * minv_pow[j]) % l);
+        const uint64_t q_mod = sbig_mod_u64(qj, l);
+        const uint64_t ku = (target + l - q_mod) % l;
+        sbig aj, ks;
+        if (ku <= (l >> 1)) {
+            ks.set_u64(ku);
+            sbig_add(aj, qj, ks);
+        } else {
+            ks.set_u64(l - ku);
+            sbig_sub(aj, qj, ks);
+        }
+        P.c[j] = aj;
+        sbig_mul(term, aj, mp[j]);
+        sbig_sub(T, T, term);
+    }
+
+    if (sbig_mod_u64(T, l) != 0u) return false;
+    sbig_divmod_abs(quot, rem, T, l_sb);
+    if (!rem.is_zero()) return false;
+    if (T.neg && !quot.is_zero()) quot.neg = true;
+    P.c[0] = quot;
+    return true;
+}
+
+uint32_t build_odd_primes_range(uint32_t lo, uint32_t hi, uint32_t *out, uint32_t cap) noexcept {
+    if (lo > hi || cap == 0u) return 0u;
+    uint32_t p = (lo < 3u) ? 3u : (lo | 1u);
+    uint32_t cnt = 0u;
+    for (; p <= hi && cnt < cap; p += 2u) {
+        if (nt::is_prime(p)) out[cnt++] = p;
+    }
+    return cnt;
+}
+
+uint32_t build_congruent_primes(uint32_t lo, uint32_t hi, uint32_t deg, uint32_t *out, uint32_t cap) noexcept {
+    if (lo > hi || cap == 0u || deg < 2u) return 0u;
+    const uint32_t step = (deg & 1u) ? (2u * deg) : deg;
+    uint32_t p = lo;
+    if (p < step + 1u) p = step + 1u;
+    const uint32_t rem = (p - 1u) % step;
+    if (rem != 0u) p += step - rem;
+    uint32_t cnt = 0u;
+    for (; p <= hi && cnt < cap; p += step) {
+        if (nt::is_prime(p)) out[cnt++] = p;
+    }
+    return cnt;
+}
+
+uint64_t primitive_dth_root_mod_p(uint32_t p, uint32_t deg) noexcept {
+    if ((p - 1u) % deg != 0u) return 1u;
+    for (uint64_t g = 2u; g < p; ++g) {
+        const uint64_t z = nt::powmod(g, (p - 1u) / deg, p);
+        if (z == 1u) continue;
+        bool prim = true;
+        for (uint32_t k = 1u; k < deg; ++k) {
+            if (nt::powmod(z, k, p) == 1u) {
+                prim = false;
+                break;
+            }
+        }
+        if (prim) return z;
+    }
+    return 1u;
+}
+
+// Find all roots of x^deg == a (mod p) for odd prime p (deg in {3, 4, 5, 6}, 0 < a < p).
+// Uses precomputed primitive d-th root `zeta` when p == 1 (mod deg). Returns count in [0, deg].
+uint32_t dth_roots_mod_p(uint64_t a, uint32_t deg, uint32_t p, uint64_t zeta, uint64_t *roots_out) noexcept {
+    if (a == 0u) return 0u;
+    if ((p - 1u) % deg == 0u) {
+        const uint64_t r0 = nt::rootmod(a, deg, p);
+        if (r0 == UINT64_MAX) return 0u;
+        uint64_t r = r0;
+        for (uint32_t k = 0u; k < deg; ++k) {
+            roots_out[k] = r;
+            r = (r * zeta) % p;
+        }
+        return deg;
+    }
+    if (deg == 3u || deg == 5u) {
+        // gcd(deg, p - 1) == 1 -> unique root a^(deg^-1 mod (p-1)) mod p
+        const uint64_t e = nt::invmod_u64(deg, p - 1u);
+        roots_out[0] = nt::powmod(a, e, p);
+        return 1u;
+    }
+    if (deg == 4u) {
+        // p == 3 (mod 4): gcd(4, p - 1) == 2 -> 2 roots iff a is QR mod p
+        const uint64_t s = nt::sqrtmod(a, p);
+        if (s == UINT64_MAX) return 0u;
+        uint64_t r = nt::sqrtmod(s, p);
+        if (r == UINT64_MAX) r = nt::sqrtmod(p - s, p);
+        if (r == UINT64_MAX) return 0u;
+        roots_out[0] = r;
+        roots_out[1] = p - r;
+        return 2u;
+    }
+    if (deg == 6u) {
+        // p == 5 (mod 6): gcd(3, p - 1) == 1 -> y = a^(3^-1 mod (p-1)), then sqrtmod(y, p)
+        const uint64_t e3 = nt::invmod_u64(3u, p - 1u);
+        const uint64_t y = nt::powmod(a, e3, p);
+        const uint64_t r = nt::sqrtmod(y, p);
+        if (r == UINT64_MAX) return 0u;
+        roots_out[0] = r;
+        roots_out[1] = p - r;
+        return 2u;
+    }
+    return 0u;
+}
+
+// Lift root x1 of x^deg == n_mod_p2 (mod p) to root r = (x2 - m0_mod_p2) mod p^2 of (m0 + r)^deg == n_mod_p2 (mod p^2).
+inline uint64_t hensel_lift_shift_p2(uint64_t x1, uint32_t deg, uint32_t p, uint64_t p2, uint64_t n_mod_p2,
+                                     uint64_t m0_mod_p2) noexcept {
+    uint64_t xp_d1 = 1u;
+    for (uint32_t j = 0u; j < deg - 1u; ++j) xp_d1 = uint64_t((nt::u128(xp_d1) * x1) % p2);
+    const uint64_t xp_d = uint64_t((nt::u128(xp_d1) * x1) % p2);
+    const uint64_t val = (xp_d + p2 - n_mod_p2) % p2;
+    const uint64_t qv = val / p;
+    const uint64_t deriv = uint64_t((uint64_t(deg) * (xp_d1 % p)) % p);
+    const uint64_t dinv = nt::invmod(deriv, p);
+    const uint64_t delta = (p - (qv * dinv) % p) % p;
+    const uint64_t x2 = (x1 + delta * p) % p2;
+    return (x2 + p2 - m0_mod_p2) % p2;
+}
+
 // Compute integer d-th root floor(A^(1/d)) via Newton iteration on sbig.
 void sbig_iroot(sbig &out, const sbig &A, uint32_t deg) noexcept {
     if (A.is_zero() || A.neg) {
@@ -1271,7 +1595,7 @@ void poly_ropt_sublattice(const gnfs_poly &base, int64_t Mu, int64_t Mv, int64_t
 // launches `poly_ropt_sublattice` over [p_next, 251] around each optimal CRT seed!
 void poly_ropt_crt_climb(const gnfs_poly &base, double max_v_d, double max_u_d, double B0, double B1,
                          gnfs_poly &best_p, uint32_t &ropt_tested) noexcept {
-    if (max_v_d < 1024.0) return;
+    if (max_v_d < 256.0) return;
 
     struct pp_spec {
         uint32_t p;
@@ -1919,94 +2243,118 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
     }
 
     // ------------------------------------------------------------------------
-    // Phase 1B: Parallel Kleinjung (2006/2008) non-monic g(x) = q*x - m search
-    // Scales ad/p_max depth smoothly with digit count and ropt_effort (keeping
-    // effort==1 fast for gates while unleashing deep search for c75..RSA-155!).
+    // Phase 1B: Parallel Kleinjung (2008) Stage 1 (CADO-NFS polyselect.c algorithm):
+    //   Ntilde = d^d * ad^(d-1) * N,  m0 = floor(Ntilde^(1/d)),  incr = 60,
+    //   3-prime collision l = p1 * p2 * q (p1, p2 in [P, 2P], q = product of k small special-q primes)
+    //   via L2-resident 16K generation-tagged hash table on i = (rp - rq) / q^2 mod p^2 in [-umax, umax],
+    //   with small square-factor absorption p^2 | R and exact centered Base-(m, l) construction.
     // ------------------------------------------------------------------------
     if (params.enable_kleinjung && (ndigits >= 50.0 || params.kleinjung_p_max > 0)) {
         const unsigned nw = (e.team.t != nullptr && e.team.width > 1u) ? e.team.width : 1u;
         const bool deep = (params.ropt_effort >= 2u);
-        const uint32_t ad_step = params.ad_step ? params.ad_step : (ndigits >= 85.0 ? 210u : 60u);
+        const uint32_t ad_step = params.ad_step ? params.ad_step : 60u;
         const uint32_t ad_lo = params.ad_min ? params.ad_min : ad_step;
-        uint32_t mult_ad = 12u;
-        if (!deep) {
-            mult_ad = (ndigits >= 90.0) ? (nw >= 4u ? 48u : 16u) : (nw >= 4u ? 24u : 12u);
-        } else if (ndigits >= 115.0) {
-            mult_ad = (nw >= 8u) ? 2400u : 480u;
+
+        uint32_t P_lo = 1500u;
+        if (params.kleinjung_p_max > 0u) {
+            P_lo = params.kleinjung_p_max / 2u;
+        } else if (!deep) {
+            P_lo = (ndigits >= 90.0) ? 5000u : ((ndigits >= 75.0) ? 2500u : 1200u);
         } else if (ndigits >= 95.0) {
-            mult_ad = (nw >= 8u) ? 1600u : 320u;
+            P_lo = 10000u;
         } else if (ndigits >= 85.0) {
-            mult_ad = (nw >= 8u) ? 800u : 200u;
+            P_lo = 8000u;
         } else if (ndigits >= 75.0) {
-            mult_ad = (nw >= 8u) ? 320u : 96u;
+            P_lo = 5000u;
+        } else if (ndigits >= 65.0) {
+            P_lo = 3000u;
         } else {
-            mult_ad = (nw >= 4u) ? 96u : 32u;
+            P_lo = 1500u;
         }
-        if (params.ropt_effort >= 3u) mult_ad = (mult_ad * 3u) / 2u;
+        if (P_lo < 250u) P_lo = 250u;
+        if (P_lo > 12000u) P_lo = 12000u;
+        const uint32_t P_hi = P_lo * 2u;
+
+        uint32_t mult_ad = 32u;
+        uint32_t target_nq = 16u;
+        if (!deep) {
+            mult_ad = (ndigits >= 90.0) ? (nw >= 4u ? 200u : 48u) : ((ndigits >= 75.0) ? 80u : 32u);
+            target_nq = (ndigits >= 90.0) ? 32u : 16u;
+        } else if (ndigits >= 115.0) {
+            mult_ad = (nw >= 8u) ? 8000u : 2000u;
+            target_nq = 128u;
+        } else if (ndigits >= 95.0) {
+            mult_ad = (nw >= 8u) ? 6000u : 1500u;
+            target_nq = 64u;
+        } else if (ndigits >= 85.0) {
+            mult_ad = (nw >= 8u) ? 2500u : 600u;
+            target_nq = 64u;
+        } else if (ndigits >= 75.0) {
+            mult_ad = (nw >= 8u) ? 1000u : 250u;
+            target_nq = 64u;
+        } else if (ndigits >= 65.0) {
+            mult_ad = (nw >= 4u) ? 300u : 100u;
+            target_nq = 32u;
+        } else {
+            mult_ad = (nw >= 4u) ? 120u : 48u;
+            target_nq = 16u;
+        }
+        if (params.ropt_effort >= 3u) {
+            mult_ad *= 2u;
+            if (target_nq < 256u) target_nq *= 2u;
+        }
         const uint32_t ad_hi = params.ad_max ? params.ad_max : (ad_step * mult_ad);
-        uint32_t p_max = params.kleinjung_p_max;
-        if (p_max == 0) {
-            if (!deep)
-                p_max = ndigits >= 95.0 ? 2200u : (ndigits >= 75.0 ? 1200u : 700u);
-            else if (ndigits >= 95.0)
-                p_max = 6000u;
-            else if (ndigits >= 85.0)
-                p_max = 4200u;
-            else if (ndigits >= 75.0)
-                p_max = 2600u;
-            else
-                p_max = 1000u;
+
+        // Precompute prime table P in [P_lo, P_hi], special-q pool q_i == 1 (mod d) < P_lo,
+        // N mod p / p^2, and primitive d-th roots of unity ONCE (shared read-only across all threads!).
+        constexpr uint32_t kMaxP = 1536u;
+        constexpr uint32_t kMaxSqPool = 96u;
+        constexpr uint32_t kHashBits = 14u;
+        constexpr uint32_t kHashCap = 1u << kHashBits;
+        constexpr uint32_t kHashMask = kHashCap - 1u;
+
+        uint32_t p_tab[kMaxP];
+        const uint32_t n_P = build_odd_primes_range(P_lo, P_hi, p_tab, kMaxP);
+        uint64_t p_zeta[kMaxP]{};
+        uint64_t p_Nmod_p[kMaxP]{};
+        uint64_t p_Nmod_p2[kMaxP]{};
+        for (uint32_t i = 0u; i < n_P; ++i) {
+            const uint32_t p = p_tab[i];
+            p_zeta[i] = primitive_dth_root_mod_p(p, deg);
+            p_Nmod_p[i] = sbig_mod_u64(sb_N, p);
+            p_Nmod_p2[i] = sbig_mod_u64(sb_N, uint64_t(p) * uint64_t(p));
         }
 
-        uint32_t kl_primes[1024];
-        const uint32_t n_all = build_small_primes(p_max <= 7500u ? p_max : 7500u, kl_primes, 1024u);
-
-        uint32_t good_p[512];
-        uint32_t n_good_p = 0;
-        for (uint32_t i = 0; i < n_all && n_good_p < 512u; ++i) {
-            const uint32_t p = kl_primes[i];
-            if (p >= 5u && (p % deg) == 1u) good_p[n_good_p++] = p;
+        uint32_t sq_pool[kMaxSqPool];
+        const uint32_t sq_hi = algo::min<uint32_t>(P_lo > 20u ? (P_lo - 1u) : 20u, 2000u);
+        const uint32_t n_sq_pool = build_congruent_primes(5u, sq_hi, deg, sq_pool, kMaxSqPool);
+        uint64_t sq_zeta[kMaxSqPool]{};
+        uint64_t sq_Nmod_p[kMaxSqPool]{};
+        uint64_t sq_Nmod_p2[kMaxSqPool]{};
+        for (uint32_t i = 0u; i < n_sq_pool; ++i) {
+            const uint32_t q = sq_pool[i];
+            sq_zeta[i] = primitive_dth_root_mod_p(q, deg);
+            sq_Nmod_p[i] = sbig_mod_u64(sb_N, q);
+            sq_Nmod_p2[i] = sbig_mod_u64(sb_N, uint64_t(q) * uint64_t(q));
         }
 
-        // Precompute primitive d-th root of unity zeta for each good_p once (shared read-only across all threads!)
-        uint64_t good_zeta[512]{};
-        for (uint32_t pi = 0; pi < n_good_p; ++pi) {
-            const uint32_t p = good_p[pi];
-            uint64_t zeta = 1;
-            for (uint64_t g = 2; g < p; ++g) {
-                const uint64_t z = nt::powmod(g, (p - 1u) / deg, p);
-                if (z != 1) {
-                    bool prim = true;
-                    for (uint32_t k = 1; k < deg; ++k) {
-                        if (nt::powmod(z, k, p) == 1) {
-                            prim = false;
-                            break;
-                        }
-                    }
-                    if (prim) {
-                        zeta = z;
-                        break;
-                    }
-                }
-            }
-            good_zeta[pi] = zeta;
-        }
+        uint32_t absorb_p[64];
+        const uint32_t n_absorb_p = build_small_primes(251u, absorb_p, 64u);
 
-        struct lifted_root {
+        uint64_t d_pow_d = 1u;
+        for (uint32_t j = 0u; j < deg; ++j) d_pow_d *= uint64_t(deg);
+        const int64_t umax = (n_P > 0u) ? (int64_t(p_tab[n_P - 1u]) * int64_t(p_tab[n_P - 1u])) : 0;
+
+        struct p_roots_ad {
             uint32_t p;
-            uint64_t r2;
-            int64_t t0;  // signed shift r2 - m0 centered in (-p^2/2, p^2/2]
+            uint32_t nr;
+            uint64_t r[kMaxDegree];
         };
-        struct col_entry {
-            int64_t t;
-            uint32_t p;
-            bool operator<(const col_entry &o) const noexcept { return t < o.t || (t == o.t && p < o.p); }
-        };
-        constexpr uint32_t kLrCap = 2048u;
-        constexpr uint32_t kColCap = 12288u;
 
         auto search_one_ad = [&](uint32_t ad, gnfs_poly *w_top, double *w_sc, uint32_t &w_ntop, uint32_t &w_tested,
-                                 lifted_root *lroots, col_entry *cbuf) noexcept {
+                                 uint64_t *ht, uint16_t &ht_gen, p_roots_ad *pr_buf, uint64_t *inv_qq) noexcept {
+            if (n_P == 0u || umax <= 0) return;
+
             auto push_w = [&](gnfs_poly &cand) noexcept {
                 ++w_tested;
                 if (poly_content_small(cand) != 1u) return;
@@ -2027,156 +2375,311 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
                 }
             };
 
-            sbig ad_sb, q_div, r_div, m0;
-            ad_sb.set_u64(ad);
-            if (sbig_cmp_abs(sb_N, ad_sb) <= 0) return;
-            sbig_divmod_abs(q_div, r_div, sb_N, ad_sb);
-            sbig_iroot(m0, q_div, deg);
-            if (m0.n == 0 || (m0.n == 1 && m0.w[0] < 1000)) return;
+            // Compute Ntilde = d^d * ad^(d-1) * N and m0 = floor(Ntilde^(1/d))
+            sbig Ntilde = sb_N;
+            sbig_mul_u64(Ntilde, Ntilde, d_pow_d);
+            for (uint32_t j = 0u; j + 1u < deg; ++j) sbig_mul_u64(Ntilde, Ntilde, ad);
+            sbig m0;
+            sbig_iroot(m0, Ntilde, deg);
+            if (m0.n == 0u || (m0.n == 1u && m0.w[0] < 1000u)) return;
+            const double m0_d = m0.to_double();
 
-            // Also evaluate pure Base-m (q = 1) for every smooth ad!
-            {
-                gnfs_poly cand;
-                if (build_mixed_base_poly(cand, sb_N, deg, ad, m0, 1u)) push_w(cand);
-            }
+            // Build lifted roots (m0 + r)^d == Ntilde (mod p^2) for all splitting p in [P_lo, P_hi]
+            uint32_t n_pr = 0u;
+            for (uint32_t pi = 0u; pi < n_P; ++pi) {
+                const uint32_t p = p_tab[pi];
+                if (ad % p == 0u || deg % p == 0u) continue;
+                const uint64_t np = p_Nmod_p[pi];
+                if (np == 0u) continue;
+                uint64_t ad_dm1_p = 1u;
+                const uint64_t ad_p = ad % p;
+                for (uint32_t j = 0u; j + 1u < deg; ++j) ad_dm1_p = (ad_dm1_p * ad_p) % p;
+                const uint64_t nt_p = uint64_t((nt::u128(d_pow_d % p) * ad_dm1_p % p) * np % p);
+                uint64_t r1[kMaxDegree];
+                const uint32_t nr = dth_roots_mod_p(nt_p, deg, p, p_zeta[pi], r1);
+                if (nr == 0u) continue;
 
-            uint32_t n_lr = 0;
-            for (uint32_t pi = 0; pi < n_good_p && n_lr + deg <= kLrCap; ++pi) {
-                const uint32_t p = good_p[pi];
-                if (ad % p == 0) continue;
-                const uint64_t n_mod_p = sbig_mod_u64(sb_N, p);
-                if (n_mod_p == 0) continue;
-                const uint64_t ad_inv = nt::invmod(ad % p, p);
-                const uint64_t rhs = (n_mod_p * ad_inv) % p;
-                const uint64_t r0 = nt::rootmod(rhs, deg, p);
-                if (r0 == UINT64_MAX) continue;
-
-                const uint64_t zeta = good_zeta[pi];
                 const uint64_t p2 = uint64_t(p) * uint64_t(p);
-                const uint64_t n_mod_p2 = sbig_mod_u64(sb_N, p2);
-                const uint64_t m0_mod_p2 = sbig_mod_u64(m0, p2);
+                uint64_t ad_dm1_p2 = 1u;
+                const uint64_t ad_p2 = ad % p2;
+                for (uint32_t j = 0u; j + 1u < deg; ++j) ad_dm1_p2 = uint64_t((nt::u128(ad_dm1_p2) * ad_p2) % p2);
+                const uint64_t nt_p2 =
+                    uint64_t((nt::u128(d_pow_d % p2) * ad_dm1_p2 % p2) * nt::u128(p_Nmod_p2[pi]) % p2);
+                const uint64_t m0_p2 = sbig_mod_u64(m0, p2);
 
-                uint64_t r = r0;
-                for (uint32_t k = 0; k < deg; ++k) {
-                    uint64_t rp_d1 = 1;
-                    for (uint32_t j = 0; j < deg - 1u; ++j) rp_d1 = uint64_t((nt::u128(rp_d1) * r) % p2);
-                    const uint64_t rp_d = uint64_t((nt::u128(rp_d1) * r) % p2);
-                    const uint64_t val = (uint64_t((nt::u128(ad) * rp_d) % p2) + p2 - n_mod_p2) % p2;
-                    const uint64_t q_val = val / p;
-                    const uint64_t deriv = uint64_t((nt::u128(deg) * ad % p) * (rp_d1 % p) % p);
-                    const uint64_t dinv = nt::invmod(deriv, p);
-                    const uint64_t delta = (p - (q_val * dinv) % p) % p;
-                    const uint64_t r2 = (r + delta * p) % p2;
+                p_roots_ad &dst = pr_buf[n_pr++];
+                dst.p = p;
+                dst.nr = nr;
+                for (uint32_t j = 0u; j < nr; ++j) dst.r[j] = hensel_lift_shift_p2(r1[j], deg, p, p2, nt_p2, m0_p2);
+            }
+            if (n_pr < 2u) return;
 
-                    const uint64_t diff_p2 = (m0_mod_p2 + p2 - r2) % p2;
-                    const int64_t signed_diff =
-                        (diff_p2 <= p2 / 2u) ? int64_t(diff_p2) : int64_t(diff_p2) - int64_t(p2);
-                    sbig m_cand, d_sb;
-                    d_sb.set_i64(signed_diff);
-                    sbig_sub(m_cand, m0, d_sb);
-                    if (!m_cand.neg && !m_cand.is_zero()) {
-                        gnfs_poly cand;
-                        if (build_mixed_base_poly(cand, sb_N, deg, ad, m_cand, p)) push_w(cand);
-                    }
-                    lroots[n_lr++] = {p, r2, -signed_diff};
-                    r = (r * zeta) % p;
+            auto handle_match = [&](uint32_t p1, uint32_t p2, int64_t i_val, uint64_t q, uint64_t rq) noexcept {
+                uint64_t l = uint64_t(p1) * uint64_t(p2);
+                if (q > 1u) {
+                    if (l > (1ull << 61) / q) return;
+                    l *= q;
                 }
+                const uint64_t dad = uint64_t(deg) * uint64_t(ad);
+                const uint64_t l_inv_check = nt::invmod_u64(l % dad, dad);
+                if (l_inv_check == 0u) return;
+
+                // mtilde = m0 + rq + i_val * q^2
+                sbig mtilde = m0;
+                if (rq > 0u) {
+                    sbig rsb;
+                    rsb.set_u64(rq);
+                    sbig_add(mtilde, mtilde, rsb);
+                }
+                if (i_val != 0) {
+                    sbig q2i;
+                    q2i.set_u64(q * q);
+                    sbig_mul_i64(q2i, q2i, i_val);
+                    sbig_add(mtilde, mtilde, q2i);
+                }
+                if (mtilde.neg || mtilde.is_zero()) return;
+
+                // R = (Ntilde - mtilde^d) / l^2; absorb any extra small square factors p^2 | R into l!
+                sbig mt_d, R, l_sb, quot, rem;
+                mt_d.set_u64(1);
+                for (uint32_t j = 0u; j < deg; ++j) sbig_mul(mt_d, mt_d, mtilde);
+                sbig_sub(R, Ntilde, mt_d);
+                l_sb.set_u64(l);
+                if (sbig_mod_u64(R, l) != 0u) return;
+                sbig_divmod_abs(quot, rem, R, l_sb);
+                if (!rem.is_zero()) return;
+                if (R.neg && !quot.is_zero()) quot.neg = true;
+                R = quot;
+                if (sbig_mod_u64(R, l) != 0u) return;
+                sbig_divmod_abs(quot, rem, R, l_sb);
+                if (!rem.is_zero()) return;
+                if (R.neg && !quot.is_zero()) quot.neg = true;
+                R = quot;
+
+                for (uint32_t si = 0u; si < n_absorb_p && !R.is_zero(); ++si) {
+                    const uint32_t sp = absorb_p[si];
+                    if (deg % sp == 0u || ad % sp == 0u) continue;
+                    const uint64_t sp2 = uint64_t(sp) * uint64_t(sp);
+                    while (l <= (1ull << 61) / sp && !R.is_zero() && sbig_mod_u64(R, sp2) == 0u) {
+                        l *= sp;
+                        sbig sp2_sb;
+                        sp2_sb.set_u64(sp2);
+                        sbig_divmod_abs(quot, rem, R, sp2_sb);
+                        if (R.neg && !quot.is_zero()) quot.neg = true;
+                        R = quot;
+                    }
+                }
+
+                // Recover centered a_{d-1} == mtilde / l (mod d*ad) and m = (mtilde - a_{d-1}*l) / (d*ad)
+                const uint64_t l_inv_dad = nt::invmod_u64(l % dad, dad);
+                if (l_inv_dad == 0u) return;
+                const uint64_t adm1_u = uint64_t((nt::u128(sbig_mod_u64(mtilde, dad)) * l_inv_dad) % dad);
+                const int64_t adm1 = (adm1_u * 2u >= dad) ? (int64_t(adm1_u) - int64_t(dad)) : int64_t(adm1_u);
+
+                sbig al, num, m, dad_sb;
+                al.set_u64(l);
+                sbig_mul_i64(al, al, adm1);
+                sbig_sub(num, mtilde, al);
+                if (num.neg || num.is_zero()) return;
+                dad_sb.set_u64(dad);
+                sbig_divmod_abs(m, rem, num, dad_sb);
+                if (!rem.is_zero() || m.is_zero()) return;
+
+                gnfs_poly cand;
+                if (!build_kleinjung_poly(cand, sb_N, deg, ad, adm1, m, l)) return;
+                // CADO polyselect.c sign filter: reject when a_{d-2} has same sign as a_d > 0
+                if (deg >= 4u && !cand.c[deg - 2u].is_zero() && !cand.c[deg - 2u].neg) return;
+                push_w(cand);
+            };
+
+            auto run_collision_for_sq = [&](uint64_t q, uint64_t rq, bool use_inv_qq) noexcept {
+                if (++ht_gen == 0u) {
+                    std::memset(ht, 0, kHashCap * sizeof(uint64_t));
+                    ht_gen = 1u;
+                }
+                const uint64_t gen_hi = uint64_t(ht_gen) << 48u;
+                uint32_t n_ins = 0u;
+
+                auto insert_i = [&](int64_t iv, uint32_t p) noexcept {
+                    const uint32_t k32 = uint32_t(int32_t(iv));
+                    uint32_t h = uint32_t((uint64_t(k32) * 0x9e3779b185ebca87ull) >> (64u - kHashBits)) & kHashMask;
+                    for (uint32_t probe = 0u; probe < kHashCap; ++probe) {
+                        const uint64_t slot = ht[h];
+                        if ((slot >> 48u) != uint64_t(ht_gen)) {
+                            ht[h] = gen_hi | (uint64_t(p) << 32u) | uint64_t(k32);
+                            ++n_ins;
+                            return;
+                        }
+                        if (uint32_t(slot) == k32) {
+                            const uint32_t p1 = uint32_t((slot >> 32u) & 0xffffu);
+                            if (p1 != p) handle_match(p1, p, iv, q, rq);
+                        }
+                        h = (h + 1u) & kHashMask;
+                    }
+                };
+
+                for (uint32_t idx = 0u; idx < n_pr && n_ins < (kHashCap * 3u) / 4u; ++idx) {
+                    const uint32_t p = pr_buf[idx].p;
+                    const uint64_t p2 = uint64_t(p) * uint64_t(p);
+                    const uint32_t nr = pr_buf[idx].nr;
+                    const uint64_t rq_p2 = use_inv_qq ? (rq % p2) : 0u;
+                    const uint64_t invq = use_inv_qq ? inv_qq[idx] : 1u;
+                    if (use_inv_qq && invq == 0u) continue;
+                    for (uint32_t j = 0u; j < nr; ++j) {
+                        uint64_t u = pr_buf[idx].r[j];
+                        if (use_inv_qq) {
+                            const uint64_t diff = (u >= rq_p2) ? (u - rq_p2) : (u + p2 - rq_p2);
+                            u = uint64_t((nt::u128(diff) * invq) % p2);
+                        }
+                        for (int64_t iv = int64_t(u); iv <= umax; iv += int64_t(p2)) insert_i(iv, p);
+                        for (int64_t iv = int64_t(u) - int64_t(p2); iv >= -umax; iv -= int64_t(p2)) insert_i(iv, p);
+                    }
+                }
+            };
+
+            // 1. Direct 2-prime collisions (q = 1, l = p1 * p2) — essential for c50..c80 and bonus for c90+!
+            if (double(umax) < 0.25 * m0_d) {
+                run_collision_for_sq(1u, 0u, false);
             }
 
-            // Kleinjung (2008) exact sorted collision search over q = p1 * p2:
-            // Filter to medium-large primes p in [p_col_lo, p_col_hi] and search tight window [-T_lim, T_lim]
-            // so BOTH p1^2 and p2^2 divide N - ad*(m0 + t)^d with |t| << (p1*p2)^2 / (4*ad)!
-            if (ndigits >= 70.0 && n_lr >= 2u) {
-                const uint32_t p_col_lo = (ndigits >= 95.0) ? 500u : ((ndigits >= 85.0) ? 350u : 200u);
-                const uint32_t p_col_hi = p_col_lo * 6u;
-                const int64_t T_lim = int64_t(p_col_lo) * int64_t(p_col_lo) * 48;
-                uint32_t n_col = 0;
-                for (uint32_t i = 0; i < n_lr && n_col < kColCap; ++i) {
-                    const uint32_t pi = lroots[i].p;
-                    if (pi < p_col_lo || pi > p_col_hi) continue;
-                    const int64_t p2 = int64_t(pi) * int64_t(pi);
-                    const int64_t t0 = lroots[i].t0;
-                    int64_t k_lim = T_lim / p2 + 1;
-                    if (k_lim > 48) k_lim = 48;
-                    for (int64_t k = -k_lim; k <= k_lim && n_col < kColCap; ++k) {
-                        const int64_t t = t0 + k * p2;
-                        if (t >= -T_lim && t <= T_lim) cbuf[n_col++] = {t, pi};
-                    }
-                }
-                algo::sort(cbuf, cbuf + n_col);
-                uint32_t exact_hits = 0;
-                for (uint32_t i = 0; i + 1u < n_col && exact_hits < 96u; ++i) {
-                    if (cbuf[i].t != cbuf[i + 1u].t) continue;
-                    const uint64_t p1 = cbuf[i].p;
-                    const uint64_t p2 = cbuf[i + 1u].p;
-                    if (p1 == p2) continue;
-                    const uint64_t q = p1 * p2;
-                    sbig m_cand, t_sb;
-                    t_sb.set_i64(cbuf[i].t);
-                    sbig_add(m_cand, m0, t_sb);
-                    if (!m_cand.neg && !m_cand.is_zero()) {
-                        gnfs_poly cand;
-                        if (build_mixed_base_poly(cand, sb_N, deg, ad, m_cand, q)) {
-                            push_w(cand);
-                            ++exact_hits;
-                        }
-                    }
-                }
+            // 2. Special-q 3-prime collisions (l = p1 * p2 * q, matching CADO-NFS collision_on_sq!)
+            uint32_t sq_p[kMaxSqPool];
+            uint64_t sq_r[kMaxSqPool][kMaxDegree];
+            uint32_t n_sq = 0u;
+            for (uint32_t si = 0u; si < n_sq_pool; ++si) {
+                const uint32_t q = sq_pool[si];
+                if (ad % q == 0u || deg % q == 0u) continue;
+                const uint64_t nq_p = sq_Nmod_p[si];
+                if (nq_p == 0u) continue;
+                uint64_t ad_dm1 = 1u;
+                const uint64_t ad_q = ad % q;
+                for (uint32_t j = 0u; j + 1u < deg; ++j) ad_dm1 = (ad_dm1 * ad_q) % q;
+                const uint64_t nt_q = uint64_t((nt::u128(d_pow_d % q) * ad_dm1 % q) * nq_p % q);
+                uint64_t r1[kMaxDegree];
+                const uint32_t nr = dth_roots_mod_p(nt_q, deg, q, sq_zeta[si], r1);
+                if (nr != deg) continue;
 
-                // Tight CRT pair backup when exact birthday hits < 16
-                if (exact_hits < 16u) {
-                    const uint32_t stride = n_lr > 160u ? (n_lr / 160u) : 1u;
-                    uint32_t pairs_tried = 0;
-                    for (uint32_t i = 0; i < n_lr && pairs_tried < 48u; i += stride) {
-                        const uint64_t p1 = lroots[i].p;
-                        const uint64_t p1_2 = p1 * p1;
-                        for (uint32_t j = i + 1u; j < n_lr && pairs_tried < 48u; j += stride) {
-                            const uint64_t p2 = lroots[j].p;
-                            if (p1 == p2) continue;
-                            const uint64_t p2_2 = p2 * p2;
-                            const uint64_t q = p1 * p2;
-                            const uint64_t q2 = p1_2 * p2_2;
-                            const uint64_t p1_2_inv_p2_2 = nt::invmod_u64(p1_2 % p2_2, p2_2);
-                            if (p1_2_inv_p2_2 == 0) continue;
-                            const uint64_t k_crt = uint64_t(
-                                (nt::u128((lroots[j].r2 + p2_2 - (lroots[i].r2 % p2_2)) % p2_2) * p1_2_inv_p2_2) %
-                                p2_2);
-                            const uint64_t r_q2 = lroots[i].r2 + p1_2 * k_crt;
-                            const uint64_t m0_q2 = sbig_mod_u64(m0, q2);
-                            const uint64_t d_q2 = (m0_q2 + q2 - r_q2) % q2;
-                            const uint64_t abs_d = d_q2 <= (q2 >> 1) ? d_q2 : (q2 - d_q2);
-                            if (abs_d > (q2 >> 5)) continue;
-                            ++pairs_tried;
-                            sbig m_cand, d_sb;
-                            d_sb.set_u64(abs_d);
-                            if (d_q2 <= (q2 >> 1))
-                                sbig_sub(m_cand, m0, d_sb);
-                            else
-                                sbig_add(m_cand, m0, d_sb);
-                            if (!m_cand.neg && !m_cand.is_zero()) {
-                                gnfs_poly cand;
-                                if (build_mixed_base_poly(cand, sb_N, deg, ad, m_cand, q)) push_w(cand);
+                const uint64_t q2 = uint64_t(q) * uint64_t(q);
+                uint64_t ad_dm1_q2 = 1u;
+                const uint64_t ad_q2 = ad % q2;
+                for (uint32_t j = 0u; j + 1u < deg; ++j) ad_dm1_q2 = uint64_t((nt::u128(ad_dm1_q2) * ad_q2) % q2);
+                const uint64_t nt_q2 =
+                    uint64_t((nt::u128(d_pow_d % q2) * ad_dm1_q2 % q2) * nt::u128(sq_Nmod_p2[si]) % q2);
+                const uint64_t m0_q2 = sbig_mod_u64(m0, q2);
+
+                sq_p[n_sq] = q;
+                for (uint32_t j = 0u; j < deg; ++j) sq_r[n_sq][j] = hensel_lift_shift_p2(r1[j], deg, q, q2, nt_q2, m0_q2);
+                ++n_sq;
+            }
+            if (n_sq == 0u) return;
+
+            // Choose optimal number k of special-q prime factors (cap k <= 3 for deg==4 so g1 stays in
+            // 10^12..10^14, preserving rich BKVZ ropt rotation space for deep alpha = -5..-6.5!)
+            const double umax_d = double(umax);
+            const uint32_t k_cap = (deg <= 4u) ? 3u : 4u;
+            uint32_t k = 0u;
+            uint64_t prod_r = 1u;
+            double q_est = 1.0;
+            while (k < n_sq && k < k_cap && prod_r < target_nq) {
+                const double nq_val = q_est * double(sq_p[k]);
+                if (nq_val > double(1ull << 30)) break;
+                if (umax_d * umax_d * nq_val >= m0_d) break;
+                if (umax_d * nq_val * nq_val >= 0.25 * m0_d) break;
+                q_est = nq_val;
+                prod_r *= deg;
+                ++k;
+            }
+            if (k == 0u) return;
+
+            uint32_t idx_q[8]{};
+            for (uint32_t t = 0u; t < k; ++t) idx_q[t] = t;
+            uint32_t curr_nq = 0u;
+
+            for (;;) {
+                uint64_t q = 1u;
+                bool q_ok = true;
+                for (uint32_t t = 0u; t < k; ++t) {
+                    if (q > (1ull << 30) / sq_p[idx_q[t]]) {
+                        q_ok = false;
+                        break;
+                    }
+                    q *= sq_p[idx_q[t]];
+                }
+                const double qd = double(q);
+                if (q_ok && umax_d * umax_d * qd < m0_d && umax_d * qd * qd < 0.25 * m0_d) {
+                    // Precompute 1 / q^2 (mod p^2) ONCE for all d^k roots of this q!
+                    for (uint32_t idx = 0u; idx < n_pr; ++idx) {
+                        const uint64_t p2 = uint64_t(pr_buf[idx].p) * uint64_t(pr_buf[idx].p);
+                        const uint64_t qp = q % p2;
+                        const uint64_t q2p = uint64_t((nt::u128(qp) * qp) % p2);
+                        inv_qq[idx] = nt::invmod_u64(q2p, p2);
+                    }
+
+                    uint32_t ind_qr[8]{};
+                    for (;;) {
+                        uint64_t mod_acc = 1u;
+                        uint64_t rq_acc = 0u;
+                        for (uint32_t t = 0u; t < k; ++t) {
+                            const uint32_t qi = sq_p[idx_q[t]];
+                            const uint64_t qi2 = uint64_t(qi) * uint64_t(qi);
+                            const uint64_t rt = sq_r[idx_q[t]][ind_qr[t]];
+                            if (t == 0u) {
+                                mod_acc = qi2;
+                                rq_acc = rt;
+                            } else {
+                                const uint64_t inv = nt::invmod_u64(mod_acc % qi2, qi2);
+                                const uint64_t diff = (rt + qi2 - (rq_acc % qi2)) % qi2;
+                                const uint64_t step = uint64_t((nt::u128(diff) * inv) % qi2);
+                                rq_acc += step * mod_acc;
+                                mod_acc *= qi2;
                             }
                         }
+                        run_collision_for_sq(q, rq_acc, true);
+                        if (++curr_nq >= target_nq) break;
+
+                        bool more_r = false;
+                        for (uint32_t t = k; t-- > 0u;) {
+                            if (ind_qr[t] + 1u < deg) {
+                                ++ind_qr[t];
+                                more_r = true;
+                                break;
+                            }
+                            ind_qr[t] = 0u;
+                        }
+                        if (!more_r) break;
                     }
                 }
+                if (curr_nq >= target_nq) break;
+
+                bool more_c = false;
+                for (uint32_t pos = k; pos-- > 0u;) {
+                    if (idx_q[pos] + (k - pos) < n_sq) {
+                        ++idx_q[pos];
+                        for (uint32_t j = pos + 1u; j < k; ++j) idx_q[j] = idx_q[j - 1u] + 1u;
+                        more_c = true;
+                        break;
+                    }
+                }
+                if (!more_c) break;
             }
         };
 
         const uint32_t n_ad = (ad_hi >= ad_lo) ? ((ad_hi - ad_lo) / ad_step + 1u) : 0u;
-        const size_t par_need = size_t(nw) * (kMaxKeep * (sizeof(gnfs_poly) + sizeof(double)) +
-                                              kLrCap * sizeof(lifted_root) + kColCap * sizeof(col_entry) + 64u) +
-                                16384u;
+        const size_t per_w_need = kMaxKeep * (sizeof(gnfs_poly) + sizeof(double)) + kHashCap * sizeof(uint64_t) +
+                                  kMaxP * (sizeof(p_roots_ad) + sizeof(uint64_t)) + 128u;
+        const size_t par_need = size_t(nw) * per_w_need + 16384u;
         if (nw > 1u && n_ad >= 2u && e.stack.room() >= par_need) {
             frame_scope psc(e.stack);
             gnfs_poly *w_top = e.stack.take<gnfs_poly>(size_t(nw) * kMaxKeep);
             double *w_sc = e.stack.take<double>(size_t(nw) * kMaxKeep);
             uint32_t *w_ntop = e.stack.take<uint32_t>(nw);
             uint32_t *w_tested = e.stack.take<uint32_t>(nw);
-            lifted_root *w_lr = e.stack.take<lifted_root>(size_t(nw) * kLrCap);
-            col_entry *w_cb = e.stack.take<col_entry>(size_t(nw) * kColCap);
+            uint64_t *w_ht = e.stack.take<uint64_t>(size_t(nw) * kHashCap);
+            p_roots_ad *w_pr = e.stack.take<p_roots_ad>(size_t(nw) * kMaxP);
+            uint64_t *w_inv = e.stack.take<uint64_t>(size_t(nw) * kMaxP);
             std::memset(w_ntop, 0, size_t(nw) * sizeof(uint32_t));
             std::memset(w_tested, 0, size_t(nw) * sizeof(uint32_t));
+            std::memset(w_ht, 0, size_t(nw) * kHashCap * sizeof(uint64_t));
 
             struct par_kl_ctx {
                 decltype(search_one_ad) *fn;
@@ -2185,35 +2688,37 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
                 double *w_sc;
                 uint32_t *w_ntop;
                 uint32_t *w_tested;
-                lifted_root *w_lr;
-                col_entry *w_cb;
+                uint64_t *w_ht;
+                p_roots_ad *w_pr;
+                uint64_t *w_inv;
                 std::atomic<uint32_t> next_i{0};
-            } kctx{&search_one_ad, ad_lo, ad_step, n_ad, w_top, w_sc, w_ntop, w_tested, w_lr, w_cb, {0}};
+            } kctx{&search_one_ad, ad_lo, ad_step, n_ad, w_top, w_sc, w_ntop, w_tested, w_ht, w_pr, w_inv, {0}};
 
             team_run(
                 e.team,
                 [](void *vp, unsigned rank, unsigned /*width*/) {
                     auto *c = static_cast<par_kl_ctx *>(vp);
+                    uint16_t gen = 0u;
                     for (;;) {
                         const uint32_t idx = c->next_i.fetch_add(1u, std::memory_order_relaxed);
                         if (idx >= c->n_ad) break;
                         const uint32_t ad = c->ad_lo + idx * c->ad_step;
                         (*c->fn)(ad, c->w_top + size_t(rank) * kMaxKeep, c->w_sc + size_t(rank) * kMaxKeep,
-                                 c->w_ntop[rank], c->w_tested[rank], c->w_lr + size_t(rank) * kLrCap,
-                                 c->w_cb + size_t(rank) * kColCap);
+                                 c->w_ntop[rank], c->w_tested[rank], c->w_ht + size_t(rank) * kHashCap, gen,
+                                 c->w_pr + size_t(rank) * kMaxP, c->w_inv + size_t(rank) * kMaxP);
                     }
                 },
                 &kctx);
 
-            for (unsigned r = 0; r < nw; ++r) {
+            for (unsigned r = 0u; r < nw; ++r) {
                 candidates_tested += w_tested[r];
-                for (uint32_t i = 0; i < w_ntop[r]; ++i) {
+                for (uint32_t i = 0u; i < w_ntop[r]; ++i) {
                     const double sc = w_sc[size_t(r) * kMaxKeep + i];
                     if (n_top < kMaxKeep || sc < top_score[n_top - 1]) {
                         uint32_t ins = n_top < kMaxKeep ? n_top++ : kMaxKeep - 1u;
                         top[ins] = w_top[size_t(r) * kMaxKeep + i];
                         top_score[ins] = sc;
-                        while (ins > 0 && top_score[ins] < top_score[ins - 1]) {
+                        while (ins > 0u && top_score[ins] < top_score[ins - 1]) {
                             algo::swap(top[ins], top[ins - 1]);
                             algo::swap(top_score[ins], top_score[ins - 1]);
                             --ins;
@@ -2223,11 +2728,16 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
             }
         } else {
             frame_scope ssc(e.stack);
-            if (e.stack.room() >= kLrCap * sizeof(lifted_root) + kColCap * sizeof(col_entry) + 256u) {
-                lifted_root *lroots = e.stack.take<lifted_root>(kLrCap);
-                col_entry *cbuf = e.stack.take<col_entry>(kColCap);
-                for (uint32_t idx = 0; idx < n_ad; ++idx) {
-                    search_one_ad(ad_lo + idx * ad_step, top, top_score, n_top, candidates_tested, lroots, cbuf);
+            const size_t ser_need = kHashCap * sizeof(uint64_t) + kMaxP * (sizeof(p_roots_ad) + sizeof(uint64_t)) + 256u;
+            if (e.stack.room() >= ser_need) {
+                uint64_t *ht = e.stack.take<uint64_t>(kHashCap);
+                p_roots_ad *pr_buf = e.stack.take<p_roots_ad>(kMaxP);
+                uint64_t *inv_qq = e.stack.take<uint64_t>(kMaxP);
+                std::memset(ht, 0, kHashCap * sizeof(uint64_t));
+                uint16_t gen = 0u;
+                for (uint32_t idx = 0u; idx < n_ad; ++idx) {
+                    search_one_ad(ad_lo + idx * ad_step, top, top_score, n_top, candidates_tested, ht, gen, pr_buf,
+                                  inv_qq);
                 }
             }
         }

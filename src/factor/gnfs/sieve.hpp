@@ -47,7 +47,7 @@ struct gnfs_sieve_stats {
 inline float gnfs_auto_fudge(uint32_t lpb, uint32_t mfb, float explicit_fudge) noexcept {
     if (explicit_fudge > 0.0f) return explicit_fudge;
     // For 3LP (mfb > 2*lpb), cap at ~2.60*lpb so false survivors stay bounded (CADO-NFS lambda ~ 2.5-2.7).
-    // For 2LP (mfb <= 2*lpb), mfb + 1.0 maximizes relations/sq on GPU while trimming >mfb+1 tail noise.
+    // For 2LP (mfb <= 2*lpb), mfb + 1.5 maximizes relations/sq & GPU throughput (CPU drain stays hidden!).
     if (mfb > 2u * lpb) {
         const float f = 2.60f * float(lpb);
         return (f < float(mfb)) ? f : float(mfb);

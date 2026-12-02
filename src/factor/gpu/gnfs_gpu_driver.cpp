@@ -104,8 +104,9 @@ inline bool is_sprp2_any(nt::u128 v) noexcept {
 uint32_t compute_gpu_bkt_cap(uint32_t lim, uint32_t W, uint32_t B_reg) noexcept {
     if (lim <= W) return 128u;
     const double ratio = std::log(std::log(double(lim)) / std::log(double(W > 4u ? W : 4u)));
-    const double expected = double(B_reg) * (ratio > 0.05 ? ratio : 0.05);
-    uint32_t cap = uint32_t(expected * 1.55 + 512.0);
+    // K1 skips even-even (i, j) pairs (MOD2 filter -> 0.75x bucket fill), saving 25% VRAM & DRAM traffic!
+    const double expected = double(B_reg) * 0.75 * (ratio > 0.05 ? ratio : 0.05);
+    uint32_t cap = uint32_t(expected * 1.60 + 512.0);
     if (cap < 1024u) cap = 1024u;
     cap = (cap + 63u) & ~63u;
     return cap;

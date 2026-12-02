@@ -36,12 +36,6 @@ struct ideal_pair {
     bool operator<(const ideal_pair &o) const noexcept { return id < o.id || (id == o.id && rel < o.rel); }
 };
 
-struct rel_weight {
-    uint32_t w;
-    uint32_t rel;
-    bool operator<(const rel_weight &o) const noexcept { return w > o.w || (w == o.w && rel < o.rel); }  // descending
-};
-
 struct col_deg_pair {
     uint32_t deg;
     uint32_t col;
@@ -53,8 +47,18 @@ struct col_node {
     uint32_t next;
 };
 
-// Parallel 256-bucket MSD radix-partitioned sort for any key-extractable array `arr[0..n)`.
+// Parallel 256-bucket hash-partitioned grouping sort for any 64-bit-keyed array `arr[0..n)`.
+// All elements with identical `key_fn(x)` land in the same uniform bucket and are sorted by `operator<`
+// within each bucket (so equal keys are always contiguous; avoids skew when top key bits are sparse/tagged,
+// e.g. GNFS 64-bit ideal IDs whose top 2 bits encode side!).
 // Falls back to serial `algo::sort` when n < 16384 or width <= 1 or scratch lacks room for tmp[n].
+inline unsigned radix_hash_bucket(uint64_t k) noexcept {
+    k ^= k >> 33u;
+    k *= 0xff51afd7ed558ccdull;
+    k ^= k >> 33u;
+    return unsigned(k >> 56u);
+}
+
 template <class T, class KeyFn>
 void parallel_radix_sort(T *arr, size_t n, KeyFn key_fn, const team_view &tv, frame &scratch) noexcept {
     if (n <= 1u) return;
@@ -69,31 +73,14 @@ void parallel_radix_sort(T *arr, size_t n, KeyFn key_fn, const team_view &tv, fr
     size_t *hist = scratch.take<size_t>(size_t(nw) * 256u);
     size_t bkt_off[257]{};
 
-    // Determine highest varying byte of key so 256 buckets are well-distributed (works for both hashes & small IDs!).
-    uint64_t k_or = 0, k_and = ~uint64_t(0);
-    const size_t step = n > 1024u ? (n >> 10) : 1u;
-    for (size_t i = 0; i < n; i += step) {
-        const uint64_t k = key_fn(arr[i]);
-        k_or |= k;
-        k_and &= k;
-    }
-    const uint64_t diff = k_or ^ k_and;
-    if (diff == 0) {
-        algo::sort(arr, arr + n);
-        return;
-    }
-    const unsigned top_bit = 63u - unsigned(__builtin_clzll(diff));
-    const unsigned shift = top_bit >= 7u ? (top_bit - 7u) : 0u;
-
     struct ctx_t {
         T *arr;
         T *tmp;
         size_t n;
-        unsigned shift;
         size_t *hist;
         size_t *bkt_off;
         KeyFn key_fn;
-    } ctx{arr, tmp, n, shift, hist, bkt_off, key_fn};
+    } ctx{arr, tmp, n, hist, bkt_off, key_fn};
 
     // Phase 1: parallel per-rank 256-bin histogram
     team_run(
@@ -104,7 +91,7 @@ void parallel_radix_sort(T *arr, size_t n, KeyFn key_fn, const team_view &tv, fr
             const size_t end = (c->n * (rank + 1u)) / width;
             size_t *lh = c->hist + size_t(rank) * 256u;
             std::memset(lh, 0, 256u * sizeof(size_t));
-            for (size_t i = beg; i < end; ++i) ++lh[(c->key_fn(c->arr[i]) >> c->shift) & 255u];
+            for (size_t i = beg; i < end; ++i) ++lh[radix_hash_bucket(c->key_fn(c->arr[i]))];
         },
         &ctx);
 
@@ -129,7 +116,7 @@ void parallel_radix_sort(T *arr, size_t n, KeyFn key_fn, const team_view &tv, fr
             const size_t end = (c->n * (rank + 1u)) / width;
             size_t *lh = c->hist + size_t(rank) * 256u;
             for (size_t i = beg; i < end; ++i) {
-                const unsigned b = unsigned((c->key_fn(c->arr[i]) >> c->shift) & 255u);
+                const unsigned b = radix_hash_bucket(c->key_fn(c->arr[i]));
                 c->tmp[lh[b]++] = c->arr[i];
             }
         },
@@ -182,59 +169,188 @@ status filter_prune_merge_pack(size_t R, uint32_t total_cols, uint32_t lp_col_st
                                const filter_params &params, frame &persist, frame &scratch, filter_result &out) noexcept {
     out.purged_rels = uint32_t(alive_rels);
     out.purged_cols = alive_cols + num_fixed_dense;
-    if (alive_rels <= size_t(alive_cols) + size_t(num_fixed_dense)) {
+    const uint32_t min_ex = params.min_excess > 0u ? params.min_excess : 1u;
+    if (alive_rels < size_t(alive_cols) + size_t(num_fixed_dense) + size_t(min_ex)) {
         out.enough_relations = false;
         return ok_status();
     }
 
-    // Step 4: Excess clique pruning (drop heaviest relations that cannot create new singletons).
+    // Step 4: Cavallar / CADO-NFS 2-Clique Excess Removal (purge.keep = target_excess + 64, e.g. 160).
+    // Connected components of the degree-2 ideal graph are merged-weight cliques: deleting 1 relation
+    // from a heavy tree-clique triggers singleton peeling that removes the ENTIRE clique for only 1 unit
+    // of excess (and never overshoots below `keep`)!
     size_t excess = alive_rels - (size_t(alive_cols) + size_t(num_fixed_dense));
-    const size_t prune_hi = size_t(params.target_excess) + 64u;
-    const size_t prune_lo = size_t(params.target_excess) + 32u;
-    if (excess > prune_hi) {
-        frame_scope rw_sc(scratch);
-        rel_weight *rw = scratch.take<rel_weight>(alive_rels);
-        size_t idx = 0;
-        for (size_t r = 0; r < R; ++r) {
-            if (alive[r]) rw[idx++] = {rel_ptr[r + 1u] - rel_ptr[r], uint32_t(r)};
-        }
-        algo::sort(rw, rw + idx);
-        for (size_t i = 0; i < idx && excess > prune_lo; ++i) {
-            const uint32_t r = rw[i].rel;
-            bool safe = true;
-            for (uint32_t k = rel_ptr[r]; k < rel_ptr[r + 1u]; ++k) {
-                if (col_deg[rel_cols[k]] < 3u) {
-                    safe = false;
+    const size_t keep = size_t(params.target_excess) + 64u;
+    if (excess > keep) {
+        frame_scope clq_sc(scratch);
+        const size_t need_clq = size_t(total_cols) * 3u * sizeof(uint32_t) + R * 3u * sizeof(uint32_t) +
+                                alive_rels * sizeof(uint32_t) + 4096u;
+        if (scratch.room() >= need_clq) {
+            uint32_t *col_xor = scratch.take<uint32_t>(total_cols);
+            uint32_t *col_first = scratch.take<uint32_t>(total_cols);
+            uint32_t *queue = scratch.take<uint32_t>(total_cols);
+            uint32_t *uf_par = scratch.take<uint32_t>(R);
+            uint32_t *uf_w = scratch.take<uint32_t>(R);
+            uint32_t *uf_rep = scratch.take<uint32_t>(R);
+            uint32_t *live_r = scratch.take<uint32_t>(alive_rels);
+
+            std::memset(col_xor, 0, size_t(total_cols) * sizeof(uint32_t));
+            size_t n_live = 0;
+            for (size_t r = 0; r < R; ++r) {
+                if (!alive[r]) continue;
+                live_r[n_live++] = uint32_t(r);
+                for (uint32_t k = rel_ptr[r]; k < rel_ptr[r + 1u]; ++k) col_xor[rel_cols[k]] ^= uint32_t(r);
+            }
+
+            auto uf_find = [&](uint32_t x) noexcept -> uint32_t {
+                while (uf_par[x] != x) {
+                    uf_par[x] = uf_par[uf_par[x]];
+                    x = uf_par[x];
+                }
+                return x;
+            };
+
+            uint32_t w_hist[4096];
+            for (int pass = 0; pass < 24 && excess > keep; ++pass) {
+                size_t new_live = 0;
+                for (size_t idx = 0; idx < n_live; ++idx) {
+                    const uint32_t r = live_r[idx];
+                    if (!alive[r]) continue;
+                    live_r[new_live++] = r;
+                    uf_par[r] = r;
+                    uf_w[r] = rel_ptr[r + 1u] - rel_ptr[r];
+                    uf_rep[r] = r;
+                }
+                n_live = new_live;
+                if (n_live == 0) break;
+
+                std::memset(col_first, 0xff, size_t(total_cols) * sizeof(uint32_t));
+                for (size_t idx = 0; idx < n_live; ++idx) {
+                    const uint32_t r = live_r[idx];
+                    for (uint32_t k = rel_ptr[r]; k < rel_ptr[r + 1u]; ++k) {
+                        const uint32_t c = rel_cols[k];
+                        if (col_deg[c] != 2u) continue;
+                        if (col_first[c] == kNil) {
+                            col_first[c] = r;
+                        } else {
+                            uint32_t a = uf_find(col_first[c]);
+                            uint32_t b = uf_find(r);
+                            if (a != b) {
+                                uf_par[b] = a;
+                                const uint32_t wa = uf_w[a] + uf_w[b];
+                                uf_w[a] = (wa >= 2u) ? (wa - 2u) : 0u;
+                                if ((rel_ptr[uf_rep[b] + 1u] - rel_ptr[uf_rep[b]]) >
+                                    (rel_ptr[uf_rep[a] + 1u] - rel_ptr[uf_rep[a]])) {
+                                    uf_rep[a] = uf_rep[b];
+                                }
+                            } else if (uf_w[a] >= 2u) {
+                                uf_w[a] -= 2u;
+                            }
+                        }
+                    }
+                }
+
+                // O(n_live) exact top-k selection by merged clique weight via 4096-bin histogram!
+                std::memset(w_hist, 0, sizeof(w_hist));
+                size_t n_clq = 0;
+                for (size_t idx = 0; idx < n_live; ++idx) {
+                    const uint32_t r = live_r[idx];
+                    if (uf_par[r] == r) {
+                        const uint32_t w = uf_w[r] < 4095u ? uf_w[r] : 4095u;
+                        ++w_hist[w];
+                        ++n_clq;
+                    }
+                }
+                if (n_clq == 0) break;
+
+                const size_t diff = excess - keep;
+                const size_t batch = (diff <= 64u) ? diff : (diff <= 512u ? ((diff + 1u) >> 1) : ((diff * 2u) / 3u));
+                uint32_t w_cut = 0;
+                size_t above_cnt = 0;
+                for (uint32_t w = 4096u; w-- > 0u;) {
+                    if (above_cnt + w_hist[w] >= batch) {
+                        w_cut = w;
+                        break;
+                    }
+                    above_cnt += w_hist[w];
+                }
+                size_t eq_rem = batch > above_cnt ? (batch - above_cnt) : 0u;
+
+                size_t deleted = 0;
+                size_t qt = 0;
+                for (size_t idx = 0; idx < n_live && deleted < batch; ++idx) {
+                    const uint32_t root = live_r[idx];
+                    if (uf_par[root] != root) continue;
+                    const uint32_t w = uf_w[root] < 4095u ? uf_w[root] : 4095u;
+                    if (w < w_cut) continue;
+                    if (w == w_cut) {
+                        if (eq_rem == 0u) continue;
+                        --eq_rem;
+                    }
+                    const uint32_t r = uf_rep[root];
+                    if (!alive[r]) continue;
+                    alive[r] = 0u;
+                    --alive_rels;
+                    ++deleted;
+                    for (uint32_t k = rel_ptr[r]; k < rel_ptr[r + 1u]; ++k) {
+                        const uint32_t c = rel_cols[k];
+                        col_xor[c] ^= r;
+                        if (--col_deg[c] == 1u) queue[qt++] = c;
+                    }
+                }
+                if (deleted == 0) break;
+
+                size_t qh = 0;
+                while (qh < qt) {
+                    const uint32_t c = queue[qh++];
+                    if (col_deg[c] != 1u) continue;
+                    const uint32_t r = col_xor[c];
+                    if (!alive[r]) continue;
+                    alive[r] = 0u;
+                    --alive_rels;
+                    for (uint32_t k = rel_ptr[r]; k < rel_ptr[r + 1u]; ++k) {
+                        const uint32_t c2 = rel_cols[k];
+                        col_xor[c2] ^= r;
+                        if (--col_deg[c2] == 1u) queue[qt++] = c2;
+                    }
+                }
+
+                alive_cols = 0u;
+                for (uint32_t c = 0; c < total_cols; ++c) {
+                    if (col_deg[c] >= 2u) ++alive_cols;
+                }
+                if (alive_rels <= size_t(alive_cols) + size_t(num_fixed_dense)) {
+                    excess = 0;
                     break;
                 }
+                excess = alive_rels - (size_t(alive_cols) + size_t(num_fixed_dense));
             }
-            if (!safe) continue;
-            alive[r] = 0u;
-            --alive_rels;
-            --excess;
-            for (uint32_t k = rel_ptr[r]; k < rel_ptr[r + 1u]; ++k) --col_deg[rel_cols[k]];
+            out.purged_rels = uint32_t(alive_rels);
+            out.purged_cols = alive_cols + num_fixed_dense;
         }
-        out.purged_rels = uint32_t(alive_rels);
     }
 
-    // Step 5: Cavallar/Bouvier Markowitz k-way Merge into compact active slots [0 .. S).
+    // Step 5: Exact Cavallar/Bouvier Markowitz k-way Merge (priority-0 deg-1/2 queue + binary min-fill heap).
     const uint32_t S = uint32_t(alive_rels);
     size_t purged_nnz = 0;
     for (size_t r = 0; r < R; ++r) {
         if (alive[r]) purged_nnz += rel_ptr[r + 1u] - rel_ptr[r];
     }
 
+    const size_t q12_cap = size_t(total_cols) + 64u;
+    const size_t heap_cap = size_t(total_cols) * 3u + 1024u;
     const size_t hist_cap = size_t(S) * 8u + 1024u;
     const size_t fixed_56 =
         size_t(S) * (sizeof(uint32_t) * 4u + 1u + (num_fixed_dense ? sizeof(uint64_t) : 0u)) +
-        size_t(total_cols) * (sizeof(uint32_t) * 2u + sizeof(col_deg_pair)) +
-        hist_cap * sizeof(merge_op) + 65536u;
-    const size_t min_an_bytes = (purged_nnz + 256u) * (sizeof(uint32_t) + sizeof(col_node));
+        size_t(total_cols) * (sizeof(uint32_t) * 3u + 1u + sizeof(col_deg_pair)) +
+        q12_cap * sizeof(uint32_t) + heap_cap * sizeof(uint64_t) + hist_cap * sizeof(merge_op) + 65536u;
+    const size_t min_an_units = (purged_nnz > size_t(S) ? purged_nnz : size_t(S)) + 256u;
+    const size_t min_an_bytes = min_an_units * (sizeof(uint32_t) + sizeof(col_node));
     if (scratch.room() < fixed_56 + min_an_bytes) {
         return status{code::insufficient, subject::memory_bytes, 0, fixed_56 + min_an_bytes, scratch.room()};
     }
     const size_t max_an_units = (scratch.room() - fixed_56) / (sizeof(uint32_t) + sizeof(col_node));
-    const size_t want_cap = purged_nnz * 10u + size_t(S) * 64u + 4096u;
+    const size_t want_cap = purged_nnz * 16u + size_t(S) * 128u + 4096u;
     const size_t arena_cap = want_cap < max_an_units ? want_cap : max_an_units;
     const size_t node_cap = arena_cap;
 
@@ -252,6 +368,16 @@ status filter_prune_merge_pack(size_t R, uint32_t total_cols, uint32_t lp_col_st
 
     uint32_t *col_head = scratch.take<uint32_t>(total_cols);
     for (uint32_t c = 0; c < total_cols; ++c) col_head[c] = kNil;
+
+    uint32_t *q12 = scratch.take<uint32_t>(q12_cap);
+    uint8_t *in_q12 = scratch.take<uint8_t>(total_cols);
+    std::memset(in_q12, 0, size_t(total_cols));
+    size_t q12_h = 0, q12_t = 0;
+
+    uint64_t *heap = scratch.take<uint64_t>(heap_cap);
+    uint32_t *col_hcost = scratch.take<uint32_t>(total_cols);
+    std::memset(col_hcost, 0xff, size_t(total_cols) * sizeof(uint32_t));
+    size_t heap_sz = 0;
 
     merge_op *hist = scratch.take<merge_op>(hist_cap);
     size_t hist_len = 0;
@@ -281,86 +407,202 @@ status filter_prune_merge_pack(size_t R, uint32_t total_cols, uint32_t lp_col_st
 
     uint32_t active_slots = S;
     size_t active_nnz = purged_nnz;
+    const uint32_t max_k_lim = params.max_merge_deg <= 32u ? params.max_merge_deg : 32u;
 
+    auto q12_push = [&](uint32_t c) noexcept {
+        if (!in_q12[c]) {
+            in_q12[c] = 1u;
+            q12[q12_t] = c;
+            if (++q12_t == q12_cap) q12_t = 0;
+        }
+    };
+
+    auto heap_push = [&](uint32_t cost, uint32_t c) noexcept {
+        if (cost >= col_hcost[c] || heap_sz >= heap_cap) return;
+        col_hcost[c] = cost;
+        const uint64_t val = (uint64_t(cost) << 32u) | uint64_t(c);
+        size_t i = heap_sz++;
+        heap[i] = val;
+        while (i > 0u) {
+            const size_t p = (i - 1u) >> 1u;
+            if (heap[p] <= heap[i]) break;
+            algo::swap(heap[p], heap[i]);
+            i = p;
+        }
+    };
+
+    auto heap_pop = [&]() noexcept -> uint64_t {
+        const uint64_t top = heap[0];
+        const uint64_t last = heap[--heap_sz];
+        if (heap_sz > 0u) {
+            size_t i = 0u;
+            for (;;) {
+                const size_t l = (i << 1u) + 1u;
+                if (l >= heap_sz) break;
+                const size_t r = l + 1u;
+                const size_t ch = (r < heap_sz && heap[r] < heap[l]) ? r : l;
+                if (last <= heap[ch]) break;
+                heap[i] = heap[ch];
+                i = ch;
+            }
+            heap[i] = last;
+        }
+        return top;
+    };
+
+    // Gather live members of column `c` while compacting dead/stale/duplicate nodes in-place!
     auto gather_live_members = [&](uint32_t c, uint32_t *members, uint32_t cap) noexcept -> uint32_t {
         uint32_t cnt = 0;
-        for (uint32_t ni = col_head[c]; ni != kNil; ni = nodes[ni].next) {
+        uint32_t prev = kNil;
+        uint32_t ni = col_head[c];
+        while (ni != kNil) {
+            const uint32_t nxt = nodes[ni].next;
             const uint32_t sl = nodes[ni].slot;
-            if (!slot_alive[sl]) continue;
-            if (!sorted_contains(arena + slot_off[sl], slot_len[sl], c)) continue;
+            if (!slot_alive[sl] || !sorted_contains(arena + slot_off[sl], slot_len[sl], c)) {
+                if (prev == kNil)
+                    col_head[c] = nxt;
+                else
+                    nodes[prev].next = nxt;
+                ni = nxt;
+                continue;
+            }
             bool dup = false;
-            for (uint32_t m = 0; m < cnt; ++m) {
+            const uint32_t chk = cnt < cap ? cnt : cap;
+            for (uint32_t m = 0; m < chk; ++m) {
                 if (members[m] == sl) {
                     dup = true;
                     break;
                 }
             }
-            if (!dup && cnt < cap) members[cnt++] = sl;
+            if (dup) {
+                if (prev == kNil)
+                    col_head[c] = nxt;
+                else
+                    nodes[prev].next = nxt;
+                ni = nxt;
+                continue;
+            }
+            if (cnt < cap) members[cnt] = sl;
+            ++cnt;
+            prev = ni;
+            ni = nxt;
         }
         return cnt;
     };
 
-    auto try_merge_col = [&](uint32_t c, uint32_t max_k, bool is_lp) noexcept -> bool {
-        if (col_deg[c] == 0u || col_deg[c] > max_k) return false;
-        uint32_t members[32];
-        const uint32_t cap = max_k < 32u ? max_k : 32u;
-        const uint32_t k = gather_live_members(c, members, cap);
-        if (k == 0u) {
-            col_deg[c] = 0u;
-            col_head[c] = kNil;
-            return false;
+    auto schedule_col = [&](uint32_t c, bool use_heap) noexcept {
+        const uint32_t deg = col_deg[c];
+        if (deg == 0u) return;
+        if (deg <= 2u) {
+            q12_push(c);
+            return;
         }
+        if (!use_heap || deg > max_k_lim) return;
+        uint32_t mem[34];
+        const uint32_t k = gather_live_members(c, mem, 34u);
+        if (k <= 2u) {
+            col_deg[c] = k;
+            if (k >= 1u) q12_push(c);
+            else col_head[c] = kNil;
+            return;
+        }
+        if (k > max_k_lim) return;
+        uint32_t min_w = slot_len[mem[0]];
+        for (uint32_t m = 1u; m < k; ++m) {
+            if (slot_len[mem[m]] < min_w) min_w = slot_len[mem[m]];
+        }
+        const uint32_t cost = (k - 2u) * min_w;
+        heap_push(cost, c);
+    };
+
+    // In-place compaction of `arena` + zero-tombstone rebuild of `col_head`/`nodes` whenever bump
+    // buffers approach capacity. Reuses `nodes[]` temporarily to sort live slots by ascending `slot_off`,
+    // so `memmove` down to offset 0..active_nnz is strictly overlap-safe with zero extra memory!
+    auto compact_arena_and_nodes = [&]() noexcept {
+        size_t n_live = 0;
+        for (uint32_t s = 0; s < S; ++s) {
+            if (slot_alive[s]) nodes[n_live++] = {s, slot_off[s]};
+        }
+        algo::sort(nodes, nodes + n_live,
+                   [](const col_node &a, const col_node &b) noexcept { return a.next < b.next; });
+        size_t new_off = 0;
+        for (size_t i = 0; i < n_live; ++i) {
+            const uint32_t s = nodes[i].slot;
+            const uint32_t old_off = nodes[i].next;
+            const uint32_t len = slot_len[s];
+            if (len > 0u && new_off != size_t(old_off)) {
+                std::memmove(arena + new_off, arena + old_off, size_t(len) * sizeof(uint32_t));
+            }
+            slot_off[s] = uint32_t(new_off);
+            new_off += len;
+        }
+        arena_used = new_off;
+        for (uint32_t c = 0; c < total_cols; ++c) col_head[c] = kNil;
+        node_used = 0;
+        for (uint32_t s = 0; s < S; ++s) {
+            if (!slot_alive[s]) continue;
+            const uint32_t *scols = arena + slot_off[s];
+            const uint32_t len = slot_len[s];
+            for (uint32_t j = 0; j < len; ++j) {
+                const uint32_t cc = scols[j];
+                nodes[node_used] = {s, col_head[cc]};
+                col_head[cc] = uint32_t(node_used++);
+            }
+        }
+    };
+
+    auto execute_merge = [&](uint32_t c, const uint32_t *members, uint32_t k, uint32_t piv_idx, bool is_lp,
+                             bool use_heap) noexcept -> bool {
         if (k == 1u) {
-            // Singleton created by cancellation: retire slot & its columns (preserves excess).
             const uint32_t p = members[0];
             slot_alive[p] = 0u;
             --active_slots;
             active_nnz -= slot_len[p];
             const uint32_t *pc = arena + slot_off[p];
-            for (uint32_t j = 0; j < slot_len[p]; ++j)
-                if (col_deg[pc[j]] > 0u) --col_deg[pc[j]];
+            for (uint32_t j = 0; j < slot_len[p]; ++j) {
+                const uint32_t c2 = pc[j];
+                if (col_deg[c2] > 0u) {
+                    --col_deg[c2];
+                    if (c2 != c && col_deg[c2] >= 1u && col_deg[c2] <= max_k_lim) schedule_col(c2, use_heap);
+                }
+            }
             col_deg[c] = 0u;
             col_head[c] = kNil;
+            col_hcost[c] = UINT32_MAX;
             return true;
         }
-        if (k > max_k) return false;
 
-        // Pick lightest member slot as pivot (Cavallar / Markowitz minimum-fill pivot)
-        uint32_t piv_idx = 0;
-        uint32_t min_w = slot_len[members[0]];
-        for (uint32_t m = 1u; m < k; ++m) {
-            if (slot_len[members[m]] < min_w) {
-                min_w = slot_len[members[m]];
-                piv_idx = m;
-            }
-        }
         const uint32_t p = members[piv_idx];
         const uint32_t wp = slot_len[p];
-
-        size_t need_arena = 0;
-        for (uint32_t m = 0; m < k; ++m) {
-            if (m != piv_idx) need_arena += slot_len[members[m]] + wp;
-        }
-        if (arena_used + need_arena > arena_cap) return false;
-        if (node_used + size_t(k - 1u) * wp > node_cap) return false;
-        if (hist_len + (k - 1u) > hist_cap) return false;
-
-        // Density guard for k >= 3 (keep matrix compact & prevent over-merging tiny matrices below excess!)
         if (!is_lp && k >= 3u) {
             if (active_slots <= params.target_excess + num_fixed_dense + 96u) return false;
             const size_t est_nnz = active_nnz + size_t(k - 2u) * wp;
             if (est_nnz > size_t(params.target_avg_weight) * (active_slots - 1u)) return false;
         }
         if (active_slots <= params.target_excess + num_fixed_dense + 16u) return false;
+        if (hist_len + (k - 1u) > hist_cap) return false;
 
-        // Retire pivot p
+        size_t need_arena = 0;
+        for (uint32_t m = 0; m < k; ++m) {
+            if (m != piv_idx) need_arena += slot_len[members[m]] + wp;
+        }
+        const size_t need_nodes = size_t(k - 1u) * wp;
+        if (arena_used + need_arena > arena_cap || node_used + need_nodes > node_cap) {
+            compact_arena_and_nodes();
+            if (arena_used + need_arena > arena_cap || node_used + need_nodes > node_cap) return false;
+        }
+
+        // Retire pivot p (save old degrees so we only reschedule columns whose net degree strictly dropped)
+        uint32_t p_deg0[1024];
         slot_alive[p] = 0u;
         --active_slots;
         active_nnz -= wp;
         const uint32_t *pcols = arena + slot_off[p];
         const uint64_t pdense = slot_dense ? slot_dense[p] : 0ull;
         for (uint32_t j = 0; j < wp; ++j) {
-            if (col_deg[pcols[j]] > 0u) --col_deg[pcols[j]];
+            const uint32_t c2 = pcols[j];
+            if (j < 1024u) p_deg0[j] = col_deg[c2];
+            if (col_deg[c2] > 0u) --col_deg[c2];
         }
 
         // Merge p into each remaining member slot r
@@ -405,7 +647,58 @@ status filter_prune_merge_pack(size_t R, uint32_t total_cols, uint32_t lp_col_st
 
         col_deg[c] = 0u;
         col_head[c] = kNil;
+        col_hcost[c] = UINT32_MAX;
+
+        // Reschedule only pivot columns that fell into deg <= 2 or strictly decreased in degree!
+        for (uint32_t j = 0; j < wp; ++j) {
+            const uint32_t c2 = pcols[j];
+            if (c2 == c) continue;
+            const uint32_t d = col_deg[c2];
+            if (d == 0u || d > max_k_lim) continue;
+            if (d <= 2u) {
+                q12_push(c2);
+            } else if (use_heap && (j >= 1024u || d < p_deg0[j])) {
+                schedule_col(c2, true);
+            }
+        }
         return true;
+    };
+
+    auto try_merge_col = [&](uint32_t c, uint32_t max_k, bool is_lp, bool use_heap) noexcept -> bool {
+        if (col_deg[c] == 0u || col_deg[c] > max_k) return false;
+        uint32_t members[34];
+        const uint32_t k = gather_live_members(c, members, 34u);
+        if (k == 0u) {
+            col_deg[c] = 0u;
+            col_head[c] = kNil;
+            col_hcost[c] = UINT32_MAX;
+            return false;
+        }
+        if (k == 1u) return execute_merge(c, members, 1u, 0u, is_lp, use_heap);
+        if (k > max_k) {
+            col_deg[c] = k;
+            return false;
+        }
+        uint32_t piv_idx = 0;
+        uint32_t min_w = slot_len[members[0]];
+        for (uint32_t m = 1u; m < k; ++m) {
+            if (slot_len[members[m]] < min_w) {
+                min_w = slot_len[members[m]];
+                piv_idx = m;
+            }
+        }
+        return execute_merge(c, members, k, piv_idx, is_lp, use_heap);
+    };
+
+    auto drain_q12 = [&](bool use_heap) noexcept {
+        while (q12_h != q12_t) {
+            const uint32_t c = q12[q12_h];
+            if (++q12_h == q12_cap) q12_h = 0;
+            in_q12[c] = 0u;
+            if (col_deg[c] == 1u || col_deg[c] == 2u) {
+                try_merge_col(c, 2u, c >= lp_col_start, use_heap);
+            }
+        }
     };
 
     // Pass 5a: Eliminate LP columns first when separated (SIQS)
@@ -413,25 +706,71 @@ status filter_prune_merge_pack(size_t R, uint32_t total_cols, uint32_t lp_col_st
         const uint32_t lp_max_k = params.max_merge_deg > 12u ? params.max_merge_deg : 12u;
         for (uint32_t k = 2u; k <= lp_max_k; ++k) {
             for (uint32_t c = lp_col_start; c < total_cols; ++c) {
-                if (col_deg[c] >= 1u && col_deg[c] <= k) try_merge_col(c, k, true);
+                if (col_deg[c] >= 1u && col_deg[c] <= k) try_merge_col(c, k, true, false);
             }
         }
     }
 
-    // Pass 5b: Merge sparse columns (k = 2 .. max_merge_deg; k = 2 always reduces nnz & row count!)
-    for (uint32_t k = 2u; k <= params.max_merge_deg; ++k) {
-        for (uint32_t c = total_cols; c-- > 0u;) {
-            if (col_deg[c] >= 1u && col_deg[c] <= k) try_merge_col(c, k, c >= lp_col_start);
-        }
+    // Pass 5b: Collapse ALL degree-1/2 chains unconditionally via priority-0 queue BEFORE any k >= 3 fill-in!
+    for (uint32_t c = 0; c < total_cols; ++c) {
+        if (col_deg[c] == 1u || col_deg[c] == 2u) q12_push(c);
     }
+    drain_q12(false);
 
-    // Pass 5c: Final sweep for any newly created singletons / degree-2 chains
-    for (int pass = 0; pass < 2; ++pass) {
-        bool any = false;
+    // Pass 5c: Exact Markowitz min-fill binary heap over all remaining sparse columns (k = 3 .. max_merge_deg)
+    if (max_k_lim >= 3u) {
         for (uint32_t c = 0; c < total_cols; ++c) {
-            if (col_deg[c] == 1u || col_deg[c] == 2u) any |= try_merge_col(c, 2u, c >= lp_col_start);
+            if (col_deg[c] >= 3u && col_deg[c] <= max_k_lim) schedule_col(c, true);
         }
-        if (!any) break;
+
+        while (heap_sz > 0u) {
+            drain_q12(true);
+            if (active_slots <= params.target_excess + num_fixed_dense + 96u) break;
+            if (active_nnz >= size_t(params.target_avg_weight) * active_slots) break;
+
+            const uint64_t entry = heap_pop();
+            const uint32_t old_cost = uint32_t(entry >> 32u);
+            const uint32_t c = uint32_t(entry);
+            if (old_cost != col_hcost[c]) continue;  // superseded stale entry
+            col_hcost[c] = UINT32_MAX;
+
+            if (col_deg[c] == 0u || col_deg[c] > max_k_lim) continue;
+            uint32_t members[34];
+            const uint32_t k = gather_live_members(c, members, 34u);
+            if (k == 0u) {
+                col_deg[c] = 0u;
+                col_head[c] = kNil;
+                continue;
+            }
+            if (k <= 2u) {
+                execute_merge(c, members, k, 0u, c >= lp_col_start, true);
+                continue;
+            }
+            if (k > max_k_lim) {
+                col_deg[c] = k;
+                continue;
+            }
+            uint32_t piv_idx = 0;
+            uint32_t min_w = slot_len[members[0]];
+            for (uint32_t m = 1u; m < k; ++m) {
+                if (slot_len[members[m]] < min_w) {
+                    min_w = slot_len[members[m]];
+                    piv_idx = m;
+                }
+            }
+            const uint32_t cur_cost = (k - 2u) * min_w;
+            if (cur_cost > old_cost && heap_sz < heap_cap) {
+                heap_push(cur_cost, c);
+                continue;
+            }
+            if (!execute_merge(c, members, k, piv_idx, c >= lp_col_start, true)) {
+                // Stop if global density or arena budget reached
+                if (active_nnz + size_t(k - 2u) * min_w > size_t(params.target_avg_weight) * (active_slots - 1u)) {
+                    break;
+                }
+            }
+        }
+        drain_q12(false);
     }
 
     // Step 6: Exact recount & final matrix packing into `persist`
@@ -580,7 +919,8 @@ void filter_bytes(size_t num_rels, uint32_t fb_size, size_t raw_entries, size_t 
     const size_t step2_peak = R * 6u * sizeof(lp_entry) + 65536u;  // includes parallel radix tmp
     const size_t step5_peak = S_est * (sizeof(uint32_t) * 4u + 1u) +
                               merge_nnz * (sizeof(uint32_t) + sizeof(col_node)) + max_hist * sizeof(merge_op) +
-                              max_cols * (sizeof(uint32_t) * 2u + sizeof(col_deg_pair)) + 262144u;
+                              max_cols * (sizeof(uint32_t) * 4u + 1u + sizeof(uint64_t) * 3u + sizeof(col_deg_pair)) +
+                              262144u;
     scratch_bytes = base_scratch + (step2_peak > step5_peak ? step2_peak : step5_peak) + 262144u;
 }
 
@@ -807,8 +1147,8 @@ void filter_ideals_bytes(size_t num_rels, size_t total_entries, size_t est_surv_
     const size_t E = total_entries > R * 8u ? total_entries : R * 8u;
     const size_t S_est = est_surv_slots > 0 ? est_surv_slots : R;
     const size_t max_cols = S_est * 2u + 4096u;
-    const size_t persist_nnz = S_est * 128u + 65536u;
-    const size_t merge_nnz = S_est * 160u + 65536u;
+    const size_t persist_nnz = S_est * 180u + 65536u;
+    const size_t merge_nnz = S_est * 240u + 65536u;
     const size_t max_hist = S_est * 8u + 4096u;
 
     persist_bytes = S_est * sizeof(uint32_t) * 2u + max_hist * sizeof(merge_op) + S_est * sizeof(uint64_t) +
@@ -821,7 +1161,8 @@ void filter_ideals_bytes(size_t num_rels, size_t total_entries, size_t est_surv_
     const size_t step5_peak = E * sizeof(uint32_t) + R * (sizeof(uint32_t) + 1u) +
                               S_est * (sizeof(uint32_t) * 4u + sizeof(uint64_t) + 1u) +
                               merge_nnz * (sizeof(uint32_t) + sizeof(col_node)) + max_hist * sizeof(merge_op) +
-                              max_cols * (sizeof(uint32_t) * 4u + sizeof(col_deg_pair)) + 524288u;
+                              max_cols * (sizeof(uint32_t) * 5u + 1u + sizeof(uint64_t) * 3u + sizeof(col_deg_pair)) +
+                              524288u;
     scratch_bytes = (step2_peak > step5_peak ? step2_peak : step5_peak) + 524288u;
 }
 

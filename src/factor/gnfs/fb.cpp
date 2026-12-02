@@ -458,6 +458,14 @@ int gnfs_classify_alg_prime(const gnfs_fb &fb, const gnfs_poly &P, uint64_t p, u
                     return n;
                 }
                 if (nd.first_child == UINT32_MAX) {
+                    if (nd.is_dead_else) {
+                        // Exact inert/constant-valuation branch (0 lifted roots in Q_p): emit constant bad-ideal col!
+                        if (nd.col_const != UINT32_MAX) {
+                            cols_out[0] = make_bad_col(nd.col_const);
+                            return 1;
+                        }
+                        return 0;
+                    }
                     // Depth-capped unsplit repeated root: reject relation to guarantee 100% exactness
                     return -1;
                 }

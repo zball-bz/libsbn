@@ -336,6 +336,7 @@ SBN4_GPU_GLOBAL __launch_bounds__(256) void k1_scatter_4b_win_kernel(
 
     const uint32_t N_pts = W * sq.j_eff;
     const uint32_t w_mask = W - 1u;
+    const uint32_t w_shift = ctz32(W);
     const uint32_t reg_mask = B_reg - 1u;
     const uint32_t reg_shift = ctz32(B_reg);
     const uint32_t k_start = W >> 1u;
@@ -384,20 +385,22 @@ SBN4_GPU_GLOBAL __launch_bounds__(256) void k1_scatter_4b_win_kernel(
         while (SBN4_GPU_SYNC_OR(alive && k < k_win_end)) {
             uint32_t emitted = 0u;
             while (alive && k < k_win_end && emitted < kHitsPerRound) {
-                const uint32_t lr = (k >> reg_shift) - reg_lo;
-                const uint32_t entry = hi_tag | (k & reg_mask);
-                const uint32_t ls = atomicAdd(&s_cnt[lr], 1u);
-                if (ls < kLCap) {
-                    s_bkt[lr][ls] = entry;
-                } else {
-                    const size_t b = sq_bkt_base + reg_lo + lr;
-                    const uint32_t gp = atomicAdd(&bkt_len[b], 1u);
-                    if (gp < bkt_cap)
-                        bkt_data[b * bkt_cap + gp] = entry;
-                    else
-                        atomicAdd(&d_hdr[1], 1u);
+                if (((k | (k >> w_shift)) & 1u) != 0u) {
+                    const uint32_t lr = (k >> reg_shift) - reg_lo;
+                    const uint32_t entry = hi_tag | (k & reg_mask);
+                    const uint32_t ls = atomicAdd(&s_cnt[lr], 1u);
+                    if (ls < kLCap) {
+                        s_bkt[lr][ls] = entry;
+                    } else {
+                        const size_t b = sq_bkt_base + reg_lo + lr;
+                        const uint32_t gp = atomicAdd(&bkt_len[b], 1u);
+                        if (gp < bkt_cap)
+                            bkt_data[b * bkt_cap + gp] = entry;
+                        else
+                            atomicAdd(&d_hdr[1], 1u);
+                    }
+                    ++emitted;
                 }
-                ++emitted;
                 if (single_hit) {
                     alive = false;
                 } else {
@@ -467,6 +470,7 @@ SBN4_GPU_GLOBAL __launch_bounds__(256) void k1_scatter_4b_lds_kernel(
     const bool fits32 = sq_basis_fits_u32(sq);
     const uint32_t N_pts = W * sq.j_eff;
     const uint32_t w_mask = W - 1u;
+    const uint32_t w_shift = ctz32(W);
     const uint32_t reg_mask = B_reg - 1u;
     const uint32_t reg_shift = ctz32(B_reg);
     const uint32_t k_start = W >> 1u;
@@ -551,8 +555,10 @@ SBN4_GPU_GLOBAL __launch_bounds__(256) void k1_scatter_4b_lds_kernel(
                         alive = false;
                         break;
                     }
-                    emit_lds(k);
-                    ++emitted;
+                    if (((k | (k >> w_shift)) & 1u) != 0u) {
+                        emit_lds(k);
+                        ++emitted;
+                    }
                 }
                 if (!alive) load_my_next_prime();
             }
@@ -632,6 +638,7 @@ SBN4_GPU_GLOBAL __launch_bounds__(64) void k1_scatter_direct_kernel(
 
     const uint32_t N_pts = W * sq.j_eff;
     const uint32_t w_mask = W - 1u;
+    const uint32_t w_shift = ctz32(W);
     const uint32_t reg_mask = B_reg - 1u;
     const uint32_t reg_shift = ctz32(B_reg);
     const uint32_t k_start = W >> 1u;
@@ -672,7 +679,7 @@ SBN4_GPU_GLOBAL __launch_bounds__(64) void k1_scatter_direct_kernel(
         const uint32_t x = k & w_mask;
         k += (x >= a0) ? inc0 : ((x < w_minus_a1) ? inc1 : inc2);
         if (k >= N_pts) break;
-        emit_hit(k);
+        if (((k | (k >> w_shift)) & 1u) != 0u) emit_hit(k);
     }
 }
 
@@ -1384,12 +1391,12 @@ status op_scatter_large(const gnfs_gpu_fb_dev &fb, const gnfs_gpu_batch_dev &bt,
             const uint32_t sn = sf.slices.sl[s].end - sbeg;
             if (sn > 0u) {
                 const uint32_t p_mid = sf.slices.sl[s].p_mid > 0u ? sf.slices.sl[s].p_mid : bt.W;
-                const uint64_t avg_hits = N_pts_max / (2ull * static_cast<uint64_t>(p_mid));
+                const uint64_t avg_hits = (3ull * N_pts_max) / (8ull * static_cast<uint64_t>(p_mid));
                 if (bt.k1_mode != 1u && avg_hits >= 16ull) {
                     status st_w = launch_win_band(sbeg, 0u, sn);
                     if (!st_w.ok()) return st_w;
                 } else if (use_lds) {
-                    const uint64_t hits_per_chunk = (256ull * N_pts_max) / (2ull * static_cast<uint64_t>(p_mid));
+                    const uint64_t hits_per_chunk = (3ull * 256ull * N_pts_max) / (8ull * static_cast<uint64_t>(p_mid));
                     uint32_t tail_chunks = static_cast<uint32_t>(
                         target_hits_per_blk / (hits_per_chunk > 0ull ? hits_per_chunk : 1ull));
                     if (tail_chunks < 1u) tail_chunks = 1u;

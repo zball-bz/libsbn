@@ -52,17 +52,17 @@ static constexpr gnfs_preset kPresets[] = {
     // digits, deg,   lim0,     lim1,    lpb0, lpb1, mfb0, mfb1,  I,  mdeg, avgw
     {40.0,  3,    12000,    12000, 16, 16, 32, 32,  8, 10, 64},
     {50.0,  3,    22000,    26000, 17, 17, 34, 34,  9, 10, 68},
-    {60.0,  4,    45000,    55000, 18, 18, 36, 36,  9, 12, 72},
-    {70.0,  4,    85000,   110000, 19, 19, 38, 38, 10, 12, 76},
-    {80.0,  4,   160000,   220000, 21, 21, 42, 42, 11, 16, 88},
-    {90.0,  4,   450000,   650000, 23, 23, 46, 46, 11, 20, 116},
-    {100.0, 4,   850000,  1300000, 24, 24, 48, 48, 11, 22, 136},
-    {110.0, 5,  1500000,  2400000, 25, 25, 50, 75, 12, 24, 145},
-    {120.0, 5,  2800000,  4200000, 26, 26, 52, 78, 12, 26, 152},
-    {130.0, 5,  4800000,  7500000, 27, 27, 54, 81, 12, 28, 160},
-    {140.0, 5,  8000000, 12500000, 28, 28, 56, 84, 13, 30, 166},
-    {150.0, 5, 14000000, 22000000, 29, 29, 58, 87, 13, 32, 172},
-    {155.0, 5, 18000000, 28000000, 29, 29, 58, 87, 13, 32, 176},
+    {60.0,  4,    45000,    55000, 18, 18, 36, 36,  9, 12, 80},
+    {70.0,  4,    85000,   110000, 19, 19, 38, 38, 10, 14, 96},
+    {80.0,  4,   160000,   220000, 21, 21, 42, 42, 11, 20, 130},
+    {90.0,  4,   450000,   650000, 23, 23, 46, 46, 11, 20, 155},
+    {100.0, 4,   919082,  1051872, 24, 25, 49, 50, 11, 22, 170},
+    {110.0, 5,  1500000,  2400000, 25, 25, 50, 75, 12, 24, 172},
+    {120.0, 5,  2800000,  4200000, 26, 26, 52, 78, 12, 26, 176},
+    {130.0, 5,  4800000,  7500000, 27, 27, 54, 81, 12, 28, 180},
+    {140.0, 5,  8000000, 12500000, 28, 28, 56, 84, 13, 30, 184},
+    {150.0, 5, 14000000, 22000000, 29, 29, 58, 87, 13, 32, 188},
+    {155.0, 5, 18000000, 28000000, 29, 29, 58, 87, 13, 32, 192},
 };
 
 size_t estimate_rel_cap(const gnfs_params &p) noexcept {
@@ -233,7 +233,8 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
 
     frame fb_persist = e.stack.sub(fb_persist_b);
     const uint32_t W = 1u << p.I;
-    // Choose log_scale = 1.0 when algebraic norm <= 220 bits, 0.75 for RSA-140..RSA-200
+    // Keep log_scale = 1.0 when algebraic norm <= 220 bits (minimizes 4-level K1 slices & maximizes rels/s),
+    // dropping to 0.75 for RSA-140..RSA-200 so packed 8-bit LDS accumulators never overflow 255.
     const float log_scale0 = 1.0f;
     const float log_scale1 = (nbits >= 420u) ? 0.75f : 1.0f;
 
@@ -272,21 +273,30 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
         if (stats) stats->free_rels = uint32_t(n_free);
     }
 
-    // Estimate initial target relation count near ~85% of 2LP/3LP percolation threshold so we avoid
-    // running 3-4 redundant filter passes far below giant-component percolation!
+    // Estimate initial target relation count near percolation + Cavallar excess budget so we avoid
+    // running redundant filter passes and give Step 4 clique removal healthy excess to prune heavy 2LP rows!
     const size_t fb_total_ideals = size_t(fb.rat_count) + size_t(fb.alg_count) + gnfs::kNumQC;
     const size_t init_mult =
-        (p.lpb1 >= 24u) ? 12u
-                        : ((p.lpb1 >= 23u) ? 10u
-                                           : ((p.lpb1 >= 22u) ? 8u
-                                                              : ((p.lpb1 >= 21u) ? 7u
-                                                                                 : ((p.lpb1 >= 19u) ? 5u
-                                                                                                    : ((p.lpb1 >= 17u) ? 4u : 3u)))));
+        (p.lpb1 >= 26u) ? 19u
+                        : ((p.lpb1 >= 25u) ? 16u
+                                           : ((p.lpb1 >= 24u) ? 13u
+                                                              : ((p.lpb1 >= 23u) ? 10u
+                                                                                 : ((p.lpb1 >= 22u) ? 8u
+                                                                                                    : ((p.lpb1 >= 21u) ? 7u
+                                                                                                                       : ((p.lpb1 >= 19u) ? 5u
+                                                                                                                                          : ((p.lpb1 >= 17u) ? 4u : 3u)))))));
     size_t wave_target = fb_total_ideals * init_mult + 1024u;
     if (wave_target > rel_cap) wave_target = rel_cap;
 
+    const uint32_t target_min_excess =
+        (fb_total_ideals >= 120000u)
+            ? uint32_t(fb_total_ideals / 3u)
+            : ((fb_total_ideals >= 60000u) ? uint32_t(fb_total_ideals / 8u)
+                                           : ((fb_total_ideals >= 10000u && p.target_excess >= 64u) ? 64u : 8u));
+
     filter_params fp{};
     fp.target_excess = p.target_excess;
+    fp.min_excess = target_min_excess;
     fp.max_merge_deg = p.max_merge_deg;
     fp.target_avg_weight = p.target_avg_weight;
     fp.max_dense_rows = 64u;
@@ -370,6 +380,7 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
             view.total_entries = n_cols;
             view.num_fixed_dense = fb.qc_count;
 
+            fp.min_excess = (pool.size() >= rel_cap) ? 8u : target_min_excess;
             st = filter_run_ideals(view, fp, e.team, filt_persist, e.stack, filt);
             if (!st.ok()) return st;
         }
@@ -395,9 +406,11 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
         if (filt.purged_rels == 0u) {
             // Still below giant-component percolation: advance decisively!
             step = algo::max<size_t>(fb_total_ideals, pool.size() / 4u);
-        } else if (filt.purged_cols >= filt.purged_rels) {
-            const size_t deficit = size_t(filt.purged_cols - filt.purged_rels) + p.target_excess + 512u;
-            step = algo::max<size_t>((deficit * 3u) / 2u, fb_total_ideals / 4u);
+        } else if (filt.purged_cols + fp.min_excess > filt.purged_rels) {
+            const size_t deficit = size_t(filt.purged_cols + fp.min_excess - filt.purged_rels) + p.target_excess + 512u;
+            const size_t min_step = (fb_total_ideals >= 10000u) ? algo::max<size_t>(fb_total_ideals / 2u, pool.size() / 12u)
+                                                                : (fb_total_ideals / 4u);
+            step = algo::max<size_t>(deficit * 4u, min_step);
         }
         wave_target = algo::min<size_t>(rel_cap, pool.size() + step);
         if (pool.size() >= rel_cap) break;

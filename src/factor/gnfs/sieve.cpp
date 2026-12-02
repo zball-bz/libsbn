@@ -288,6 +288,7 @@ void scatter_side_buckets(const qlattice &L, const fb_entry *fb_arr, const slice
 
     const uint64_t N_pts = uint64_t(W) * uint64_t(J);
     const uint32_t w_mask = W - 1u;
+    const uint32_t w_shift = uint32_t(__builtin_ctz(W));
     const uint32_t reg_mask = B_reg - 1u;
     const uint32_t reg_shift = uint32_t(__builtin_ctz(B_reg));
     const uint64_t k_start = uint64_t(W >> 1);
@@ -351,6 +352,7 @@ void scatter_side_buckets(const qlattice &L, const fb_entry *fb_arr, const slice
                 const uint32_t x = uint32_t(k) & w_mask;
                 k += (x >= st.a0) ? st.inc0 : ((x < st.w_minus_a1) ? st.inc1 : st.inc2);
                 if (k >= N_pts) break;
+                if (((uint32_t(k) | uint32_t(k >> w_shift)) & 1u) == 0u) continue;
                 const uint32_t reg = uint32_t(k >> reg_shift);
                 uint32_t *ptr = bkt_ptr[reg];
                 if (__builtin_expect(ptr < bkt_end[reg], 1)) {

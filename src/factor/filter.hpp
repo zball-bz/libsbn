@@ -22,6 +22,7 @@ namespace sbn4::factor {
 
 struct filter_params {
     uint32_t target_excess = 96;      // desired ncols - nrows (>= 64 so Block Lanczos finds rich nullspace)
+    uint32_t min_excess = 1;          // skip Step 4/5/6 (purge-only fast exit) if excess < min_excess
     uint32_t max_merge_deg = 8;       // max k-way merge degree for sparse columns (k >= 2)
     uint32_t target_avg_weight = 56;  // stop merging once avg column weight exceeds this (SIQS ~56, GNFS ~96..120)
     uint32_t max_dense_rows = 64;     // <= 64 total rows packed into gf2_matrix::dense_cols
