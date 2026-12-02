@@ -13,6 +13,7 @@ inline constexpr uint32_t kGnfsGpuMaxSurvFacs = 48u;
 inline constexpr uint32_t kGnfsGpuMaxRegSurv = 255u;
 inline constexpr uint32_t kGnfsGpuMaxTiny = 160u;
 inline constexpr uint32_t kGnfsGpuDisabledRp = 0xffffffffu;
+inline constexpr uint16_t kGnfsGpuDisabledSmallRp = 0xffffu;
 inline constexpr uint32_t kGnfsGpuRegBytes = 16384u;  // 16 KB regions -> 21.3 KB K2 LDS (3 WGs/CU on RDNA3.5, 4 CTAs/SM on Ada)!
 inline constexpr uint32_t kGnfsGpuMaxSlices = 16u;    // up to 16 * 65535 = 1.04M large primes/side (c40..RSA-150+) in 4B!
 
@@ -74,6 +75,15 @@ struct alignas(16) gnfs_gpu_large_k1 {
 };
 static_assert(sizeof(gnfs_gpu_large_k1) == 16u, "gnfs_gpu_large_k1 must be 16 bytes");
 
+// Packed 8-byte K2 small-prime metadata loaded in a single 64-bit transaction (global_load_b64):
+//   p_lp = (uint32_t(lp) << 16) | p  (valid for all small primes/prime powers p <= 65521 < 65535)
+//   m32  = floor((2^32 - 1) / p)
+struct alignas(8) gnfs_gpu_small_pm {
+    uint32_t p_lp;
+    uint32_t m32;
+};
+static_assert(sizeof(gnfs_gpu_small_pm) == 8u, "gnfs_gpu_small_pm must be 8 bytes");
+
 struct gnfs_gpu_side_fb_dev {
     uint32_t tiny_end = 0;
     uint32_t rec_end = 0;
@@ -83,13 +93,13 @@ struct gnfs_gpu_side_fb_dev {
     bool compact_4b = true;
     gnfs_gpu_slice_table slices{};
 
-    // Small primes + pre-lifted prime powers
+    // Small primes + pre-lifted prime powers (K0 projection arrays + packed 8B K2 array)
     uint32_t *d_small_p = nullptr;
     uint32_t *d_small_r = nullptr;
     uint32_t *d_small_m32 = nullptr;   // floor((2^32 - 1) / p)
     uint64_t *d_small_bm64 = nullptr;  // floor((2^64 - 1) / p)
-    uint8_t *d_small_lp = nullptr;
     uint8_t *d_small_flags = nullptr;  // bit 0 = is_prime_power
+    gnfs_gpu_small_pm *d_small_pm = nullptr;  // 8B-packed (p|(lp<<16), m32) for single-load K2 Tier 1 & Phase 3
 
     // Large primes (p >= small_cut)
     uint32_t *d_large_p = nullptr;           // compact 4B array for K2 Phase-3 factor recovery
@@ -133,8 +143,8 @@ struct gnfs_gpu_batch_dev {
     bool zero_hdr = true;       // true on first sub-batch of a slot
 
     const gnfs_gpu_sq_desc *d_sq = nullptr;  // [q_batch]
-    uint32_t *d_small0_rp = nullptr;         // [q_sub * side[0].small_stride]
-    uint32_t *d_small1_rp = nullptr;         // [q_sub * side[1].small_stride]
+    uint16_t *d_small0_rp = nullptr;         // [q_sub * side[0].small_stride] (0xffff = disabled)
+    uint16_t *d_small1_rp = nullptr;         // [q_sub * side[1].small_stride] (0xffff = disabled)
 
     // Single-array packed 4-byte buckets (one contiguous uint32_t stream per side!)
     uint32_t *d_bkt0_data = nullptr;         // [q_sub * num_regs * bkt0_cap]

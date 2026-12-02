@@ -299,8 +299,8 @@ struct gnfs_gpu_session {
         if (sf.d_small_r) gpu::free_device(sf.d_small_r);
         if (sf.d_small_m32) gpu::free_device(sf.d_small_m32);
         if (sf.d_small_bm64) gpu::free_device(sf.d_small_bm64);
-        if (sf.d_small_lp) gpu::free_device(sf.d_small_lp);
         if (sf.d_small_flags) gpu::free_device(sf.d_small_flags);
+        if (sf.d_small_pm) gpu::free_device(sf.d_small_pm);
         if (sf.d_large_p) gpu::free_device(sf.d_large_p);
         if (sf.d_large_k1) gpu::free_device(sf.d_large_k1);
         if (sf.d_large_bm64) gpu::free_device(sf.d_large_bm64);
@@ -356,7 +356,7 @@ struct gnfs_gpu_session {
         {
             frame_scope sc(scratch);
             const uint32_t small_cap = split_idx + 512u;
-            const size_t need_sm = size_t(small_cap) * (sizeof(host_small_item) + 22u) + 4096u;
+            const size_t need_sm = size_t(small_cap) * (sizeof(host_small_item) + 32u) + 4096u;
             if (scratch.room() < need_sm)
                 return status{code::insufficient, subject::memory_bytes, 0, need_sm, scratch.room()};
 
@@ -374,15 +374,17 @@ struct gnfs_gpu_session {
                 auto *sr = scratch.take<uint32_t>(sm_tot);
                 auto *sm32 = scratch.take<uint32_t>(sm_tot);
                 auto *sbm = scratch.take<uint64_t>(sm_tot);
-                auto *slp = scratch.take<uint8_t>(sm_tot);
                 auto *sfg = scratch.take<uint8_t>(sm_tot);
+                auto *spm = scratch.take<gnfs_gpu_small_pm>(sm_tot);
                 for (uint32_t i = 0u; i < sm_tot; ++i) {
-                    sp[i] = h_sm[i].p;
+                    const uint32_t p = h_sm[i].p;
+                    const uint32_t m32 = UINT32_MAX / p;
+                    sp[i] = p;
                     sr[i] = h_sm[i].r;
-                    sm32[i] = UINT32_MAX / h_sm[i].p;
-                    sbm[i] = UINT64_MAX / uint64_t(h_sm[i].p);
-                    slp[i] = h_sm[i].lp;
+                    sm32[i] = m32;
+                    sbm[i] = UINT64_MAX / uint64_t(p);
                     sfg[i] = h_sm[i].is_pp;
+                    spm[i] = {p | (uint32_t(h_sm[i].lp) << 16u), m32};
                 }
                 status s = alloc_and_copy(reinterpret_cast<void **>(&out.d_small_p), sp, sm_tot * sizeof(uint32_t));
                 if (s.ok()) s = alloc_and_copy(reinterpret_cast<void **>(&out.d_small_r), sr, sm_tot * sizeof(uint32_t));
@@ -390,16 +392,18 @@ struct gnfs_gpu_session {
                     s = alloc_and_copy(reinterpret_cast<void **>(&out.d_small_m32), sm32, sm_tot * sizeof(uint32_t));
                 if (s.ok())
                     s = alloc_and_copy(reinterpret_cast<void **>(&out.d_small_bm64), sbm, sm_tot * sizeof(uint64_t));
-                if (s.ok()) s = alloc_and_copy(reinterpret_cast<void **>(&out.d_small_lp), slp, sm_tot);
                 if (s.ok()) s = alloc_and_copy(reinterpret_cast<void **>(&out.d_small_flags), sfg, sm_tot);
+                if (s.ok())
+                    s = alloc_and_copy(reinterpret_cast<void **>(&out.d_small_pm), spm,
+                                       sm_tot * sizeof(gnfs_gpu_small_pm));
                 if (!s.ok()) return s;
             } else {
                 status s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_small_p), 64u);
                 if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_small_r), 64u);
                 if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_small_m32), 64u);
                 if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_small_bm64), 64u);
-                if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_small_lp), 64u);
                 if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_small_flags), 64u);
+                if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&out.d_small_pm), 64u);
                 if (!s.ok()) return s;
             }
             status ss = gpu::stream_sync(st_gpu);
@@ -518,7 +522,7 @@ struct gnfs_gpu_session {
         const uint32_t rows_in_reg = B_reg / W;
         uint32_t small_cut = gp.small_cut ? gp.small_cut : ((W <= 1024u) ? (W * 2u) : (W * 4u));
         if (small_cut < W) small_cut = W;
-        if (small_cut > 65536u) small_cut = 65536u;
+        if (small_cut > 65535u) small_cut = 65535u;
 
         // Skew-balanced FP32 polynomial descriptor (zero overflow/underflow to RSA-500!)
         fb_dev = {};
@@ -601,10 +605,10 @@ struct gnfs_gpu_session {
         const size_t bkt1_slots = size_t(qsub) * size_t(num_regs) * size_t(bt.bkt1_cap);
         const size_t blen_words = size_t(qsub) * size_t(num_regs);
         s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_small0_rp),
-                              size_t(qsub) * fb_dev.side[0].small_stride * sizeof(uint32_t));
+                              size_t(qsub) * fb_dev.side[0].small_stride * sizeof(uint16_t));
         if (s.ok())
             s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_small1_rp),
-                                  size_t(qsub) * fb_dev.side[1].small_stride * sizeof(uint32_t));
+                                  size_t(qsub) * fb_dev.side[1].small_stride * sizeof(uint16_t));
         if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_bkt0_data), bkt0_slots * sizeof(uint32_t));
         if (s.ok() && !fb_dev.side[0].compact_4b)
             s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_bkt0_p), bkt0_slots * sizeof(uint32_t));
