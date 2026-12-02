@@ -436,7 +436,10 @@ struct gnfs_gpu_session {
 
             auto *h_sm = scratch.take<host_small_item>(small_cap);
             uint32_t rec_beg = 0u, tiny_end = 0u, rec_end = 0u, sm_tot = 0u;
-            build_side_small_items(P, entries, split_idx, is_alg, W, kGnfsGpuTier0Cut, h_sm, small_cap, rec_beg,
+            // Ada sm_89 benefits hugely from zero-atomic non-atomic s_u8 Tier 0 up to 384;
+            // RDNA 3.5 gfx1151 has stall-free fire-and-forget ds_add_u32, so keep Tier 0 at 64 on HIP.
+            const uint32_t tier0_cut = (dev.backend == gpu::backend_kind::hip) ? 64u : kGnfsGpuTier0Cut;
+            build_side_small_items(P, entries, split_idx, is_alg, W, tier0_cut, h_sm, small_cap, rec_beg,
                                    tiny_end, rec_end, sm_tot);
             out.rec_beg = rec_beg;
             out.tiny_end = tiny_end;
