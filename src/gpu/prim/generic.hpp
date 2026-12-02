@@ -33,4 +33,6 @@ SBN4_GPU_DEV uint32_t add_carry_u32(uint32_t a, uint32_t b, uint32_t cin, uint32
     return uint32_t(s);
 }
 
+SBN4_GPU_DEV float rcp_approx_f32(float x) noexcept { return 1.0f / x; }
+
 }  // namespace sbn4::gpu::prim

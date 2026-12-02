@@ -69,6 +69,7 @@ status memset_async(void *dst, int val, size_t bytes, stream_t st = nullptr) noe
 status stream_create(stream_t &st) noexcept;
 void stream_destroy(stream_t st) noexcept;
 status stream_sync(stream_t st) noexcept;
+void stream_flush(stream_t st) noexcept;  // Non-blocking WDDM/driver queue kick (ensures GPU+CPU async overlap)
 status stream_wait_event(stream_t st, event_t ev) noexcept;
 status device_sync() noexcept;
 
@@ -76,6 +77,7 @@ status event_create(event_t &ev) noexcept;
 status event_create_fast(event_t &ev) noexcept;  // DisableTiming sync-only event (lower WDDM/driver overhead)
 void event_destroy(event_t ev) noexcept;
 status event_record(event_t ev, stream_t st = nullptr) noexcept;
+void event_flush(event_t ev) noexcept;  // Non-blocking event query to force WDDM command-buffer submission
 status event_sync(event_t ev) noexcept;
 status event_elapsed_ms(float &ms, event_t start, event_t stop) noexcept;
 

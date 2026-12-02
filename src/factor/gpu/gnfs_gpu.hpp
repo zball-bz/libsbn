@@ -43,6 +43,7 @@ struct gnfs_gpu_sieve_stats {
     double gpu_k0_ms = 0.0;
     double gpu_k1_ms = 0.0;
     double gpu_k2_ms = 0.0;
+    double gpu_k3_ms = 0.0;
     double cpu_drain_ms = 0.0;
     double wall_ms = 0.0;
 };

@@ -30,7 +30,7 @@ static constexpr uint32_t kTinyPrimes[18] = {2, 3, 5, 7, 11, 13, 17, 19, 23, 29,
 inline constexpr uint64_t kTinyProdA = 307444891294245705ull;  // 3 * 5 * ... * 53
 inline constexpr uint64_t kTinyProdB = 59ull * 61ull;          // 3599
 inline constexpr uint32_t kCofBufCap = 64u;
-inline constexpr uint32_t kRingSlots = 2u;
+inline constexpr uint32_t kRingSlots = 3u;
 inline constexpr uint32_t kMaxTimingSubs = 32u;
 
 // Zero-division exact Hensel stripping of prime `p` from positive `sbig`.
@@ -202,6 +202,11 @@ struct gpu_slot_buf {
     uint32_t *d_rat_p = nullptr;
     uint32_t *d_alg_p = nullptr;
 
+    // Compact GPU K3a/K3b output buffers (used when compact_k3 == true!)
+    uint32_t *d_out_hdr = nullptr;
+    gnfs_gpu_compact_rec *d_out_recs = nullptr;
+    uint32_t *d_out_facs = nullptr;
+
     // Host-accessible buffers (pinned DMA for discrete GPUs; aliased to d_* for unified APU!)
     gnfs_gpu_sq_desc *h_sq = nullptr;
     uint32_t *h_hdr = nullptr;
@@ -209,20 +214,25 @@ struct gpu_slot_buf {
     uint32_t *h_rat_p = nullptr;
     uint32_t *h_alg_p = nullptr;
 
+    uint32_t *h_out_hdr = nullptr;
+    gnfs_gpu_compact_rec *h_out_recs = nullptr;
+    uint32_t *h_out_facs = nullptr;
+
     uint32_t q_cnt = 0u;
     uint32_t sub_cnt = 0u;
     uint64_t q_last_in_slot = 0ull;
     bool in_flight = false;
     bool unified = false;
+    bool compact_k3 = false;
     gpu::event_t ev_done = nullptr;
-    gpu::event_t ev_t[kMaxTimingSubs * 4u]{};
+    gpu::event_t ev_t[kMaxTimingSubs * 5u]{};
 
     void release() noexcept {
         if (ev_done) {
             gpu::event_destroy(ev_done);
             ev_done = nullptr;
         }
-        for (uint32_t i = 0u; i < kMaxTimingSubs * 4u; ++i) {
+        for (uint32_t i = 0u; i < kMaxTimingSubs * 5u; ++i) {
             if (ev_t[i]) {
                 gpu::event_destroy(ev_t[i]);
                 ev_t[i] = nullptr;
@@ -234,26 +244,39 @@ struct gpu_slot_buf {
             if (d_recs) gpu::free_unified(d_recs);
             if (d_rat_p) gpu::free_unified(d_rat_p);
             if (d_alg_p) gpu::free_unified(d_alg_p);
+            if (d_out_hdr) gpu::free_unified(d_out_hdr);
+            if (d_out_recs) gpu::free_unified(d_out_recs);
+            if (d_out_facs) gpu::free_unified(d_out_facs);
         } else {
             if (d_sq) gpu::free_device(d_sq);
             if (d_hdr) gpu::free_device(d_hdr);
             if (d_recs) gpu::free_device(d_recs);
             if (d_rat_p) gpu::free_device(d_rat_p);
             if (d_alg_p) gpu::free_device(d_alg_p);
+            if (d_out_hdr) gpu::free_device(d_out_hdr);
+            if (d_out_recs) gpu::free_device(d_out_recs);
+            if (d_out_facs) gpu::free_device(d_out_facs);
             if (h_sq) gpu::free_host_pinned(h_sq);
             if (h_hdr) gpu::free_host_pinned(h_hdr);
             if (h_recs) gpu::free_host_pinned(h_recs);
             if (h_rat_p) gpu::free_host_pinned(h_rat_p);
             if (h_alg_p) gpu::free_host_pinned(h_alg_p);
+            if (h_out_hdr) gpu::free_host_pinned(h_out_hdr);
+            if (h_out_recs) gpu::free_host_pinned(h_out_recs);
+            if (h_out_facs) gpu::free_host_pinned(h_out_facs);
         }
         d_sq = h_sq = nullptr;
         d_hdr = h_hdr = nullptr;
         d_recs = h_recs = nullptr;
         d_rat_p = h_rat_p = nullptr;
         d_alg_p = h_alg_p = nullptr;
+        d_out_hdr = h_out_hdr = nullptr;
+        d_out_recs = h_out_recs = nullptr;
+        d_out_facs = h_out_facs = nullptr;
         q_cnt = 0u;
         q_last_in_slot = 0ull;
         in_flight = false;
+        compact_k3 = false;
     }
 };
 
@@ -281,6 +304,7 @@ struct gnfs_gpu_session {
     gpu::stream_t st_gpu = nullptr;
     gpu::stream_t st_d2h = nullptr;
     bool enable_timing = false;
+    bool use_gpu_k3 = false;
 
     gpu_slot_buf slots[kRingSlots]{};
 
@@ -323,7 +347,16 @@ struct gnfs_gpu_session {
         if (bt.d_bkt1_slice_end) gpu::free_device(bt.d_bkt1_slice_end);
         if (bt.d_bkt1_len) gpu::free_device(bt.d_bkt1_len);
         if (bt.d_slice_rp) gpu::free_device(bt.d_slice_rp);
+        if (use_gpu_k3) {
+            if (bt.d_hdr) gpu::free_device(bt.d_hdr);
+            if (bt.d_surv_recs) gpu::free_device(bt.d_surv_recs);
+            if (bt.d_surv_rat_p) gpu::free_device(bt.d_surv_rat_p);
+            if (bt.d_surv_alg_p) gpu::free_device(bt.d_surv_alg_p);
+            if (bt.d_rat_pass_idx) gpu::free_device(bt.d_rat_pass_idx);
+            if (bt.d_rat_pass_cnt) gpu::free_device(bt.d_rat_pass_cnt);
+        }
         bt = {};
+        use_gpu_k3 = false;
         release_side_fb(fb_dev.side[0]);
         release_side_fb(fb_dev.side[1]);
         if (st_d2h) {
@@ -520,7 +553,16 @@ struct gnfs_gpu_session {
         const uint32_t B_reg = (N_pts >= kGnfsGpuRegBytes) ? kGnfsGpuRegBytes : uint32_t(N_pts);
         const uint32_t num_regs = uint32_t(N_pts / B_reg);
         const uint32_t rows_in_reg = B_reg / W;
-        uint32_t small_cut = gp.small_cut ? gp.small_cut : ((W <= 1024u) ? (W * 2u) : (W * 4u));
+        uint32_t small_cut = gp.small_cut;
+        if (small_cut == 0u) {
+            if (dev.multiprocessors >= 96u && W >= 4096u) {
+                // High-SM discrete GPUs (128-SM sm_89): shifting [8192, 16384) from K2 Tier-1/Phase-3 into
+                // 2-CTA/SM K1 win32 cuts K2 by ~7% with zero K1 overhead!
+                small_cut = W * 2u;
+            } else {
+                small_cut = (W <= 1024u) ? (W * 2u) : (W * 4u);
+            }
+        }
         if (small_cut < W) small_cut = W;
         if (small_cut > 65535u) small_cut = 65535u;
 
@@ -555,6 +597,34 @@ struct gnfs_gpu_session {
         fb_dev.log_scale0 = fb.log_scale0;
         fb_dev.log_scale1 = fb.log_scale1;
 
+        // Populate exact fixed-limb polynomial descriptor for GPU K3a/K3b pre-filter (covers up to RSA-200+!)
+        {
+            gnfs_gpu_exact_poly_desc &ep = fb_dev.exact_poly;
+            ep = {};
+            bool ok_ep = (P.deg >= 1u && P.deg <= 6u && P.g1.n <= 2u && P.g0.n <= 3u);
+            for (uint32_t i = 0u; i <= P.deg && ok_ep; ++i) {
+                if (P.c[i].n > 3u) ok_ep = false;
+            }
+            if (ok_ep) {
+                ep.deg = uint8_t(P.deg);
+                ep.lim0 = fb.lim0;
+                ep.lim1 = fb.lim1;
+                ep.g1_n = P.g1.n;
+                ep.g1_neg = P.g1.neg ? 1u : 0u;
+                for (uint8_t j = 0u; j < P.g1.n; ++j) ep.g1_w[j] = P.g1.w[j];
+                ep.g0_n = P.g0.n;
+                ep.g0_neg = P.g0.neg ? 1u : 0u;
+                for (uint8_t j = 0u; j < P.g0.n; ++j) ep.g0_w[j] = P.g0.w[j];
+                for (uint32_t i = 0u; i <= P.deg; ++i) {
+                    ep.c_n[i] = P.c[i].n;
+                    ep.c_neg[i] = P.c[i].neg ? 1u : 0u;
+                    for (uint8_t j = 0u; j < P.c[i].n; ++j) ep.c_w[i][j] = P.c[i].w[j];
+                }
+                ep.valid = 1u;
+            }
+        }
+        use_gpu_k3 = (fb_dev.exact_poly.valid != 0u && ops.filter_survivors != nullptr);
+
         s = upload_side(P, fb.rat, fb.rat_count, false, W, small_cut, scratch, fb_dev.side[0]);
         if (!s.ok()) return s;
         s = upload_side(P, fb.alg, fb.alg_count, true, W, small_cut, scratch, fb_dev.side[1]);
@@ -567,14 +637,20 @@ struct gnfs_gpu_session {
         bt.B_reg = B_reg;
         bt.rows_in_reg = rows_in_reg;
         bt.num_regs = num_regs;
+        bt.multiprocessors = dev.multiprocessors;
         bt.k1_mode = gp.k1_mode;
         bt.bkt0_cap = compute_gpu_bkt_cap(fb.lim0, small_cut, B_reg);
         bt.bkt1_cap = compute_gpu_bkt_cap(fb.lim1, small_cut, B_reg);
 
         uint32_t qb = gp.q_batch;
         if (qb == 0u) {
-            // Keep outer batch sieve area ~130M points (64 sq @ I<=11, 32 sq @ I=12, 16 sq @ I>=13)
-            qb = (num_regs <= 128u) ? 64u : ((num_regs <= 512u) ? 32u : 16u);
+            if (dev.multiprocessors >= 96u && dev.total_vram_bytes >= (12ull << 30)) {
+                // High-SM discrete GPUs (RTX 4090/5090/H100): Q=64 at I=12 saturates all 128 SMs (-20% K1!).
+                qb = (num_regs <= 512u) ? 64u : 32u;
+            } else {
+                // Keep outer batch sieve area ~130M points (64 sq @ I<=11, 32 sq @ I=12, 16 sq @ I>=13)
+                qb = (num_regs <= 128u) ? 64u : ((num_regs <= 512u) ? 32u : 16u);
+            }
         }
 
         const size_t b0_elem = fb_dev.side[0].compact_4b ? 4u : 8u;
@@ -590,16 +666,22 @@ struct gnfs_gpu_session {
             }
         }
         const size_t vram_budget =
-            (dev.total_vram_bytes > 0) ? algo::min<size_t>(size_t(2ull << 30), size_t(dev.total_vram_bytes / 3u))
+            (dev.total_vram_bytes > 0) ? algo::min<size_t>(size_t(6ull << 30), size_t(dev.total_vram_bytes / 3u))
                                        : size_t(1ull << 30);
         while (qsub > 1u && vram_bytes_per_sq * size_t(qsub) > vram_budget) qsub >>= 1u;
         if (qsub == 0u) qsub = 1u;
         if (qsub > qb) qsub = qb;
         bt.q_batch = qb;
         bt.q_sub = qsub;
-        // Scale survivor capacity proportionally to outer batch sieve points (zero global_surv_overflows at I=12/13!)
-        const uint64_t est_batch_surv = uint64_t(qb) * algo::max<uint64_t>(4096ull, N_pts / 256ull);
-        bt.surv_cap = uint32_t(algo::min<uint64_t>(786432ull, algo::max<uint64_t>(131072ull, est_batch_surv)));
+        // Scale survivor capacity proportionally to sieve points (shared per-sub-batch scratch when K3 is active!)
+        const uint64_t est_surv = uint64_t(use_gpu_k3 ? qsub : qb) * algo::max<uint64_t>(4096ull, N_pts / 256ull);
+        bt.surv_cap = uint32_t(algo::min<uint64_t>(786432ull, algo::max<uint64_t>(131072ull, est_surv)));
+        if (use_gpu_k3) {
+            const uint64_t est_outer_surv = uint64_t(qb) * algo::max<uint64_t>(4096ull, N_pts / 256ull);
+            bt.out_rec_cap =
+                uint32_t(algo::min<uint64_t>(262144ull, algo::max<uint64_t>(65536ull, est_outer_surv / 4ull)));
+            bt.out_fac_cap = bt.out_rec_cap * 32u;
+        }
 
         const size_t bkt0_slots = size_t(qsub) * size_t(num_regs) * size_t(bt.bkt0_cap);
         const size_t bkt1_slots = size_t(qsub) * size_t(num_regs) * size_t(bt.bkt1_cap);
@@ -630,19 +712,56 @@ struct gnfs_gpu_session {
         const size_t sq_bytes = size_t(qb) * sizeof(gnfs_gpu_sq_desc);
         const size_t rec_bytes = size_t(bt.surv_cap) * sizeof(gnfs_gpu_surv_rec);
         const size_t fac_bytes = size_t(bt.surv_cap) * kGnfsGpuMaxSurvFacs * sizeof(uint32_t);
-        for (uint32_t si = 0u; si < kRingSlots; ++si) {
+        if (use_gpu_k3) {
+            s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_hdr), 64u);
+            if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_surv_recs), rec_bytes);
+            if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_surv_rat_p), fac_bytes);
+            if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_surv_alg_p), fac_bytes);
+            if (s.ok())
+                s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_rat_pass_idx),
+                                      size_t(bt.surv_cap) * sizeof(uint32_t));
+            if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_rat_pass_cnt), 64u);
+            if (!s.ok()) return s;
+        }
+        const size_t out_rec_bytes = size_t(bt.out_rec_cap) * sizeof(gnfs_gpu_compact_rec);
+        const size_t out_fac_bytes = size_t(bt.out_fac_cap) * sizeof(uint32_t);
+        const uint32_t ring_n = use_gpu_k3 ? kRingSlots : 2u;
+        for (uint32_t si = 0u; si < ring_n; ++si) {
             gpu_slot_buf &sl = slots[si];
             sl.unified = dev.integrated_unified;
+            sl.compact_k3 = use_gpu_k3;
             s = gpu::event_create_fast(sl.ev_done);
             if (!s.ok()) return s;
             if (enable_timing) {
                 const uint32_t max_subs = algo::min<uint32_t>(kMaxTimingSubs, (qb + qsub - 1u) / qsub);
-                for (uint32_t ti = 0u; ti < max_subs * 4u; ++ti) {
+                for (uint32_t ti = 0u; ti < max_subs * 5u; ++ti) {
                     s = gpu::event_create(sl.ev_t[ti]);
                     if (!s.ok()) return s;
                 }
             }
-            if (sl.unified) {
+            if (use_gpu_k3) {
+                if (sl.unified) {
+                    s = gpu::alloc_unified(reinterpret_cast<void **>(&sl.d_sq), sq_bytes);
+                    if (s.ok()) s = gpu::alloc_unified(reinterpret_cast<void **>(&sl.d_out_hdr), 64u);
+                    if (s.ok()) s = gpu::alloc_unified(reinterpret_cast<void **>(&sl.d_out_recs), out_rec_bytes);
+                    if (s.ok()) s = gpu::alloc_unified(reinterpret_cast<void **>(&sl.d_out_facs), out_fac_bytes);
+                    if (!s.ok()) return s;
+                    sl.h_sq = sl.d_sq;
+                    sl.h_out_hdr = sl.d_out_hdr;
+                    sl.h_out_recs = sl.d_out_recs;
+                    sl.h_out_facs = sl.d_out_facs;
+                } else {
+                    s = gpu::alloc_device(reinterpret_cast<void **>(&sl.d_sq), sq_bytes);
+                    if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&sl.d_out_hdr), 64u);
+                    if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&sl.d_out_recs), out_rec_bytes);
+                    if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&sl.d_out_facs), out_fac_bytes);
+                    if (s.ok()) s = gpu::alloc_host_pinned(reinterpret_cast<void **>(&sl.h_sq), sq_bytes);
+                    if (s.ok()) s = gpu::alloc_host_pinned(reinterpret_cast<void **>(&sl.h_out_hdr), 64u);
+                    if (s.ok()) s = gpu::alloc_host_pinned(reinterpret_cast<void **>(&sl.h_out_recs), out_rec_bytes);
+                    if (s.ok()) s = gpu::alloc_host_pinned(reinterpret_cast<void **>(&sl.h_out_facs), out_fac_bytes);
+                    if (!s.ok()) return s;
+                }
+            } else if (sl.unified) {
                 s = gpu::alloc_unified(reinterpret_cast<void **>(&sl.d_sq), sq_bytes);
                 if (s.ok()) s = gpu::alloc_unified(reinterpret_cast<void **>(&sl.d_hdr), 64u);
                 if (s.ok()) s = gpu::alloc_unified(reinterpret_cast<void **>(&sl.d_recs), rec_bytes);
@@ -752,7 +871,7 @@ struct gnfs_gpu_session {
         return cnt;
     }
 
-    status launch_slot(gpu_slot_buf &sl, float fudge0, float fudge1) noexcept {
+    status launch_slot(gpu_slot_buf &sl, const gnfs_sieve_params &params, float fudge0, float fudge1) noexcept {
         if (sl.q_cnt == 0u) return ok_status();
         status s = ok_status();
         if (!sl.unified) {
@@ -762,21 +881,33 @@ struct gnfs_gpu_session {
         gnfs_gpu_batch_dev b = bt;
         b.fudge0 = fudge0;
         b.fudge1 = fudge1;
-        b.d_hdr = sl.d_hdr;
-        b.d_surv_recs = sl.d_recs;
-        b.d_surv_rat_p = sl.d_rat_p;
-        b.d_surv_alg_p = sl.d_alg_p;
+        if (sl.compact_k3) {
+            b.d_sq_slot = sl.d_sq;
+            b.lp1_bound0 = (params.lpb0 >= 63u) ? (UINT64_MAX >> 1) : (1ull << params.lpb0);
+            b.lp1_bound1 = (params.lpb1 >= 63u) ? (UINT64_MAX >> 1) : (1ull << params.lpb1);
+            b.mfb0 = params.mfb0;
+            b.mfb1 = params.mfb1;
+            b.d_out_hdr = sl.d_out_hdr;
+            b.d_out_recs = sl.d_out_recs;
+            b.d_out_facs = sl.d_out_facs;
+        } else {
+            b.d_hdr = sl.d_hdr;
+            b.d_surv_recs = sl.d_recs;
+            b.d_surv_rat_p = sl.d_rat_p;
+            b.d_surv_alg_p = sl.d_alg_p;
+        }
 
         uint32_t sub_idx = 0u;
         for (uint32_t sq_base = 0u; sq_base < sl.q_cnt; sq_base += bt.q_sub) {
             const uint32_t sub_n = algo::min<uint32_t>(bt.q_sub, sl.q_cnt - sq_base);
             b.q_batch = sub_n;
             b.sq_base = sq_base;
-            b.zero_hdr = (sq_base == 0u);
+            b.zero_hdr = sl.compact_k3 ? true : (sq_base == 0u);
+            b.zero_out_hdr = sl.compact_k3 && (sq_base == 0u);
             b.d_sq = sl.d_sq + sq_base;
 
             const bool rec_t = enable_timing && (sub_idx < kMaxTimingSubs);
-            const uint32_t eb = sub_idx * 4u;
+            const uint32_t eb = sub_idx * 5u;
             if (rec_t) (void)gpu::event_record(sl.ev_t[eb + 0u], st_gpu);
             s = ops.proj_small(fb_dev, b, st_gpu);
             if (!s.ok()) return s;
@@ -789,12 +920,19 @@ struct gnfs_gpu_session {
             s = ops.sieve_region(fb_dev, b, st_gpu);
             if (!s.ok()) return s;
             if (rec_t) (void)gpu::event_record(sl.ev_t[eb + 3u], st_gpu);
+            if (sl.compact_k3) {
+                s = ops.filter_survivors(fb_dev, b, st_gpu);
+                if (!s.ok()) return s;
+            }
+            if (rec_t) (void)gpu::event_record(sl.ev_t[eb + 4u], st_gpu);
             ++sub_idx;
         }
         sl.sub_cnt = sub_idx;
 
         s = gpu::event_record(sl.ev_done, st_gpu);
         if (!s.ok()) return s;
+        // Kick WDDM/CUDA user-mode command buffer immediately via cudaEventQuery so GPU overlaps with CPU drain!
+        gpu::event_flush(sl.ev_done);
         sl.in_flight = true;
         ++cum_gstats.batches_launched;
         return ok_status();
@@ -806,55 +944,99 @@ struct gnfs_gpu_session {
                       uint64_t &bad_div_out) noexcept {
         if (!sl.in_flight) return ok_status();
 
-        uint32_t hdr[4]{};
-        if (sl.unified) {
-            status s = gpu::event_sync(sl.ev_done);
-            if (!s.ok()) return s;
-            std::memcpy(hdr, sl.h_hdr, sizeof(hdr));
-        } else {
-            status s = gpu::stream_wait_event(st_d2h, sl.ev_done);
-            if (s.ok()) s = gpu::memcpy_d2h(sl.h_hdr, sl.d_hdr, 16u, st_d2h);
-            if (s.ok()) s = gpu::stream_sync(st_d2h);
-            if (!s.ok()) return s;
-            std::memcpy(hdr, sl.h_hdr, sizeof(hdr));
-            const uint32_t n_copy = (hdr[0] < bt.surv_cap) ? hdr[0] : bt.surv_cap;
-            if (n_copy > 0u) {
-                s = gpu::memcpy_d2h(sl.h_recs, sl.d_recs, size_t(n_copy) * sizeof(gnfs_gpu_surv_rec), st_d2h);
-                if (s.ok())
-                    s = gpu::memcpy_d2h(sl.h_rat_p, sl.d_rat_p,
-                                        size_t(n_copy) * kGnfsGpuMaxSurvFacs * sizeof(uint32_t), st_d2h);
-                if (s.ok())
-                    s = gpu::memcpy_d2h(sl.h_alg_p, sl.d_alg_p,
-                                        size_t(n_copy) * kGnfsGpuMaxSurvFacs * sizeof(uint32_t), st_d2h);
+        uint32_t raw_cnt = 0u;
+        uint32_t bkt_ovf = 0u;
+        uint32_t reg_ovf = 0u;
+        uint32_t glob_ovf = 0u;
+        uint32_t n_surv = 0u;
+
+        if (sl.compact_k3) {
+            uint32_t ohdr[8]{};
+            if (sl.unified) {
+                status s = gpu::event_sync(sl.ev_done);
+                if (!s.ok()) return s;
+                std::memcpy(ohdr, sl.h_out_hdr, sizeof(ohdr));
+            } else {
+                status s = gpu::event_sync(sl.ev_done);
+                if (s.ok()) s = gpu::memcpy_d2h(sl.h_out_hdr, sl.d_out_hdr, sizeof(ohdr), st_d2h);
                 if (s.ok()) s = gpu::stream_sync(st_d2h);
                 if (!s.ok()) return s;
+                std::memcpy(ohdr, sl.h_out_hdr, sizeof(ohdr));
+                const uint32_t n_rec_cp = (ohdr[5] < bt.out_rec_cap) ? ohdr[5] : bt.out_rec_cap;
+                const uint32_t n_fac_cp = (ohdr[6] < bt.out_fac_cap) ? ohdr[6] : bt.out_fac_cap;
+                if (n_rec_cp > 0u) {
+                    s = gpu::memcpy_d2h(sl.h_out_recs, sl.d_out_recs,
+                                        size_t(n_rec_cp) * sizeof(gnfs_gpu_compact_rec), st_d2h);
+                    if (s.ok() && n_fac_cp > 0u) {
+                        s = gpu::memcpy_d2h(sl.h_out_facs, sl.d_out_facs, size_t(n_fac_cp) * sizeof(uint32_t), st_d2h);
+                    }
+                    if (s.ok()) s = gpu::stream_sync(st_d2h);
+                    if (!s.ok()) return s;
+                }
             }
+            raw_cnt = ohdr[0];
+            bkt_ovf = ohdr[1];
+            reg_ovf = ohdr[2];
+            glob_ovf = ohdr[3] + ohdr[7];
+            bad_div_out += ohdr[4];
+            n_surv = (ohdr[5] < bt.out_rec_cap) ? ohdr[5] : bt.out_rec_cap;
+        } else {
+            uint32_t hdr[4]{};
+            if (sl.unified) {
+                status s = gpu::event_sync(sl.ev_done);
+                if (!s.ok()) return s;
+                std::memcpy(hdr, sl.h_hdr, sizeof(hdr));
+            } else {
+                status s = gpu::stream_wait_event(st_d2h, sl.ev_done);
+                if (s.ok()) s = gpu::memcpy_d2h(sl.h_hdr, sl.d_hdr, 16u, st_d2h);
+                if (s.ok()) s = gpu::stream_sync(st_d2h);
+                if (!s.ok()) return s;
+                std::memcpy(hdr, sl.h_hdr, sizeof(hdr));
+                const uint32_t n_copy = (hdr[0] < bt.surv_cap) ? hdr[0] : bt.surv_cap;
+                if (n_copy > 0u) {
+                    s = gpu::memcpy_d2h(sl.h_recs, sl.d_recs, size_t(n_copy) * sizeof(gnfs_gpu_surv_rec), st_d2h);
+                    if (s.ok())
+                        s = gpu::memcpy_d2h(sl.h_rat_p, sl.d_rat_p,
+                                            size_t(n_copy) * kGnfsGpuMaxSurvFacs * sizeof(uint32_t), st_d2h);
+                    if (s.ok())
+                        s = gpu::memcpy_d2h(sl.h_alg_p, sl.d_alg_p,
+                                            size_t(n_copy) * kGnfsGpuMaxSurvFacs * sizeof(uint32_t), st_d2h);
+                    if (s.ok()) s = gpu::stream_sync(st_d2h);
+                    if (!s.ok()) return s;
+                }
+            }
+            raw_cnt = (hdr[0] < bt.surv_cap) ? hdr[0] : bt.surv_cap;
+            bkt_ovf = hdr[1];
+            reg_ovf = hdr[2];
+            glob_ovf = hdr[3];
+            n_surv = raw_cnt;
         }
         sl.in_flight = false;
 
         if (enable_timing) {
             const uint32_t ns = (sl.sub_cnt < kMaxTimingSubs) ? sl.sub_cnt : kMaxTimingSubs;
             for (uint32_t si = 0u; si < ns; ++si) {
-                const uint32_t eb = si * 4u;
-                float t01 = 0.0f, t12 = 0.0f, t23 = 0.0f;
+                const uint32_t eb = si * 5u;
+                float t01 = 0.0f, t12 = 0.0f, t23 = 0.0f, t34 = 0.0f;
                 if (gpu::event_elapsed_ms(t01, sl.ev_t[eb + 0u], sl.ev_t[eb + 1u]).ok())
                     cum_gstats.gpu_k0_ms += double(t01);
                 if (gpu::event_elapsed_ms(t12, sl.ev_t[eb + 1u], sl.ev_t[eb + 2u]).ok())
                     cum_gstats.gpu_k1_ms += double(t12);
                 if (gpu::event_elapsed_ms(t23, sl.ev_t[eb + 2u], sl.ev_t[eb + 3u]).ok())
                     cum_gstats.gpu_k2_ms += double(t23);
+                if (sl.compact_k3 && gpu::event_elapsed_ms(t34, sl.ev_t[eb + 3u], sl.ev_t[eb + 4u]).ok())
+                    cum_gstats.gpu_k3_ms += double(t34);
             }
         }
 
-        cum_gstats.bkt_overflows += hdr[1];
-        cum_gstats.reg_surv_overflows += hdr[2];
-        cum_gstats.global_surv_overflows += hdr[3];
-        wave_stats.bucket_overflows += hdr[1];
+        cum_gstats.bkt_overflows += bkt_ovf;
+        cum_gstats.reg_surv_overflows += reg_ovf;
+        cum_gstats.global_surv_overflows += glob_ovf;
+        wave_stats.bucket_overflows += bkt_ovf;
         wave_stats.special_qs_done += sl.q_cnt;
         if (sl.q_last_in_slot > wave_stats.q_last) wave_stats.q_last = sl.q_last_in_slot;
 
-        const uint32_t n_surv = (hdr[0] < bt.surv_cap) ? hdr[0] : bt.surv_cap;
-        wave_stats.survivors_raw += n_surv;
+        wave_stats.survivors_raw += raw_cnt;
         if (n_surv == 0u) return ok_status();
 
         const double td0 = now_ms();
@@ -1110,15 +1292,32 @@ struct gnfs_gpu_session {
                 rat_buf_n = 0u;
             };
 
+            const uint32_t chunk_sz = (c->n_surv < 2048u) ? 16u : 64u;
             for (;;) {
                 if (params.target_rels && pool.size() >= params.target_rels) break;
                 if (pool.size() >= pool.rel_cap) break;
-                const uint32_t beg = c->next_idx.fetch_add(64u, std::memory_order_relaxed);
+                const uint32_t beg = c->next_idx.fetch_add(chunk_sz, std::memory_order_relaxed);
                 if (beg >= c->n_surv) break;
-                const uint32_t end = algo::min<uint32_t>(beg + 64u, c->n_surv);
+                const uint32_t end = algo::min<uint32_t>(beg + chunk_sz, c->n_surv);
 
                 for (uint32_t idx = beg; idx < end; ++idx) {
-                    const gnfs_gpu_surv_rec rec = sl.h_recs[idx];
+                    gnfs_gpu_surv_rec rec{};
+                    const uint32_t *rp_arr = nullptr;
+                    const uint32_t *ap_arr = nullptr;
+                    if (sl.compact_k3) {
+                        const gnfs_gpu_compact_rec crec = sl.h_out_recs[idx];
+                        rec.sq_idx = crec.sq_idx;
+                        rec.reg_idx = crec.reg_idx;
+                        rec.off = crec.off;
+                        rec.rat_cnt = crec.rat_cnt;
+                        rec.alg_cnt = crec.alg_cnt;
+                        rp_arr = sl.h_out_facs + crec.fac_offset;
+                        ap_arr = rp_arr + crec.rat_cnt;
+                    } else {
+                        rec = sl.h_recs[idx];
+                        rp_arr = sl.h_rat_p + size_t(idx) * kGnfsGpuMaxSurvFacs;
+                        ap_arr = sl.h_alg_p + size_t(idx) * kGnfsGpuMaxSurvFacs;
+                    }
                     const gnfs_gpu_sq_desc &sq = sl.h_sq[rec.sq_idx];
                     const uint32_t j = uint32_t(rec.reg_idx) * c->rows_in_reg + (uint32_t(rec.off) >> c->I);
                     const int64_t i = int64_t(uint32_t(rec.off) & w_mask) - i_half;
@@ -1133,7 +1332,7 @@ struct gnfs_gpu_session {
                     const uint64_t b = uint64_t(b_s);
                     const uint64_t abs_a = (a < 0) ? uint64_t(-a) : uint64_t(a);
                     if (abs_a == 0u) continue;
-                    {
+                    if (!sl.compact_k3) {
                         uint64_t g0 = abs_a, g1 = b;
                         while (g1 != 0ull) {
                             const uint64_t t = g0 % g1;
@@ -1187,7 +1386,6 @@ struct gnfs_gpu_session {
                     }
 
                     // Strip GPU-recovered rational primes (> 61)
-                    const uint32_t *rp_arr = sl.h_rat_p + size_t(idx) * kGnfsGpuMaxSurvFacs;
                     for (uint8_t k = 0u; k < rec.rat_cnt; ++k) {
                         const uint32_t p = rp_arr[k];
                         const uint32_t ex = sbig_strip_prime(G, p);
@@ -1207,8 +1405,7 @@ struct gnfs_gpu_session {
 
                     ps.n_alg_p = rec.alg_cnt;
                     if (rec.alg_cnt > 0u) {
-                        std::memcpy(ps.alg_p, sl.h_alg_p + size_t(idx) * kGnfsGpuMaxSurvFacs,
-                                    size_t(rec.alg_cnt) * sizeof(uint32_t));
+                        std::memcpy(ps.alg_p, ap_arr, size_t(rec.alg_cnt) * sizeof(uint32_t));
                     }
 
                     if (G.n == 0) continue;
@@ -1296,39 +1493,47 @@ struct gnfs_gpu_session {
             return true;
         };
 
-        // Prime slot 0
-        uint32_t cur = 0u;
-        if (need_more()) {
-            if (fill_sq_batch(P, q_cur, q_max, slots[0]) > 0u) {
-                s = launch_slot(slots[0], fudge0, fudge1);
-                if (!s.ok()) return s;
-            }
+        // Triple-buffered async FIFO ring (2 slots when legacy): keeps >= 2 batches queued on st_gpu
+        // so GPU stays 100% saturated even across WDDM command-buffer submission boundaries!
+        const uint32_t ring_n = use_gpu_k3 ? kRingSlots : 2u;
+        uint32_t head = 0u, tail = 0u, in_flight_cnt = 0u;
+        while (in_flight_cnt + 1u < ring_n && need_more()) {
+            if (fill_sq_batch(P, q_cur, q_max, slots[tail]) == 0u) break;
+            s = launch_slot(slots[tail], params, fudge0, fudge1);
+            if (!s.ok()) return s;
+            tail = (tail + 1u) % ring_n;
+            ++in_flight_cnt;
         }
 
-        // Double-buffered async loop: GPU sieves `slots[nxt]` while CPU team drains `slots[cur]`!
-        while (slots[cur].in_flight) {
-            const uint32_t nxt = cur ^ 1u;
-            if (need_more()) {
-                if (fill_sq_batch(P, q_cur, q_max, slots[nxt]) > 0u) {
-                    s = launch_slot(slots[nxt], fudge0, fudge1);
+        while (in_flight_cnt > 0u) {
+            if (in_flight_cnt < ring_n && need_more()) {
+                if (fill_sq_batch(P, q_cur, q_max, slots[tail]) > 0u) {
+                    s = launch_slot(slots[tail], params, fudge0, fudge1);
                     if (!s.ok()) return s;
+                    tail = (tail + 1u) % ring_n;
+                    ++in_flight_cnt;
                 }
             }
 
-            s = drain_slot(e, P, fb, params, slots[cur], pool, scratch, ws, bad_div);
+            s = drain_slot(e, P, fb, params, slots[head], pool, scratch, ws, bad_div);
             if (!s.ok()) return s;
+            head = (head + 1u) % ring_n;
+            --in_flight_cnt;
 
-            // If target_rels is satisfied after draining `cur`, wait for pre-launched `nxt` to finish cleanly
-            // without advancing `ws.q_last` past `cur`, so the next wave resumes seamlessly!
-            if (!need_more() && slots[nxt].in_flight) {
-                if (params.target_rels > 0u) {
-                    s = gpu::event_sync(slots[nxt].ev_done);
-                    slots[nxt].in_flight = false;
-                    if (!s.ok()) return s;
-                    break;
+            // If target_rels is satisfied after draining `head`, sync remaining pre-launched slots cleanly
+            // without advancing `ws.q_last` past `head`, so the next wave resumes seamlessly!
+            if (!need_more() && params.target_rels > 0u && in_flight_cnt > 0u) {
+                while (in_flight_cnt > 0u) {
+                    if (slots[head].in_flight) {
+                        s = gpu::event_sync(slots[head].ev_done);
+                        slots[head].in_flight = false;
+                        if (!s.ok()) return s;
+                    }
+                    head = (head + 1u) % ring_n;
+                    --in_flight_cnt;
                 }
+                break;
             }
-            cur = nxt;
         }
 
         cum_gstats.bad_div_checks += bad_div;

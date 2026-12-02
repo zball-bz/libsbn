@@ -59,4 +59,13 @@ SBN4_GPU_DEV uint32_t add_carry_u32(uint32_t a, uint32_t b, uint32_t cin, uint32
     return uint32_t(s);
 }
 
+// Single-instruction hardware FP32 reciprocal approximation (v_rcp_f32, <= 1 ULP for normal inputs).
+SBN4_GPU_DEV float rcp_approx_f32(float x) noexcept {
+#if defined(__HIP_DEVICE_COMPILE__)
+    return __builtin_amdgcn_rcpf(x);
+#else
+    return 1.0f / x;
+#endif
+}
+
 }  // namespace sbn4::gpu::prim

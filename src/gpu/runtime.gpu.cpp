@@ -256,6 +256,14 @@ status stream_sync(stream_t st) noexcept {
 #endif
 }
 
+void stream_flush(stream_t st) noexcept {
+#if SBN4_GPU_HIP
+    (void)hipStreamQuery(static_cast<hipStream_t>(st));
+#else
+    (void)cudaStreamQuery(static_cast<cudaStream_t>(st));
+#endif
+}
+
 status stream_wait_event(stream_t st, event_t ev) noexcept {
 #if SBN4_GPU_HIP
     hipError_t e = hipStreamWaitEvent(static_cast<hipStream_t>(st), static_cast<hipEvent_t>(ev), 0);
@@ -322,6 +330,15 @@ status event_record(event_t ev, stream_t st) noexcept {
 #else
     cudaError_t e = cudaEventRecord(static_cast<cudaEvent_t>(ev), static_cast<cudaStream_t>(st));
     return (e == cudaSuccess) ? ok_status() : status{code::io, subject::none, uint32_t(e)};
+#endif
+}
+
+void event_flush(event_t ev) noexcept {
+    if (!ev) return;
+#if SBN4_GPU_HIP
+    (void)hipEventQuery(static_cast<hipEvent_t>(ev));
+#else
+    (void)cudaEventQuery(static_cast<cudaEvent_t>(ev));
 #endif
 }
 

@@ -28,6 +28,24 @@ struct gnfs_gpu_poly_desc {
     int32_t k_skew = 0;
 };
 
+// Exact fixed-limb polynomial descriptor for GPU K3a/K3b survivor pre-filter & compact packing.
+// Covers up to deg <= 6, |c[i]| < 2^192, |g1| < 2^128, |g0| < 2^192 (all GNFS polynomials up to RSA-200+).
+struct gnfs_gpu_exact_poly_desc {
+    uint64_t c_w[7][3]{};
+    uint64_t g1_w[2]{};
+    uint64_t g0_w[3]{};
+    uint32_t lim0 = 0u;
+    uint32_t lim1 = 0u;
+    uint8_t c_n[7]{};
+    uint8_t c_neg[7]{};
+    uint8_t g1_n = 0u;
+    uint8_t g1_neg = 0u;
+    uint8_t g0_n = 0u;
+    uint8_t g0_neg = 0u;
+    uint8_t deg = 0u;
+    uint8_t valid = 0u;
+};
+
 // Fixed 80-byte ABI descriptor for one Gauss-reduced special-q ideal lattice L_q.
 struct gnfs_gpu_sq_desc {
     uint64_t q = 0;
@@ -111,11 +129,12 @@ struct gnfs_gpu_side_fb_dev {
 struct gnfs_gpu_fb_dev {
     gnfs_gpu_side_fb_dev side[2]{};
     gnfs_gpu_poly_desc poly{};
+    gnfs_gpu_exact_poly_desc exact_poly{};
     float log_scale0 = 1.0f;
     float log_scale1 = 1.0f;
 };
 
-// Compact 8-byte two-sided survivor emitted by K2 into pinned/unified DMA ring.
+// Compact 8-byte two-sided survivor emitted by K2 into raw device scratch (or legacy DMA ring).
 struct gnfs_gpu_surv_rec {
     uint16_t sq_idx;
     uint16_t reg_idx;
@@ -124,6 +143,19 @@ struct gnfs_gpu_surv_rec {
     uint8_t alg_cnt;
 };
 static_assert(sizeof(gnfs_gpu_surv_rec) == 8u, "gnfs_gpu_surv_rec must be 8 bytes");
+
+// Compact 16-byte survivor record emitted by GPU K3b after exact rational+algebraic smoothness pre-filter.
+// Variable-length factors live contiguously in flat `d_out_facs[fac_offset .. fac_offset + rat_cnt + alg_cnt)`.
+struct gnfs_gpu_compact_rec {
+    uint16_t sq_idx;
+    uint16_t reg_idx;
+    uint16_t off;
+    uint8_t rat_cnt;
+    uint8_t alg_cnt;
+    uint32_t fac_offset;
+    uint32_t flags;
+};
+static_assert(sizeof(gnfs_gpu_compact_rec) == 16u, "gnfs_gpu_compact_rec must be 16 bytes");
 
 struct gnfs_gpu_batch_dev {
     uint32_t I = 10u;
@@ -135,6 +167,7 @@ struct gnfs_gpu_batch_dev {
     uint32_t q_batch = 32u;     // active sub-batch size passed to K0/K1/K2 (<= q_sub)
     uint32_t q_sub = 32u;       // workspace special-q capacity
     uint32_t sq_base = 0u;      // base index inside outer slot's h_sq[]
+    uint32_t multiprocessors = 0u;  // CU/SM count for adaptive K1 grid sizing
     uint32_t bkt0_cap = 0u;
     uint32_t bkt1_cap = 0u;
     float fudge0 = 40.0f;
@@ -157,12 +190,27 @@ struct gnfs_gpu_batch_dev {
     uint32_t *d_bkt1_len = nullptr;          // [q_sub * num_regs]
     uint32_t *d_slice_rp = nullptr;          // [q_sub * 65536] L2/MALL-resident batch-projected (dlp<<30)|rp
 
-    // Active double-buffered output slot
+    // Raw survivor output (shared device scratch when K3 filter is active, else legacy slot buffers)
     uint32_t *d_hdr = nullptr;               // [4]
     gnfs_gpu_surv_rec *d_surv_recs = nullptr;// [surv_cap]
     uint32_t *d_surv_rat_p = nullptr;        // [surv_cap * kGnfsGpuMaxSurvFacs]
     uint32_t *d_surv_alg_p = nullptr;        // [surv_cap * kGnfsGpuMaxSurvFacs]
     uint32_t surv_cap = 0u;
+
+    // GPU K3a/K3b exact pre-filter & compact variable-length output ring slot
+    const gnfs_gpu_sq_desc *d_sq_slot = nullptr;  // outer slot base [q_cnt], indexed by rec.sq_idx
+    uint64_t lp1_bound0 = 0ull;
+    uint64_t lp1_bound1 = 0ull;
+    uint32_t mfb0 = 0u;
+    uint32_t mfb1 = 0u;
+    uint32_t *d_rat_pass_idx = nullptr;           // [surv_cap] indices passing K3a
+    uint32_t *d_rat_pass_cnt = nullptr;           // [1] reset by K0
+    uint32_t *d_out_hdr = nullptr;                // [8]: [0..3] raw/ovf, [4] bad_div, [5] rec_cnt, [6] fac_cnt, [7] out_ovf
+    gnfs_gpu_compact_rec *d_out_recs = nullptr;   // [out_rec_cap]
+    uint32_t *d_out_facs = nullptr;               // [out_fac_cap]
+    uint32_t out_rec_cap = 0u;
+    uint32_t out_fac_cap = 0u;
+    bool zero_out_hdr = false;
 };
 
 struct gnfs_gpu_ops {
@@ -170,6 +218,8 @@ struct gnfs_gpu_ops {
     status (*scatter_large)(const gnfs_gpu_fb_dev &fb, const gnfs_gpu_batch_dev &bt, uint32_t side,
                             gpu::stream_t st) noexcept = nullptr;
     status (*sieve_region)(const gnfs_gpu_fb_dev &fb, const gnfs_gpu_batch_dev &bt, gpu::stream_t st) noexcept = nullptr;
+    status (*filter_survivors)(const gnfs_gpu_fb_dev &fb, const gnfs_gpu_batch_dev &bt,
+                               gpu::stream_t st) noexcept = nullptr;
 };
 
 gnfs_gpu_ops gnfs_gpu_default_ops(const gpu::device_info &info) noexcept;

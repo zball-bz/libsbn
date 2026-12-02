@@ -89,4 +89,16 @@ SBN4_GPU_DEV uint32_t add_carry_u32(uint32_t a, uint32_t b, uint32_t cin, uint32
 #endif
 }
 
+// Single-instruction hardware FP32 reciprocal approximation (MUFU.RCP, <= 1 ULP for normal inputs).
+// Eliminates the 4-instruction subnormal-guard sequence emitted by __fdividef on NVPTX.
+SBN4_GPU_DEV float rcp_approx_f32(float x) noexcept {
+#if defined(__CUDA_ARCH__)
+    float out = 0.0f;
+    asm("rcp.approx.f32 %0, %1;" : "=f"(out) : "f"(x));
+    return out;
+#else
+    return 1.0f / x;
+#endif
+}
+
 }  // namespace sbn4::gpu::prim

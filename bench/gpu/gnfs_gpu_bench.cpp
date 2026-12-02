@@ -224,13 +224,14 @@ int main(int argc, char **argv) {
         std::printf(
             "%-7s (%3dd,%3db) %s | d=%u lim=%u/%u lpb=%u/%u I=%u Q=%u/%u c=%d%d | alpha=%5.2f E=%.2e | "
             "sq=%llu surv=%llu raw=%llu (%.0f/s) uniq=%u purg=%u mat=%ux%u(w=%.1f) it=%u | "
-            "poly=%.2fs sieve=%.2fs[K0=%.2fs K1=%.2fs K2=%.2fs cpu=%.2fs] filt=%.2fs la=%.2fs sqrt=%.2fs "
+            "poly=%.2fs sieve=%.2fs[K0=%.2fs K1=%.2fs K2=%.2fs K3=%.2fs cpu=%.2fs] filt=%.2fs la=%.2fs sqrt=%.2fs "
             "TOT=%.2fs | quote=%.0fMiB rss=%.0fMiB (bad=%llu ovf=%llu)\n",
             c.name, c.digits, c.bits, exact_ok ? "PASS" : "FAIL", st.degree, st.lim0, st.lim1, st.lpb0, st.lpb1, st.I,
             gst.q_batch_used, gst.q_sub_used, int(gst.compact0), int(gst.compact1), st.poly_alpha, st.poly_murphy_e,
             (unsigned long long)st.special_qs, (unsigned long long)st.survivors_raw, (unsigned long long)st.raw_rels,
             rels_s, st.unique_rels, st.purged_rels, st.matrix_rows, st.matrix_cols, avg_w, st.lanczos_iters, st.poly_s,
-            st.sieve_s, gst.gpu_k0_ms * 1e-3, gst.gpu_k1_ms * 1e-3, gst.gpu_k2_ms * 1e-3, gst.cpu_drain_ms * 1e-3,
+            st.sieve_s, gst.gpu_k0_ms * 1e-3, gst.gpu_k1_ms * 1e-3, gst.gpu_k2_ms * 1e-3, gst.gpu_k3_ms * 1e-3,
+            gst.cpu_drain_ms * 1e-3,
             st.filter_s, st.la_s, st.sqrt_s, st.total_s, double(need) / double(1u << 20), peak_rss_mib(),
             (unsigned long long)gst.bad_div_checks,
             (unsigned long long)(gst.bkt_overflows + gst.reg_surv_overflows + gst.global_surv_overflows));
