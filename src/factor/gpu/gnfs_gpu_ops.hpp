@@ -11,7 +11,7 @@ namespace sbn4::factor::gnfs {
 
 inline constexpr uint32_t kGnfsGpuMaxSurvFacs = 48u;
 inline constexpr uint32_t kGnfsGpuMaxRegSurv = 255u;
-inline constexpr uint32_t kGnfsGpuMaxTiny = 160u;
+inline constexpr uint32_t kGnfsGpuMaxTiny = 224u;
 inline constexpr uint32_t kGnfsGpuDisabledRp = 0xffffffffu;
 inline constexpr uint16_t kGnfsGpuDisabledSmallRp = 0xffffu;
 inline constexpr uint32_t kGnfsGpuRegBytes = 16384u;  // 16 KB regions -> 21.3 KB K2 LDS (3 WGs/CU on RDNA3.5, 4 CTAs/SM on Ada)!
@@ -103,6 +103,7 @@ struct alignas(8) gnfs_gpu_small_pm {
 static_assert(sizeof(gnfs_gpu_small_pm) == 8u, "gnfs_gpu_small_pm must be 8 bytes");
 
 struct gnfs_gpu_side_fb_dev {
+    uint32_t rec_beg = 0;
     uint32_t tiny_end = 0;
     uint32_t rec_end = 0;
     uint32_t small_total = 0;

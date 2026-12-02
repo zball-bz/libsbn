@@ -121,14 +121,20 @@ struct host_small_item {
     uint8_t is_pp;
 };
 
-// Collect small primes (p < W) + Hensel-lifted small prime powers (p^k < W for p <= 29) ONCE per polynomial,
-// partitioned into [0..tiny_end) (p < 64), [tiny_end..rec_end) (real primes 64 <= p < W),
-// and [rec_end..total) (prime powers 64 <= p^k < W).
+// Collect small primes (p < small_cut) + Hensel-lifted small prime powers (p^k < W for p <= 29) ONCE per polynomial,
+// partitioned into:
+//   [0 .. rec_beg):      {p in {2,3,4,5,8,16}} first, then remaining real primes p < 64 & prime powers p^k < tier0_cut
+//   [rec_beg .. tiny_end): real FB primes 64 <= p < tier0_cut (sieved in zero-atomic Tier 0 AND recovered in Phase 3!)
+//   [tiny_end .. rec_end): remaining real FB primes 64 <= p < small_cut (sieved in Tier 1 AND recovered in Phase 3!)
+//   [rec_end .. total):  remaining prime powers (sieved in Tier 1, never recovered as separate primes).
+inline constexpr uint32_t kGnfsGpuTier0Cut = 384u;
+
 void build_side_small_items(const gnfs_poly &P, const fb_entry *entries, uint32_t split_idx, bool is_alg, uint32_t W,
-                            host_small_item *out, uint32_t cap, uint32_t &tiny_end, uint32_t &rec_end,
-                            uint32_t &total) noexcept {
+                            uint32_t tier0_cut, host_small_item *out, uint32_t cap, uint32_t &rec_beg,
+                            uint32_t &tiny_end, uint32_t &rec_end, uint32_t &total) noexcept {
     // Temporary buffer for prime powers (max ~320 entries for deg <= 5, p <= 29, W <= 16384)
     host_small_item pps[512];
+    uint8_t used_pp[512]{};
     uint32_t n_pp = 0u;
 
     for (uint32_t idx = 0u; idx < split_idx; ++idx) {
@@ -169,28 +175,62 @@ void build_side_small_items(const gnfs_poly &P, const fb_entry *entries, uint32_
         }
     }
 
+    auto is_reg_fold_p = [](uint32_t p) noexcept -> bool { return p <= 16u && (((0x1013cu >> p) & 1u) != 0u); };
+
     total = 0u;
-    // Slice 0: real FB primes p < 64
+    // Slice 0a: register-folded primes {2, 3, 5} & prime powers {4, 8, 16} FIRST for Pass 1 early exit
     for (uint32_t i = 0u; i < split_idx && total < cap; ++i) {
-        if (entries[i].p >= 64u) break;
+        if (entries[i].p > 5u) break;
         out[total++] = {entries[i].p, entries[i].r, entries[i].logp, 0u};
     }
-    // Slice 0b: prime powers p^k < 64 (as long as tiny_end stays <= kGnfsGpuMaxTiny)
     for (uint32_t i = 0u; i < n_pp && total < cap && total < kGnfsGpuMaxTiny; ++i) {
-        if (pps[i].p < 64u) out[total++] = pps[i];
+        if (is_reg_fold_p(pps[i].p)) {
+            out[total++] = pps[i];
+            used_pp[i] = 1u;
+        }
+    }
+    // Slice 0b: remaining real FB primes 7 <= p < 64 + remaining prime powers p^k < tier0_cut
+    uint32_t next_rec_idx = 0u;
+    for (uint32_t i = 0u; i < split_idx && total < cap; ++i) {
+        if (entries[i].p <= 5u) {
+            next_rec_idx = i + 1u;
+            continue;
+        }
+        if (entries[i].p >= 64u) break;
+        out[total++] = {entries[i].p, entries[i].r, entries[i].logp, 0u};
+        next_rec_idx = i + 1u;
+    }
+    for (uint32_t i = 0u; i < n_pp && total < cap && total < kGnfsGpuMaxTiny; ++i) {
+        if (!used_pp[i] && pps[i].p < 64u) {
+            out[total++] = pps[i];
+            used_pp[i] = 1u;
+        }
+    }
+    for (uint32_t i = 0u; i < n_pp && total < cap && total < kGnfsGpuMaxTiny; ++i) {
+        if (!used_pp[i] && pps[i].p < tier0_cut) {
+            out[total++] = pps[i];
+            used_pp[i] = 1u;
+        }
+    }
+    rec_beg = total;
+
+    // Slice 0c: real FB primes 64 <= p < tier0_cut (in zero-atomic Tier 0 AND recovered in Phase 3!)
+    while (next_rec_idx < split_idx && entries[next_rec_idx].p < tier0_cut && total < cap && total < kGnfsGpuMaxTiny) {
+        out[total++] = {entries[next_rec_idx].p, entries[next_rec_idx].r, entries[next_rec_idx].logp, 0u};
+        ++next_rec_idx;
     }
     tiny_end = total;
 
-    // Slice 1: real FB primes 64 <= p < W (checked in Phase 3 factor recovery!)
-    for (uint32_t i = 0u; i < split_idx && total < cap; ++i) {
-        if (entries[i].p < 64u) continue;
-        out[total++] = {entries[i].p, entries[i].r, entries[i].logp, 0u};
+    // Slice 1: remaining real FB primes 64 <= p < small_cut (sieved in Tier 1 AND recovered in Phase 3!)
+    while (next_rec_idx < split_idx && total < cap) {
+        out[total++] = {entries[next_rec_idx].p, entries[next_rec_idx].r, entries[next_rec_idx].logp, 0u};
+        ++next_rec_idx;
     }
     rec_end = total;
 
-    // Slice 2: prime powers >= 64 (and any tiny prime powers that didn't fit kGnfsGpuMaxTiny)
+    // Slice 2: remaining prime powers not placed in Tier 0
     for (uint32_t i = 0u; i < n_pp && total < cap; ++i) {
-        if (pps[i].p >= 64u) out[total++] = pps[i];
+        if (!used_pp[i]) out[total++] = pps[i];
     }
 }
 
@@ -394,8 +434,10 @@ struct gnfs_gpu_session {
                 return status{code::insufficient, subject::memory_bytes, 0, need_sm, scratch.room()};
 
             auto *h_sm = scratch.take<host_small_item>(small_cap);
-            uint32_t tiny_end = 0u, rec_end = 0u, sm_tot = 0u;
-            build_side_small_items(P, entries, split_idx, is_alg, W, h_sm, small_cap, tiny_end, rec_end, sm_tot);
+            uint32_t rec_beg = 0u, tiny_end = 0u, rec_end = 0u, sm_tot = 0u;
+            build_side_small_items(P, entries, split_idx, is_alg, W, kGnfsGpuTier0Cut, h_sm, small_cap, rec_beg,
+                                   tiny_end, rec_end, sm_tot);
+            out.rec_beg = rec_beg;
             out.tiny_end = tiny_end;
             out.rec_end = rec_end;
             out.small_total = sm_tot;
