@@ -1932,10 +1932,12 @@ void poly_ropt_sublattice(const gnfs_poly &base, int64_t Mu, int64_t Mv, int64_t
     const double s1 = base.skew;
     const double s2 = base.skew * 2.0;
     const double s3 = base.skew * 4.0;
+    const double s4 = base.skew * 8.0;
     const double inv_bn2 = 1.0 / base_norm2;
     const double a_s1 = skewed_dot(b0_vec, b0_vec, base.deg, s1);
     const double a_s2 = skewed_dot(b0_vec, b0_vec, base.deg, s2);
     const double a_s3 = skewed_dot(b0_vec, b0_vec, base.deg, s3);
+    const double a_s4 = skewed_dot(b0_vec, b0_vec, base.deg, s4);
 
     uint32_t all_p[64];
     const uint32_t np_all = build_small_primes(251u, all_p, 64u);
@@ -2020,6 +2022,8 @@ void poly_ropt_sublattice(const gnfs_poly &base, int64_t Mu, int64_t Mv, int64_t
         const double b_s2 = 2.0 * skewed_dot(cu, b0_vec, base.deg, s2);
         const double c_s3 = skewed_dot(cu, cu, base.deg, s3);
         const double b_s3 = 2.0 * skewed_dot(cu, b0_vec, base.deg, s3);
+        const double c_s4 = skewed_dot(cu, cu, base.deg, s4);
+        const double b_s4 = 2.0 * skewed_dot(cu, b0_vec, base.deg, s4);
 
         for (size_t pos = 0; pos < vlen; ++pos) {
             const float sc = scores[pos];
@@ -2031,6 +2035,7 @@ void poly_ropt_sublattice(const gnfs_poly &base, int64_t Mu, int64_t Mv, int64_t
             const double n1_val = (a_s1 * vd + b_s1) * vd + c_s1;
             const double n2_val = (a_s2 * vd + b_s2) * vd + c_s2;
             const double n3_val = (a_s3 * vd + b_s3) * vd + c_s3;
+            const double n4_val = (a_s4 * vd + b_s4) * vd + c_s4;
             double norm2 = n1_val;
             float s_bonus = 0.0f;
             if (n2_val > 0.0 && n2_val < norm2) {
@@ -2040,6 +2045,10 @@ void poly_ropt_sublattice(const gnfs_poly &base, int64_t Mu, int64_t Mv, int64_t
             if (n3_val > 0.0 && n3_val < norm2) {
                 norm2 = n3_val;
                 s_bonus = 0.44f;
+            }
+            if (n4_val > 0.0 && n4_val < norm2) {
+                norm2 = n4_val;
+                s_bonus = 0.66f;
             }
             if (!(norm2 > 0.0)) continue;
             const float comb = sc - float(0.5 * std::log(norm2 * inv_bn2)) + s_bonus;
@@ -2413,24 +2422,31 @@ void poly_ropt_polish_finalist(gnfs_poly &P, uint32_t effort, double B0, double 
     double best_fast_e = best_p.murphy_e;
     const gnfs_poly base = P;
 
-    // 1. Multi-scale 16-seed 2D CRT climb directly on the finalist (tight + medium + wide)
+    // 1. Multi-scale 16-seed 2D CRT climb directly on the finalist (tight + medium + wide + ultra-wide for low-ln!)
     poly_ropt_crt_climb(base, max_v_d * 0.12, max_u_d * 0.12, B0, B1, best_p, best_fast_e, ropt_tested, 16u);
     poly_ropt_crt_climb(base, max_v_d * 0.40, max_u_d * 0.40, B0, B1, best_p, best_fast_e, ropt_tested, 16u);
     poly_ropt_crt_climb(base, max_v_d, max_u_d, B0, B1, best_p, best_fast_e, ropt_tested, 16u);
+    if (effort >= 3u) {
+        poly_ropt_crt_climb(base, max_v_d * 4.0, max_u_d * 3.0, B0, B1, best_p, best_fast_e, ropt_tested, 20u);
+        poly_ropt_crt_climb(base, max_v_d * 12.0, max_u_d * 6.0, B0, B1, best_p, best_fast_e, ropt_tested, 20u);
+    }
 
-    // 2. Wide u-shift sweep (unlocks higher skewness & 2D prime-power root combinations!)
-    const int64_t u_span = algo::min<int64_t>(effort >= 3u ? 8 : 4, algo::max<int64_t>(2, int64_t(max_u_d * 1.5)));
-    if (max_u_d >= 0.4) {
+    // 2. Wide u-shift sweep (unlocks higher skewness & 2D prime-power root combinations on low-ln/low-skew polys!)
+    const int64_t u_span =
+        algo::min<int64_t>(effort >= 3u ? 14 : 6, algo::max<int64_t>(effort >= 3u ? 6 : 2, int64_t(max_u_d * 2.5)));
+    if (max_u_d >= 0.02 || base.deg >= 5u) {
         for (int64_t u_sh = -u_span; u_sh <= u_span; ++u_sh) {
             if (u_sh == 0) continue;
             gnfs_poly pu = base;
             poly_rotate_term(pu, 1u, u_sh);
             for (uint32_t j = 0u; j <= pu.deg; ++j) pu.cd[j] = pu.c[j].to_double();
             poly_optimize_skew(pu.cd, pu.deg, pu.skew, pu.lognorm);
+            if (pu.lognorm > base.lognorm + 4.5) continue;
             double uv = 0.0, uu = 0.0, uw = 0.0;
             ropt_compute_radii(pu, effort >= 3u ? 3u : 2u, uv, uu, uw);
-            poly_ropt_crt_climb(pu, algo::max<double>(max_v_d, uv), algo::max<double>(max_u_d, uu), B0, B1, best_p,
-                                best_fast_e, ropt_tested, 12u);
+            const double use_v = algo::max<double>(max_v_d, uv) * (effort >= 3u ? 2.5 : 1.0);
+            const double use_u = algo::max<double>(max_u_d, uu);
+            poly_ropt_crt_climb(pu, use_v, use_u, B0, B1, best_p, best_fast_e, ropt_tested, 12u);
         }
     }
 
@@ -2520,6 +2536,289 @@ double estimate_ropt_alpha(const gnfs_poly &P, uint32_t ropt_effort) noexcept {
 }
 
 }  // namespace
+
+void gnfs_poly_compute_m0(const sbig &sb_N, uint32_t deg, uint32_t ad, sbig &Ntilde_out, sbig &m0_out) noexcept {
+    uint64_t d_pow_d = 1u;
+    for (uint32_t j = 0u; j < deg; ++j) d_pow_d *= uint64_t(deg);
+    Ntilde_out = sb_N;
+    sbig_mul_u64(Ntilde_out, Ntilde_out, d_pow_d);
+    for (uint32_t j = 0u; j + 1u < deg; ++j) sbig_mul_u64(Ntilde_out, Ntilde_out, ad);
+    sbig_iroot(m0_out, Ntilde_out, deg);
+}
+
+bool gnfs_poly_eval_stage1_match(const sbig &sb_N, uint32_t deg, uint32_t ad, const sbig &Ntilde, const sbig &m0,
+                                 uint32_t p1, uint32_t p2, int64_t i_val, uint64_t q, uint64_t rq, double l_max_d,
+                                 uint32_t ropt_effort, double B0, double B1, bool skip_large_c2, gnfs_poly &cand_out,
+                                 double &score_out, bool *bad_div_out) noexcept {
+    if (bad_div_out) *bad_div_out = false;
+    uint64_t l = uint64_t(p1) * uint64_t(p2);
+    if (q > 1u) {
+        if (l > (1ull << 61) / q) return false;
+        l *= q;
+    }
+    const uint64_t dad = uint64_t(deg) * uint64_t(ad);
+    if (nt::invmod_u64(l % dad, dad) == 0u) return false;
+
+    sbig mtilde = m0;
+    if (rq > 0u) {
+        sbig rsb;
+        rsb.set_u64(rq);
+        sbig_add(mtilde, mtilde, rsb);
+    }
+    if (i_val != 0) {
+        sbig q2i;
+        q2i.set_u64(q * q);
+        sbig_mul_i64(q2i, q2i, i_val);
+        sbig_add(mtilde, mtilde, q2i);
+    }
+    if (mtilde.neg || mtilde.is_zero()) return false;
+
+    sbig mt_d, R, l_sb, quot, rem;
+    mt_d.set_u64(1);
+    for (uint32_t j = 0u; j < deg; ++j) sbig_mul(mt_d, mt_d, mtilde);
+    sbig_sub(R, Ntilde, mt_d);
+    l_sb.set_u64(l);
+    if (sbig_mod_u64(R, l) != 0u) {
+        if (bad_div_out) *bad_div_out = true;
+        return false;
+    }
+    sbig_divmod_abs(quot, rem, R, l_sb);
+    if (!rem.is_zero()) {
+        if (bad_div_out) *bad_div_out = true;
+        return false;
+    }
+    if (R.neg && !quot.is_zero()) quot.neg = true;
+    R = quot;
+    if (sbig_mod_u64(R, l) != 0u) {
+        if (bad_div_out) *bad_div_out = true;
+        return false;
+    }
+    sbig_divmod_abs(quot, rem, R, l_sb);
+    if (!rem.is_zero()) {
+        if (bad_div_out) *bad_div_out = true;
+        return false;
+    }
+    if (R.neg && !quot.is_zero()) quot.neg = true;
+    R = quot;
+
+    uint32_t absorb_p[64];
+    const uint32_t n_absorb_p = build_small_primes(251u, absorb_p, 64u);
+    for (uint32_t si = 0u; si < n_absorb_p && !R.is_zero(); ++si) {
+        const uint32_t sp = absorb_p[si];
+        if (deg % sp == 0u || ad % sp == 0u) continue;
+        const uint64_t sp2 = uint64_t(sp) * uint64_t(sp);
+        while (l <= (1ull << 61) / sp && double(l) * double(sp) <= l_max_d * 2.0 && !R.is_zero() &&
+               sbig_mod_u64(R, sp2) == 0u) {
+            l *= sp;
+            sbig sp2_sb;
+            sp2_sb.set_u64(sp2);
+            sbig_divmod_abs(quot, rem, R, sp2_sb);
+            if (R.neg && !quot.is_zero()) quot.neg = true;
+            R = quot;
+        }
+    }
+
+    const uint64_t l_inv_dad = nt::invmod_u64(l % dad, dad);
+    if (l_inv_dad == 0u) return false;
+    const uint64_t adm1_u = uint64_t((nt::u128(sbig_mod_u64(mtilde, dad)) * l_inv_dad) % dad);
+    const int64_t adm1 = (adm1_u * 2u >= dad) ? (int64_t(adm1_u) - int64_t(dad)) : int64_t(adm1_u);
+
+    sbig al, num, m, dad_sb;
+    al.set_u64(l);
+    sbig_mul_i64(al, al, adm1);
+    sbig_sub(num, mtilde, al);
+    if (num.neg || num.is_zero()) return false;
+    dad_sb.set_u64(dad);
+    sbig_divmod_abs(m, rem, num, dad_sb);
+    if (!rem.is_zero() || m.is_zero()) return false;
+
+    if (!build_kleinjung_poly(cand_out, sb_N, deg, ad, adm1, m, l)) return false;
+    if (deg >= 4u && !cand_out.c[deg - 2u].is_zero() && !cand_out.c[deg - 2u].neg) return false;
+    if (poly_content_small(cand_out) != 1u) return false;
+    if (skip_large_c2 && deg >= 5u) {
+        const double g0_d = cand_out.g0.to_double();
+        const double c2_d = std::fabs(cand_out.c[2].to_double());
+        if (g0_d > 0.0 && c2_d > 0.05 * g0_d) return false;
+    }
+    poly_size_optimize(cand_out);
+    if (!poly_quick_irreducible_check(cand_out)) return false;
+    cand_out.alpha = estimate_ropt_alpha(cand_out, ropt_effort);
+    const double me = poly_murphy_e_n(cand_out, B0, B1, 0.0, 250);
+    score_out = (me > 0.0) ? -std::log(me) : 1e30;
+    return true;
+}
+
+void gnfs_poly_add_base_m_seeds(const sbig &sb_N, uint32_t deg, const poly_select_params &params, gnfs_poly *top,
+                                double *top_score, uint32_t max_keep, uint32_t &n_top,
+                                uint32_t &candidates_tested) noexcept {
+    static constexpr uint64_t kSmoothAds[] = {
+        1,   2,   6,   12,  24,  30,  36,  48,  60,  72,  90,   120,  180,  210,  240,  300,
+        360, 420, 480, 540, 600, 630, 720, 840, 960, 1080, 1260, 1440, 1680, 1800, 2100, 2520,
+    };
+    for (uint64_t ad : kSmoothAds) {
+        if (params.ad_min && ad < params.ad_min) continue;
+        if (params.ad_max && ad > params.ad_max) continue;
+        sbig ad_sb, q_div, r_div, m0;
+        ad_sb.set_u64(ad);
+        if (sbig_cmp_abs(sb_N, ad_sb) <= 0) continue;
+        sbig_divmod_abs(q_div, r_div, sb_N, ad_sb);
+        sbig_iroot(m0, q_div, deg);
+        if (m0.n == 0 || (m0.n == 1 && m0.w[0] < 3)) continue;
+
+        gnfs_poly cand;
+        if (build_mixed_base_poly(cand, sb_N, deg, ad, m0, 1u)) {
+            ++candidates_tested;
+            if (poly_content_small(cand) != 1u) continue;
+            poly_size_optimize(cand);
+            if (!poly_quick_irreducible_check(cand)) continue;
+            cand.alpha = estimate_ropt_alpha(cand, params.ropt_effort);
+            const double me = poly_murphy_e_n(cand, params.B0, params.B1, 0.0, 250);
+            const double sc = (me > 0.0) ? -std::log(me) : 1e30;
+            if (n_top < max_keep || sc < top_score[n_top - 1]) {
+                uint32_t ins = n_top < max_keep ? n_top++ : max_keep - 1u;
+                top[ins] = cand;
+                top_score[ins] = sc;
+                while (ins > 0 && top_score[ins] < top_score[ins - 1]) {
+                    algo::swap(top[ins], top[ins - 1]);
+                    algo::swap(top_score[ins], top_score[ins - 1]);
+                    --ins;
+                }
+            }
+        }
+    }
+}
+
+status gnfs_poly_stage2_finalize(const exec &e, const core::limb *N, size_t nm, const poly_select_params &params,
+                                 gnfs_poly *top, uint32_t n_top, uint32_t candidates_tested, gnfs_poly &best_out,
+                                 poly_select_stats *stats, bool *found_factor, core::limb *factor_out,
+                                 size_t *factor_limbs) noexcept {
+    if (n_top == 0u) return status{code::unsupported, subject::domain, 0, 0, 1};
+
+    uint32_t ropt_tested = 0;
+    const uint32_t ropt_lim = (params.ropt_effort >= 2u) ? n_top : 8u;
+    const uint32_t n_ropt = algo::min<uint32_t>(n_top, ropt_lim);
+    const unsigned nw_ropt = (e.team.t != nullptr && e.team.width > 1u) ? e.team.width : 1u;
+
+    if (nw_ropt > 1u && n_top >= 2u) {
+        struct ropt_ctx {
+            gnfs_poly *top;
+            uint32_t n_top, n_ropt, effort;
+            double B0, B1;
+            std::atomic<uint32_t> next_i{0};
+            std::atomic<uint32_t> total_tested{0};
+        } rctx{top, n_top, n_ropt, params.ropt_effort, params.B0, params.B1, {0}, {0}};
+
+        team_run(
+            e.team,
+            [](void *vp, unsigned /*rank*/, unsigned /*width*/) {
+                auto *c = static_cast<ropt_ctx *>(vp);
+                for (;;) {
+                    const uint32_t i = c->next_i.fetch_add(1u, std::memory_order_relaxed);
+                    if (i >= c->n_top) break;
+                    if (i < c->n_ropt && c->effort > 0) {
+                        uint32_t loc = 0;
+                        poly_ropt_sieve(c->top[i], c->effort, c->B0, c->B1, loc);
+                        c->total_tested.fetch_add(loc, std::memory_order_relaxed);
+                    } else {
+                        c->top[i].alpha = poly_murphy_alpha(c->top[i], 2000u);
+                        c->top[i].murphy_e = poly_murphy_e(c->top[i], c->B0, c->B1);
+                    }
+                }
+            },
+            &rctx);
+        ropt_tested = rctx.total_tested.load(std::memory_order_relaxed);
+    } else {
+        for (uint32_t i = 0; i < n_top; ++i) {
+            if (i < n_ropt && params.ropt_effort > 0) {
+                poly_ropt_sieve(top[i], params.ropt_effort, params.B0, params.B1, ropt_tested);
+            } else {
+                top[i].alpha = poly_murphy_alpha(top[i], 2000u);
+                top[i].murphy_e = poly_murphy_e(top[i], params.B0, params.B1);
+            }
+        }
+    }
+
+    if (params.ropt_effort >= 2u && n_top > 0u) {
+        const uint32_t n_fin = algo::min<uint32_t>(n_top, params.ropt_effort >= 3u ? 32u : 16u);
+        uint32_t fin_idx[32];
+        double fin_e[32];
+        uint32_t nf = 0u;
+        for (uint32_t i = 0u; i < n_top; ++i) {
+            const double me = top[i].murphy_e;
+            if (nf < n_fin || me > fin_e[nf - 1u]) {
+                uint32_t ins = (nf < n_fin) ? nf++ : (n_fin - 1u);
+                fin_idx[ins] = i;
+                fin_e[ins] = me;
+                while (ins > 0u && fin_e[ins] > fin_e[ins - 1u]) {
+                    algo::swap(fin_e[ins], fin_e[ins - 1u]);
+                    algo::swap(fin_idx[ins], fin_idx[ins - 1u]);
+                    --ins;
+                }
+            }
+        }
+        if (nw_ropt > 1u && nf >= 2u) {
+            struct pol_ctx {
+                gnfs_poly *top;
+                const uint32_t *fin_idx;
+                uint32_t nf, effort;
+                double B0, B1;
+                std::atomic<uint32_t> next_i{0};
+                std::atomic<uint32_t> total_tested{0};
+            } pctx{top, fin_idx, nf, params.ropt_effort, params.B0, params.B1, {0}, {0}};
+            team_run(
+                e.team,
+                [](void *vp, unsigned /*rank*/, unsigned /*width*/) {
+                    auto *c = static_cast<pol_ctx *>(vp);
+                    for (;;) {
+                        const uint32_t k = c->next_i.fetch_add(1u, std::memory_order_relaxed);
+                        if (k >= c->nf) break;
+                        uint32_t loc = 0u;
+                        poly_ropt_polish_finalist(c->top[c->fin_idx[k]], c->effort, c->B0, c->B1, loc);
+                        c->total_tested.fetch_add(loc, std::memory_order_relaxed);
+                    }
+                },
+                &pctx);
+            ropt_tested += pctx.total_tested.load(std::memory_order_relaxed);
+        } else {
+            for (uint32_t k = 0u; k < nf; ++k) {
+                poly_ropt_polish_finalist(top[fin_idx[k]], params.ropt_effort, params.B0, params.B1, ropt_tested);
+            }
+        }
+    }
+
+    gnfs_poly winner{};
+    double best_e = -1.0;
+
+    for (uint32_t i = 0; i < n_top; ++i) {
+        gnfs_poly cand = top[i];
+        core::limb lf[16]{};
+        size_t lf_n = 0;
+        if (!gnfs_poly_finalize(cand, N, nm, e, lf, &lf_n)) {
+            if (lf_n > 0) {
+                if (found_factor) *found_factor = true;
+                if (factor_out) std::memcpy(factor_out, lf, lf_n * sizeof(core::limb));
+                if (factor_limbs) *factor_limbs = lf_n;
+                return ok_status();
+            }
+            continue;
+        }
+        if (cand.murphy_e > best_e) {
+            best_e = cand.murphy_e;
+            winner = cand;
+        }
+    }
+
+    if (best_e < 0.0) return status{code::unsupported, subject::domain, 0, 0, 1};
+    best_out = winner;
+    if (stats) {
+        stats->candidates_tested = candidates_tested;
+        stats->ropt_tested = ropt_tested;
+        stats->best_lognorm = best_out.lognorm;
+        stats->best_alpha = best_out.alpha;
+        stats->best_murphy_e = best_out.murphy_e;
+    }
+    return ok_status();
+}
 
 status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const poly_select_params &params,
                         gnfs_poly &best_out, poly_select_stats *stats, bool *found_factor, core::limb *factor_out,
@@ -3590,136 +3889,8 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
         }
     }
 
-    if (n_top == 0) return status{code::unsupported, subject::domain, 0, 0, 1};
-
-    // ------------------------------------------------------------------------
-    // Phase 2: Parallel Two-Stage BKVZ `ropt` on top candidates & pick best Murphy E
-    // ------------------------------------------------------------------------
-    uint32_t ropt_tested = 0;
-    const uint32_t ropt_lim = (params.ropt_effort >= 2u) ? max_keep : 8u;
-    const uint32_t n_ropt = algo::min<uint32_t>(n_top, ropt_lim);
-    const unsigned nw_ropt = (e.team.t != nullptr && e.team.width > 1u) ? e.team.width : 1u;
-
-    if (nw_ropt > 1u && n_top >= 2u) {
-        struct ropt_ctx {
-            gnfs_poly *top;
-            uint32_t n_top, n_ropt, effort;
-            double B0, B1;
-            std::atomic<uint32_t> next_i{0};
-            std::atomic<uint32_t> total_tested{0};
-        } rctx{top, n_top, n_ropt, params.ropt_effort, params.B0, params.B1, {0}, {0}};
-
-        team_run(
-            e.team,
-            [](void *vp, unsigned /*rank*/, unsigned /*width*/) {
-                auto *c = static_cast<ropt_ctx *>(vp);
-                for (;;) {
-                    const uint32_t i = c->next_i.fetch_add(1u, std::memory_order_relaxed);
-                    if (i >= c->n_top) break;
-                    if (i < c->n_ropt && c->effort > 0) {
-                        uint32_t loc = 0;
-                        poly_ropt_sieve(c->top[i], c->effort, c->B0, c->B1, loc);
-                        c->total_tested.fetch_add(loc, std::memory_order_relaxed);
-                    } else {
-                        c->top[i].alpha = poly_murphy_alpha(c->top[i], 2000u);
-                        c->top[i].murphy_e = poly_murphy_e(c->top[i], c->B0, c->B1);
-                    }
-                }
-            },
-            &rctx);
-        ropt_tested = rctx.total_tested.load(std::memory_order_relaxed);
-    } else {
-        for (uint32_t i = 0; i < n_top; ++i) {
-            if (i < n_ropt && params.ropt_effort > 0) {
-                poly_ropt_sieve(top[i], params.ropt_effort, params.B0, params.B1, ropt_tested);
-            } else {
-                top[i].alpha = poly_murphy_alpha(top[i], 2000u);
-                top[i].murphy_e = poly_murphy_e(top[i], params.B0, params.B1);
-            }
-        }
-    }
-
-    // Stage 2D: Parallel Deep Finalist Polish on top 16 (eff=2) / 32 (eff=3) post-ropt finalists (~0.2s on 16T!)
-    if (params.ropt_effort >= 2u && n_top > 0u) {
-        const uint32_t n_fin = algo::min<uint32_t>(n_top, params.ropt_effort >= 3u ? 32u : 16u);
-        uint32_t fin_idx[32];
-        double fin_e[32];
-        uint32_t nf = 0u;
-        for (uint32_t i = 0u; i < n_top; ++i) {
-            const double me = top[i].murphy_e;
-            if (nf < n_fin || me > fin_e[nf - 1u]) {
-                uint32_t ins = (nf < n_fin) ? nf++ : (n_fin - 1u);
-                fin_idx[ins] = i;
-                fin_e[ins] = me;
-                while (ins > 0u && fin_e[ins] > fin_e[ins - 1u]) {
-                    algo::swap(fin_e[ins], fin_e[ins - 1u]);
-                    algo::swap(fin_idx[ins], fin_idx[ins - 1u]);
-                    --ins;
-                }
-            }
-        }
-        if (nw_ropt > 1u && nf >= 2u) {
-            struct pol_ctx {
-                gnfs_poly *top;
-                const uint32_t *fin_idx;
-                uint32_t nf, effort;
-                double B0, B1;
-                std::atomic<uint32_t> next_i{0};
-                std::atomic<uint32_t> total_tested{0};
-            } pctx{top, fin_idx, nf, params.ropt_effort, params.B0, params.B1, {0}, {0}};
-            team_run(
-                e.team,
-                [](void *vp, unsigned /*rank*/, unsigned /*width*/) {
-                    auto *c = static_cast<pol_ctx *>(vp);
-                    for (;;) {
-                        const uint32_t k = c->next_i.fetch_add(1u, std::memory_order_relaxed);
-                        if (k >= c->nf) break;
-                        uint32_t loc = 0u;
-                        poly_ropt_polish_finalist(c->top[c->fin_idx[k]], c->effort, c->B0, c->B1, loc);
-                        c->total_tested.fetch_add(loc, std::memory_order_relaxed);
-                    }
-                },
-                &pctx);
-            ropt_tested += pctx.total_tested.load(std::memory_order_relaxed);
-        } else {
-            for (uint32_t k = 0u; k < nf; ++k) {
-                poly_ropt_polish_finalist(top[fin_idx[k]], params.ropt_effort, params.B0, params.B1, ropt_tested);
-            }
-        }
-    }
-
-    gnfs_poly winner{};
-    double best_e = -1.0;
-
-    for (uint32_t i = 0; i < n_top; ++i) {
-        gnfs_poly cand = top[i];
-        core::limb lf[16]{};
-        size_t lf_n = 0;
-        if (!gnfs_poly_finalize(cand, N, nm, e, lf, &lf_n)) {
-            if (lf_n > 0) {
-                if (found_factor) *found_factor = true;
-                if (factor_out) std::memcpy(factor_out, lf, lf_n * sizeof(core::limb));
-                if (factor_limbs) *factor_limbs = lf_n;
-                return ok_status();
-            }
-            continue;
-        }
-        if (cand.murphy_e > best_e) {
-            best_e = cand.murphy_e;
-            winner = cand;
-        }
-    }
-
-    if (best_e < 0.0) return status{code::unsupported, subject::domain, 0, 0, 1};
-    best_out = winner;
-    if (stats) {
-        stats->candidates_tested = candidates_tested;
-        stats->ropt_tested = ropt_tested;
-        stats->best_lognorm = best_out.lognorm;
-        stats->best_alpha = best_out.alpha;
-        stats->best_murphy_e = best_out.murphy_e;
-    }
-    return ok_status();
+    return gnfs_poly_stage2_finalize(e, N, nm, params, top, n_top, candidates_tested, best_out, stats, found_factor,
+                                     factor_out, factor_limbs);
 }
 
 }  // namespace sbn4::factor::gnfs

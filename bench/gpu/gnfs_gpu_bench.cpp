@@ -118,6 +118,8 @@ int main(int argc, char **argv) {
             gp.small_cut = unsigned(std::atoi(argv[++i]));
         else if (std::strcmp(argv[i], "--no-timing") == 0)
             gp.enable_timing = false;
+        else if (std::strcmp(argv[i], "--no-gpu-poly") == 0)
+            gp.use_gpu_poly = false;
         else if (std::strcmp(argv[i], "--deg") == 0 && i + 1 < argc)
             ov.degree = unsigned(std::atoi(argv[++i]));
         else if (std::strcmp(argv[i], "--lim0") == 0 && i + 1 < argc)

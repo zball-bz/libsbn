@@ -9,6 +9,7 @@
 #include "factor/gnfs/lattice.hpp"
 #include "factor/gpu/gf2_gpu.hpp"
 #include "factor/gpu/gnfs_gpu_ops.hpp"
+#include "factor/gpu/gnfs_poly_gpu.hpp"
 #include "nt/word.hpp"
 #include <atomic>
 #include <chrono>
@@ -1597,6 +1598,25 @@ status gnfs_gpu_sieve_bridge_cb(void *ctx, const exec &e, const gnfs_poly &P, co
     return br->sess.run_wave(e, P, fb, params, br->gp, pool, scratch, stats);
 }
 
+status gnfs_gpu_poly_bridge_cb(void *ctx, const exec &e, const core::limb *N, size_t nm,
+                               const gnfs::poly_select_params &params, gnfs::gnfs_poly &best_out,
+                               gnfs::poly_select_stats *stats, bool *found_factor, core::limb *factor_out,
+                               size_t *factor_limbs) noexcept {
+    auto *br = static_cast<gpu_run_bridge *>(ctx);
+    // Keep small c35..c70 on pure CPU (already <0.3s); use GPU Stage-1 for >=75 digits (deg 4/5)!
+    size_t n_eff = nm;
+    while (n_eff > 0 && N[n_eff - 1] == 0) --n_eff;
+    const uint32_t nbits = n_eff ? (uint32_t(n_eff - 1u) * 64u + uint32_t(64 - __builtin_clzll(N[n_eff - 1]))) : 0u;
+    if (double(nbits) * 0.3010299956639812 < 75.0) {
+        return gnfs_poly_select(e, N, nm, params, best_out, stats, found_factor, factor_out, factor_limbs);
+    }
+    gnfs_poly_gpu_params pgp{};
+    pgp.device_id = br->gp.device_id;
+    pgp.enable_timing = br->gp.enable_timing;
+    return gnfs_poly_select_gpu(e, N, nm, params, pgp, best_out, stats, nullptr, found_factor, factor_out,
+                                factor_limbs);
+}
+
 status gnfs_gpu_la_bridge_cb(void *ctx, const gf2_matrix &M, const exec &e, uint64_t *deps, gf2_solve_result &out,
                              uint64_t seed) noexcept {
     auto *br = static_cast<gpu_run_bridge *>(ctx);
@@ -1628,6 +1648,10 @@ status gnfs_gpu_run(const exec &e, const core::limb *n, size_t nm, const gnfs_pa
     gnfs_params p = params_in;
     p.sieve_cb = gnfs_gpu_sieve_bridge_cb;
     p.sieve_ctx = &bridge;
+    if (gp.use_gpu_poly && p.poly_select_cb == nullptr) {
+        p.poly_select_cb = gnfs_gpu_poly_bridge_cb;
+        p.poly_select_ctx = &bridge;
+    }
     if (gp.use_gpu_la && p.la_solve_cb == nullptr) {
         p.la_solve_cb = gnfs_gpu_la_bridge_cb;
         p.la_solve_ctx = &bridge;

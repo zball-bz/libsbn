@@ -33,6 +33,16 @@
       "note": "Single-source GPU GNFS special-q Franke-Kleinjung bucket lattice siever (K0 small proj, K1 LDS-radix scatter, K2 3-way-reused 32KB LDS sieve + in-LDS factor recovery)."
     },
     {
+      "path": "src/factor/gpu/kernels/gnfs_poly.gpu.cpp",
+      "kind": "gpu",
+      "note": "Single-source GPU GNFS Stage-1 Kleinjung (2008) polynomial selection kernels (P0 sq-CRT, P1 Mont32 root lift, P2 lock-free SMEM hash collisions)."
+    },
+    {
+      "path": "src/factor/gpu/gnfs_poly_gpu_driver.cpp",
+      "kind": "host",
+      "note": "Pure C++ host driver for GPU Stage-1 Kleinjung polynomial selection (2-slot async ring overlapped with parallel CPU reconstruction & Stage-2 BKVZ ropt)."
+    },
+    {
       "path": "src/factor/gpu/gnfs_gpu_driver.cpp",
       "kind": "host",
       "note": "Pure C++ host heterogeneous GPU+CPU GNFS driver (double-buffered GPU lattice sieve + parallel CPU AVX-512 Hensel/IFMA ECM + GPU 128-bit Block Lanczos)."

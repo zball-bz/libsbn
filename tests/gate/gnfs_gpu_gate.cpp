@@ -13,6 +13,7 @@
 #include "factor/gnfs/rels.hpp"
 #include "factor/gnfs/sieve.hpp"
 #include "factor/gpu/gnfs_gpu.hpp"
+#include "factor/gpu/gnfs_poly_gpu.hpp"
 #include "gpu/runtime.hpp"
 #include "region/region.hpp"
 #include "team/team.hpp"
@@ -165,6 +166,68 @@ void test_cpu_gpu_sieve_equivalence(team_view tv) {
     expect(gpu_u.size() * 100u >= cpu_u.size() * 99u, "equiv: GPU unique rel count >= 99% of CPU");
 }
 
+void test_gpu_polyselect_exact(team_view tv) {
+    struct poly_case {
+        const char *name;
+        const char *n_str;
+        uint32_t deg;
+        uint32_t ad_step;
+        uint32_t ad_max;
+        double B0;
+        double B1;
+    };
+    static constexpr poly_case kCases[2] = {
+        {"rsa100_d4",
+         "1522605027922533360535618378132637429718068114961380688657908494580122963258952897654000350692006139", 4u,
+         60u, 12000u, 919082.0, 1051872.0},
+        {"rsa120_d5",
+         "227010481295437363334259960947493668895875336466084780038173258247009162675779735389791151574049166747880487470296548479",
+         5u, 210u, 21000u, 2600000.0, 4200000.0},
+    };
+    std::vector<uint8_t> buf(64u << 20);
+    for (const auto &tc : kCases) {
+        cxx::Integer N;
+        (void)cxx::from_string(N, tc.n_str, 10);
+        std::vector<core::limb> nv(N.limbs(), N.limbs() + N.size());
+        frame fr(buf.data(), buf.size());
+        exec e{fr, tv};
+
+        gnfs::poly_select_params pp{};
+        pp.degree = tc.deg;
+        pp.ad_min = tc.ad_step;
+        pp.ad_max = tc.ad_max;
+        pp.ad_step = tc.ad_step;
+        pp.ropt_effort = 1u;
+        pp.B0 = tc.B0;
+        pp.B1 = tc.B1;
+        pp.enable_kleinjung = true;
+
+        gnfs_poly_gpu_params pgp{};
+        pgp.device_id = 0;
+        pgp.q_per_ad = 1u;
+        pgp.enable_timing = true;
+
+        gnfs::gnfs_poly poly{};
+        gnfs::poly_select_stats pst{};
+        gnfs_poly_gpu_stats gst{};
+        const status s = gnfs_poly_select_gpu(e, nv.data(), nv.size(), pp, pgp, poly, &pst, &gst);
+        const bool verified = s.ok() && gnfs::gnfs_poly_verify(poly, nv.data(), nv.size(), e);
+        std::printf(
+            "  gnfs_gpu_poly %-9s: ok=%d ver=%d d=%u ad=%u jobs=%llu matches=%llu bad_div=%llu ovf=%llu "
+            "alpha=%.2f E=%.2e (gpu=%.1fms s1=%.1fms s2=%.1fms)\n",
+            tc.name, int(s.ok()), int(verified), poly.deg, gst.ad_searched, (unsigned long long)gst.jobs_launched,
+            (unsigned long long)gst.raw_matches, (unsigned long long)gst.bad_div_matches,
+            (unsigned long long)gst.match_overflows, poly.alpha, poly.murphy_e, gst.gpu_ms, gst.stage1_wall_ms,
+            gst.stage2_ropt_ms);
+        expect(s.ok(), "poly_gpu: gnfs_poly_select_gpu status ok");
+        expect(verified, "poly_gpu: gnfs_poly_verify exact");
+        expect(gst.bad_div_matches == 0ull, "poly_gpu: bad_div_matches == 0 (all matches exact l^2 | Ntilde-m^d)");
+        expect(gst.match_overflows == 0ull, "poly_gpu: match_overflows == 0");
+        expect(gst.raw_matches > 0ull, "poly_gpu: found Kleinjung collisions");
+        expect(poly.murphy_e > 0.0, "poly_gpu: Murphy E > 0");
+    }
+}
+
 void test_gpu_e2e_case(const char *label, const char *n_str, uint32_t ropt_effort, team_view tv) {
     cxx::Integer N;
     (void)cxx::from_string(N, n_str, 10);
@@ -232,6 +295,7 @@ int main() {
     }
 
     test_device();
+    test_gpu_polyselect_exact(tv);
     test_cpu_gpu_sieve_equivalence(tv);
     test_gpu_e2e_case("c50_0", "43612437589835064856500309665699123187281031158399", 1u, tv);
     test_gpu_e2e_case("c60_0", "396605909852628619570247593203289439396487097952865309812189", 2u, tv);

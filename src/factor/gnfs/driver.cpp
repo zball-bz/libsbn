@@ -249,7 +249,9 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
     gnfs::poly_select_stats ps_st{};
     bool lucky = false;
     size_t lucky_n = 0;
-    status st = gnfs::gnfs_poly_select(e, n, nm, ps_p, poly, &ps_st, &lucky, factor_out, &lucky_n);
+    status st = p.poly_select_cb
+                    ? p.poly_select_cb(p.poly_select_ctx, e, n, nm, ps_p, poly, &ps_st, &lucky, factor_out, &lucky_n)
+                    : gnfs::gnfs_poly_select(e, n, nm, ps_p, poly, &ps_st, &lucky, factor_out, &lucky_n);
     if (!st.ok()) return st;
     if (stats) {
         stats->poly_s = now_sec() - t_poly0;

@@ -23,6 +23,7 @@ struct gnfs_gpu_params {
     uint32_t small_cut = 0;        // 0 = auto (primes < small_cut sieved directly in K2 LDS; >= W)
     uint8_t k1_mode = 0;           // 0 = auto, 1 = barrier-free 64-thr direct, 2 = 256-thr LDS radix
     bool use_gpu_la = true;        // true => plug in 128-bit GPU Block Lanczos (`gf2_block_lanczos_gpu`)
+    bool use_gpu_poly = true;      // true => plug in GPU Stage-1 Kleinjung polyselect (`gnfs_poly_select_gpu`)
     bool enable_timing = false;    // collect per-kernel GPU event timings (K0/K1/K2 vs CPU drain)
 };
 

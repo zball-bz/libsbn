@@ -180,4 +180,18 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
                         gnfs_poly &best_out, poly_select_stats *stats = nullptr, bool *found_factor = nullptr,
                         core::limb *factor_out = nullptr, size_t *factor_limbs = nullptr) noexcept;
 
+// Internal pure-CPU Stage-1/Stage-2 building blocks shared with the GPU Stage-1 Kleinjung driver.
+void gnfs_poly_compute_m0(const sbig &sb_N, uint32_t deg, uint32_t ad, sbig &Ntilde_out, sbig &m0_out) noexcept;
+bool gnfs_poly_eval_stage1_match(const sbig &sb_N, uint32_t deg, uint32_t ad, const sbig &Ntilde, const sbig &m0,
+                                 uint32_t p1, uint32_t p2, int64_t i_val, uint64_t q, uint64_t rq, double l_max_d,
+                                 uint32_t ropt_effort, double B0, double B1, bool skip_large_c2, gnfs_poly &cand_out,
+                                 double &score_out, bool *bad_div_out = nullptr) noexcept;
+void gnfs_poly_add_base_m_seeds(const sbig &sb_N, uint32_t deg, const poly_select_params &params, gnfs_poly *top,
+                                double *top_score, uint32_t max_keep, uint32_t &n_top,
+                                uint32_t &candidates_tested) noexcept;
+status gnfs_poly_stage2_finalize(const exec &e, const core::limb *N, size_t nm, const poly_select_params &params,
+                                 gnfs_poly *top, uint32_t n_top, uint32_t candidates_tested, gnfs_poly &best_out,
+                                 poly_select_stats *stats = nullptr, bool *found_factor = nullptr,
+                                 core::limb *factor_out = nullptr, size_t *factor_limbs = nullptr) noexcept;
+
 }  // namespace sbn4::factor::gnfs

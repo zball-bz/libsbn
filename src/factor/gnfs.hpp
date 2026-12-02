@@ -30,6 +30,13 @@ using gnfs_sieve_fn = status (*)(void *ctx, const exec &e, const gnfs::gnfs_poly
 using gnfs_la_solve_fn = status (*)(void *ctx, const gf2_matrix &M, const exec &e, uint64_t *deps,
                                     gf2_solve_result &out, uint64_t seed) noexcept;
 
+// Optional Stage-1/2 polynomial selection callback (e.g. plugs in GPU Stage-1 Kleinjung `gnfs_poly_select_gpu`
+// without creating any GPU dependency in pure-CPU libsbn4.a!).
+using gnfs_poly_select_fn = status (*)(void *ctx, const exec &e, const core::limb *N, size_t nm,
+                                       const gnfs::poly_select_params &params, gnfs::gnfs_poly &best_out,
+                                       gnfs::poly_select_stats *stats, bool *found_factor, core::limb *factor_out,
+                                       size_t *factor_limbs) noexcept;
+
 struct gnfs_params {
     uint32_t degree = 0;           // 0 = auto (3 for <65d, 4 for 65..107d, 5 for >=108d)
     uint32_t lim0 = 0;             // rational FB bound (0 = auto)
@@ -60,6 +67,10 @@ struct gnfs_params {
     // Optional custom GF(2) LA solver (nullptr => built-in CPU sbn4::factor::gf2_block_lanczos)
     gnfs_la_solve_fn la_solve_cb = nullptr;
     void *la_solve_ctx = nullptr;
+
+    // Optional custom polynomial selector (nullptr => built-in CPU sbn4::factor::gnfs::gnfs_poly_select)
+    gnfs_poly_select_fn poly_select_cb = nullptr;
+    void *poly_select_ctx = nullptr;
 
     // Optional caller page-reclaim hook (e.g. madvise(MADV_DONTNEED) on caller-owned mmap arena between phases).
     // nullptr by default so libsbn4.a makes zero mapping/madvise calls (contract 01).
