@@ -10,12 +10,47 @@
 #include <cstdlib>
 #include <cstring>
 #include <sched.h>
+#include <sys/mman.h>
+#include <sys/resource.h>
 #include <vector>
 
 using namespace sbn4;
 using namespace sbn4::factor;
 
 namespace {
+
+struct mmap_arena {
+    void *ptr = nullptr;
+    size_t len = 0;
+
+    explicit mmap_arena(size_t bytes) noexcept {
+        len = (bytes + 4095u) & ~size_t(4095u);
+        void *p = ::mmap(nullptr, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p != MAP_FAILED) ptr = p;
+    }
+    mmap_arena(const mmap_arena &) = delete;
+    mmap_arena &operator=(const mmap_arena &) = delete;
+    ~mmap_arena() {
+        if (ptr) (void)::munmap(ptr, len);
+    }
+};
+
+double peak_rss_mib() noexcept {
+    struct rusage ru{};
+    if (::getrusage(RUSAGE_SELF, &ru) == 0) return double(ru.ru_maxrss) / 1024.0;
+    return 0.0;
+}
+
+void bench_reclaim_pages(void * /*ctx*/, void *ptr, size_t bytes) noexcept {
+#if defined(__linux__)
+    const uintptr_t p0 = (reinterpret_cast<uintptr_t>(ptr) + 4095u) & ~uintptr_t(4095u);
+    const uintptr_t p1 = (reinterpret_cast<uintptr_t>(ptr) + bytes) & ~uintptr_t(4095u);
+    if (p1 > p0) (void)::madvise(reinterpret_cast<void *>(p0), size_t(p1 - p0), MADV_DONTNEED);
+#else
+    (void)ptr;
+    (void)bytes;
+#endif
+}
 
 struct bench_case {
     const char *name;
@@ -59,10 +94,12 @@ int main(int argc, char **argv) {
     unsigned threads = 16u;
     gnfs_params ov{};
     ov.ropt_effort = 2u;
+    ov.reclaim_cb = bench_reclaim_pages;
     gnfs_gpu_params gp{};
     gp.device_id = 0;
     gp.use_gpu_la = true;
     gp.enable_timing = true;
+    bool quote_only = false;
 
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--cases") == 0 && i + 1 < argc)
@@ -103,6 +140,10 @@ int main(int argc, char **argv) {
             ov.lambda1 = float(std::atof(argv[++i]));
         else if (std::strcmp(argv[i], "--checkpoint") == 0 && i + 1 < argc)
             ov.checkpoint_path = argv[++i];
+        else if (std::strcmp(argv[i], "--workdir") == 0 && i + 1 < argc)
+            ov.work_dir = argv[++i];
+        else if (std::strcmp(argv[i], "--quote-only") == 0)
+            quote_only = true;
     }
 
     gpu::device_info info{};
@@ -130,9 +171,10 @@ int main(int argc, char **argv) {
         if (st.ok() && reg.team()) tv = team_all(reg.team());
     }
 
-    std::printf("GPU GNFS Benchmark [%s/%s %s mps=%u unified=%d] (cpu_threads=%u, ropt=%u, qbatch=%u)\n",
+    std::printf("GPU GNFS Benchmark [%s/%s %s mps=%u unified=%d] (cpu_threads=%u, ropt=%u, qbatch=%u, workdir=%s)\n",
                 info.backend == gpu::backend_kind::hip ? "hip" : "cuda", info.arch, info.name, info.multiprocessors,
-                info.integrated_unified ? 1 : 0, tv.t ? tv.width : 1u, ov.ropt_effort, gp.q_batch);
+                info.integrated_unified ? 1 : 0, tv.t ? tv.width : 1u, ov.ropt_effort, gp.q_batch,
+                ov.work_dir ? ov.work_dir : "(in-RAM)");
     std::printf("----------------------------------------------------------------------------------------------------------------\n");
 
     int failures = 0;
@@ -144,8 +186,24 @@ int main(int argc, char **argv) {
         std::vector<core::limb> nv(N.limbs(), N.limbs() + N.size());
         const unsigned nw = tv.t ? tv.width : 1u;
         const size_t need = gnfs_bytes(nv.data(), nv.size(), ov, nw);
-        std::vector<uint8_t> buf(need + (32u << 20));
-        frame fr(buf.data(), buf.size());
+        if (quote_only) {
+            gnfs_params ov_wd = ov;
+            ov_wd.work_dir = "build/wd";
+            const size_t need_wd = gnfs_bytes(nv.data(), nv.size(), ov_wd, nw);
+            gnfs_params ap = ov;
+            gnfs_auto_params(unsigned(c.bits), ap);
+            std::printf("%-7s (%3dd,%3db) | d=%u lim=%u/%u lpb=%u/%u mfb=%u/%u I=%u | ram_quote=%.2f GiB | spool_quote=%.2f GiB\n",
+                        c.name, c.digits, c.bits, ap.degree, ap.lim0, ap.lim1, ap.lpb0, ap.lpb1, ap.mfb0, ap.mfb1,
+                        ap.I, double(need) / double(1ull << 30), double(need_wd) / double(1ull << 30));
+            continue;
+        }
+        mmap_arena arena(need + (32u << 20));
+        if (!arena.ptr) {
+            std::fprintf(stderr, "mmap(%zu bytes) failed for %s\n", need + (32u << 20), c.name);
+            ++failures;
+            continue;
+        }
+        frame fr(arena.ptr, arena.len);
         exec e{fr, tv};
 
         std::vector<core::limb> fout(nv.size(), 0);
@@ -167,13 +225,14 @@ int main(int argc, char **argv) {
             "%-7s (%3dd,%3db) %s | d=%u lim=%u/%u lpb=%u/%u I=%u Q=%u/%u c=%d%d | alpha=%5.2f E=%.2e | "
             "sq=%llu surv=%llu raw=%llu (%.0f/s) uniq=%u purg=%u mat=%ux%u(w=%.1f) it=%u | "
             "poly=%.2fs sieve=%.2fs[K0=%.2fs K1=%.2fs K2=%.2fs cpu=%.2fs] filt=%.2fs la=%.2fs sqrt=%.2fs "
-            "TOT=%.2fs (bad=%llu ovf=%llu)\n",
+            "TOT=%.2fs | quote=%.0fMiB rss=%.0fMiB (bad=%llu ovf=%llu)\n",
             c.name, c.digits, c.bits, exact_ok ? "PASS" : "FAIL", st.degree, st.lim0, st.lim1, st.lpb0, st.lpb1, st.I,
             gst.q_batch_used, gst.q_sub_used, int(gst.compact0), int(gst.compact1), st.poly_alpha, st.poly_murphy_e,
             (unsigned long long)st.special_qs, (unsigned long long)st.survivors_raw, (unsigned long long)st.raw_rels,
             rels_s, st.unique_rels, st.purged_rels, st.matrix_rows, st.matrix_cols, avg_w, st.lanczos_iters, st.poly_s,
             st.sieve_s, gst.gpu_k0_ms * 1e-3, gst.gpu_k1_ms * 1e-3, gst.gpu_k2_ms * 1e-3, gst.cpu_drain_ms * 1e-3,
-            st.filter_s, st.la_s, st.sqrt_s, st.total_s, (unsigned long long)gst.bad_div_checks,
+            st.filter_s, st.la_s, st.sqrt_s, st.total_s, double(need) / double(1u << 20), peak_rss_mib(),
+            (unsigned long long)gst.bad_div_checks,
             (unsigned long long)(gst.bkt_overflows + gst.reg_surv_overflows + gst.global_surv_overflows));
         std::fflush(stdout);
     }

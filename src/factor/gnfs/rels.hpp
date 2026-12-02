@@ -80,4 +80,41 @@ size_t gnfs_emit_free_relations(const gnfs_fb &fb, uint32_t deg, gnfs_rel_pool &
 status gnfs_rels_save_checkpoint(const char *path, const gnfs_rel_pool &pool, uint64_t q_done_max) noexcept;
 status gnfs_rels_load_checkpoint(const char *path, gnfs_rel_pool &pool, uint64_t &q_done_max_out) noexcept;
 
+// Fixed-size 32 B record stored in `<work_dir>/rels_ab.bin` (streamed once during Stage 5 sqrt).
+struct gnfs_spool_ab {
+    int64_t a;
+    uint64_t b;
+    uint64_t qc_mask;
+    uint32_t flags;
+    uint32_t pad;
+};
+
+// Zero-heap POSIX NVMe streaming relation spool backed by 3 binary files inside `work_dir`:
+//   <work_dir>/rels_meta.bin  (32 B/rel: 128-bit content hash + qc_mask + col_cnt + flags)
+//   <work_dir>/rels_cols.bin  (flat packed uint64_t ideal IDs in exact relation order 0..R-1)
+//   <work_dir>/rels_ab.bin    (32 B/rel: (a, b, qc_mask, flags) read once during Stage 5 sqrt)
+struct gnfs_rel_spool {
+    int fd_meta = -1;
+    int fd_cols = -1;
+    int fd_ab = -1;
+    size_t total_rels = 0;
+    size_t total_cols = 0;
+    char dir_path[512]{};
+
+    gnfs_rel_spool() = default;
+    gnfs_rel_spool(const gnfs_rel_spool &) = delete;
+    gnfs_rel_spool &operator=(const gnfs_rel_spool &) = delete;
+    ~gnfs_rel_spool() { close_and_cleanup(true); }
+
+    status open_fresh(const char *work_dir) noexcept;
+    // Append all relations currently in `pool` sequentially to disk, then reset `pool` counters to 0.
+    status flush_pool(gnfs_rel_pool &pool, uint32_t qc_mask_bits, frame &scratch) noexcept;
+    // Advise kernel to release page cache for spool files (e.g. before LA / VRAM allocation).
+    void drop_page_cache() noexcept;
+    // Stream `rels_ab.bin` once, compacting only relations with `rel_parity[r] != 0` into `rels_out/parity_out`.
+    status load_parity_rels(const uint64_t *rel_parity, size_t num_rels, gnfs_rel_rec *rels_out,
+                            uint64_t *parity_out, size_t max_out, size_t &n_out, frame &scratch) const noexcept;
+    void close_and_cleanup(bool remove_files = true) noexcept;
+};
+
 }  // namespace sbn4::factor::gnfs

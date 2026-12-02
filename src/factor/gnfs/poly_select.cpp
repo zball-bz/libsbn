@@ -648,10 +648,14 @@ double ramified_avg_val(const gnfs_poly &P, uint32_t p) noexcept {
         }
         return tot / 24.0;
     }
+    // Exact expected valuation over P^1(Z/p^{e-1} Z): use p^4=16 for p=2 (fast, 24 pts) and p^3 for p=3..31.
     const uint64_t p2 = uint64_t(p) * uint64_t(p);
-    const uint64_t p3 = p2 * uint64_t(p);
+    const uint64_t p_top = (p == 2u) ? (p2 * p2) : (p2 * uint64_t(p));
+    const uint64_t p_prev = p_top / uint64_t(p);
+    const uint64_t proj_cnt = p_prev / uint64_t(p);
+    const uint32_t e_top = (p == 2u) ? 4u : 3u;
     uint64_t cm3[kMaxDegree + 1];
-    for (uint32_t i = 0; i <= P.deg; ++i) cm3[i] = sbig_mod_u64(P.c[i], p3);
+    for (uint32_t i = 0; i <= P.deg; ++i) cm3[i] = sbig_mod_u64(P.c[i], p_top);
 
     auto eval_mod = [&](uint64_t a, uint64_t b, uint64_t mod) noexcept -> uint64_t {
         uint64_t acc = cm3[P.deg] % mod;
@@ -664,35 +668,20 @@ double ramified_avg_val(const gnfs_poly &P, uint32_t p) noexcept {
         return acc;
     };
 
-    // Exact expected valuation over P^1(Z/p^2 Z): affine (r in [0, p^2), b=1) + projective (a=1, b = k*p, k in [0, p))
+    auto val_of = [&](uint64_t v) noexcept -> double {
+        if (v == 0u) return double(e_top) + 1.0 / double(p - 1u);
+        uint32_t c = 0u;
+        while ((v % p) == 0u) {
+            v /= p;
+            ++c;
+        }
+        return double(c);
+    };
+
     double total_val = 0.0;
-    const uint64_t n_pts = p2 + p;
-    for (uint64_t r = 0; r < p2; ++r) {
-        const uint64_t v = eval_mod(r, 1, p3);
-        if (v % p == 0) {
-            if (v % p2 == 0) {
-                if (v == 0)
-                    total_val += 3.0 + 1.0 / double(p - 1u);
-                else
-                    total_val += 2.0;
-            } else {
-                total_val += 1.0;
-            }
-        }
-    }
-    for (uint64_t k = 0; k < p; ++k) {
-        const uint64_t v = eval_mod(1, k * p, p3);
-        if (v % p == 0) {
-            if (v % p2 == 0) {
-                if (v == 0)
-                    total_val += 3.0 + 1.0 / double(p - 1u);
-                else
-                    total_val += 2.0;
-            } else {
-                total_val += 1.0;
-            }
-        }
-    }
+    const uint64_t n_pts = p_prev + proj_cnt;
+    for (uint64_t r = 0; r < p_prev; ++r) total_val += val_of(eval_mod(r, 1, p_top));
+    for (uint64_t k = 0; k < proj_cnt; ++k) total_val += val_of(eval_mod(1, k * p, p_top));
     return total_val / double(n_pts);
 }
 
@@ -1590,123 +1579,206 @@ uint64_t poly_content_small(const gnfs_poly &P) noexcept;
 void poly_ropt_sublattice(const gnfs_poly &base, int64_t Mu, int64_t Mv, int64_t U_sub, int64_t V_sub, double B0,
                           double B1, gnfs_poly &best_p, uint32_t &ropt_tested) noexcept;
 
-// Stage 2B-CRT: Global Chinese Remainder Theorem prime-power root optimization (BKVZ 2012 / CADO-NFS ropt).
-// Independently maximizes exact p-adic valuation for p in {2^e, 3^e, 5^e, 7^e, 11, 13} via CRT, then
-// launches `poly_ropt_sublattice` over [p_next, 251] around each optimal CRT seed!
+// Stage 2B-CRT: True 2D (u, v) Lifted Prime-Power CRT Root Optimization (BKVZ 2012/2016 / CADO-NFS ropt).
+// Level-by-level beam-lifts (u mod p^{e_u}, v mod p^{e_v}) over {2^6, 3^4, 5^2, 7^2, 11, 13, 17, 19},
+// combines globally optimal 2D CRT seeds mod (Mu, Mv), and launches 2D sublattice sieving over [p_next, 251]!
 void poly_ropt_crt_climb(const gnfs_poly &base, double max_v_d, double max_u_d, double B0, double B1,
                          gnfs_poly &best_p, uint32_t &ropt_tested) noexcept {
     if (max_v_d < 256.0) return;
 
     struct pp_spec {
         uint32_t p;
-        uint32_t pk;
-        uint32_t e;
+        uint32_t pk_v;
+        uint32_t e_v;
+        uint32_t pk_u;
+        uint32_t e_u;
         uint32_t keep;
     };
-    // Build largest prime-power chain with product M <= max_v_d / 32 (leaving >= 32 sublattice steps for [p_next..251]!)
+    static constexpr struct {
+        uint32_t p;
+        uint32_t ev_max;
+        uint32_t eu_max;
+        uint32_t keep;
+    } kPDefs[8] = {
+        {2u, 6u, 4u, 2u}, {3u, 4u, 3u, 2u}, {5u, 2u, 2u, 2u}, {7u, 2u, 1u, 1u},
+        {11u, 1u, 1u, 1u}, {13u, 1u, 1u, 1u}, {17u, 1u, 0u, 1u}, {19u, 1u, 0u, 1u},
+    };
+
     pp_spec chain[8];
     uint32_t n_ch = 0u;
-    int64_t M = 1;
-    const double m_lim = max_v_d / 32.0;
+    int64_t Mv = 1;
+    int64_t Mu = 1;
+    const double mv_lim = (max_v_d >= 4096.0) ? (max_v_d / 16.0) : (max_v_d / 4.0);
+    const double mu_lim = (base.deg >= 4u && max_u_d >= 4.0) ? (max_u_d / 2.0) : 0.0;
 
-    auto try_add = [&](uint32_t p, uint32_t pk_hi, uint32_t e_hi, uint32_t pk_lo, uint32_t e_lo, uint32_t keep) {
-        if (double(M) * double(pk_hi) <= m_lim) {
-            chain[n_ch++] = {p, pk_hi, e_hi, keep};
-            M *= int64_t(pk_hi);
-        } else if (pk_lo > 0u && double(M) * double(pk_lo) <= m_lim) {
-            chain[n_ch++] = {p, pk_lo, e_lo, keep};
-            M *= int64_t(pk_lo);
+    for (const auto &pd : kPDefs) {
+        uint32_t ev = 0u, pkv = 1u;
+        while (ev < pd.ev_max && double(Mv) * double(pkv) * double(pd.p) <= mv_lim) {
+            ++ev;
+            pkv *= pd.p;
         }
-    };
-    try_add(2u, 32u, 5u, 16u, 4u, 2u);
-    try_add(3u, 27u, 3u, 9u, 2u, 2u);
-    try_add(5u, 25u, 2u, 5u, 1u, 2u);
-    try_add(7u, 49u, 2u, 7u, 1u, 1u);
-    try_add(11u, 11u, 1u, 0u, 0u, 1u);
-    try_add(13u, 13u, 1u, 0u, 0u, 1u);
-    try_add(17u, 17u, 1u, 0u, 0u, 1u);
-    try_add(19u, 19u, 1u, 0u, 0u, 1u);
-    if (n_ch < 2u || M < 16) return;
+        if (ev == 0u) continue;
+        uint32_t eu = 0u, pku = 1u;
+        const uint32_t eu_cap = (pd.eu_max < ev) ? pd.eu_max : ev;
+        while (eu < eu_cap && double(Mu) * double(pku) * double(pd.p) <= mu_lim) {
+            ++eu;
+            pku *= pd.p;
+        }
+        chain[n_ch++] = {pd.p, pkv, ev, pku, eu, pd.keep};
+        Mv *= int64_t(pkv);
+        Mu *= int64_t(pku);
+    }
+    if (n_ch < 2u || Mv < 16) return;
 
-    // For each prime power independently, find top-`keep` content-free residues v mod pk maximizing alpha_p!
-    uint32_t best_r[8][2]{};
+    // Level-by-level lifted 2D beam search per prime p^e: kBeam=12 keeps ALL mod-2 (4) & mod-3 (9) branches!
+    uint32_t best_u[8][2]{};
+    uint32_t best_v[8][2]{};
     uint32_t best_cnt[8]{};
+    constexpr uint32_t kBeam = 12u;
+
     for (uint32_t ci = 0u; ci < n_ch; ++ci) {
         const uint32_t p = chain[ci].p;
-        const uint32_t pk = chain[ci].pk;
-        const uint32_t e = chain[ci].e;
+        const uint32_t ev = chain[ci].e_v;
+        const uint32_t eu = chain[ci].e_u;
         const uint32_t keep = chain[ci].keep;
-        uint64_t cbase[kMaxDegree + 1];
-        for (uint32_t i = 0u; i <= base.deg; ++i) cbase[i] = sbig_mod_u64(base.c[i], pk);
-        const uint64_t g1m = sbig_mod_u64(base.g1, pk);
-        const uint64_t g0m = sbig_mod_u64(base.g0, pk);
 
-        double sc[2] = {-1e30, -1e30};
-        uint32_t nr_kept = 0u;
-        for (uint32_t r = 0u; r < pk; ++r) {
-            uint64_t cm[kMaxDegree + 1];
-            for (uint32_t i = 0u; i <= base.deg; ++i) cm[i] = cbase[i];
-            cm[1] = (cm[1] + uint64_t(r) * g1m) % pk;
-            cm[0] = (cm[0] + pk - (uint64_t(r) * g0m) % pk) % pk;
-            // Reject content divisible by p
-            bool all_div = true;
-            for (uint32_t i = 0u; i <= base.deg; ++i) {
-                if ((cm[i] % p) != 0u) {
-                    all_div = false;
-                    break;
+        uint32_t bu[kBeam] = {0u};
+        uint32_t bv[kBeam] = {0u};
+        uint32_t b_cnt = 1u;
+        uint32_t pk_prev = 1u;
+
+        for (uint32_t lvl = 1u; lvl <= ev; ++lvl) {
+            const uint32_t pk = pk_prev * p;
+            uint64_t cbase[kMaxDegree + 1];
+            for (uint32_t i = 0u; i <= base.deg; ++i) cbase[i] = sbig_mod_u64(base.c[i], pk);
+            const uint64_t g1m = sbig_mod_u64(base.g1, pk);
+            const uint64_t g0m = sbig_mod_u64(base.g0, pk);
+
+            const uint32_t u_lifts = (lvl <= eu) ? p : 1u;
+            const uint32_t want = (lvl == ev) ? keep : kBeam;
+            uint32_t nu[kBeam]{};
+            uint32_t nv[kBeam]{};
+            double nsc[kBeam];
+            for (uint32_t k = 0u; k < kBeam; ++k) nsc[k] = -1e30;
+            uint32_t n_kept = 0u;
+
+            for (uint32_t bi = 0u; bi < b_cnt; ++bi) {
+                for (uint32_t du = 0u; du < u_lifts; ++du) {
+                    const uint32_t uc = (lvl <= eu) ? (bu[bi] + du * pk_prev) : bu[bi];
+                    const uint64_t ug1 = (uint64_t(uc) * g1m) % pk;
+                    const uint64_t ug0 = (uint64_t(uc) * g0m) % pk;
+                    for (uint32_t dv = 0u; dv < p; ++dv) {
+                        const uint32_t vc = bv[bi] + dv * pk_prev;
+                        uint64_t cm[kMaxDegree + 1];
+                        for (uint32_t i = 0u; i <= base.deg; ++i) cm[i] = cbase[i];
+                        if (uc != 0u) {
+                            cm[2] = (cm[2] + ug1) % pk;
+                            cm[1] = (cm[1] + pk - ug0) % pk;
+                        }
+                        cm[1] = (cm[1] + (uint64_t(vc) * g1m) % pk) % pk;
+                        cm[0] = (cm[0] + pk - (uint64_t(vc) * g0m) % pk) % pk;
+
+                        bool all_div = true;
+                        for (uint32_t i = 0u; i <= base.deg; ++i) {
+                            if ((cm[i] % p) != 0u) {
+                                all_div = false;
+                                break;
+                            }
+                        }
+                        if (all_div) continue;
+
+                        const double val = eval_avg_val_mod_pk(cm, base.deg, p, pk, lvl);
+                        if (n_kept < want || val > nsc[n_kept - 1u]) {
+                            uint32_t ins = (n_kept < want) ? n_kept++ : (want - 1u);
+                            nu[ins] = uc;
+                            nv[ins] = vc;
+                            nsc[ins] = val;
+                            while (ins > 0u && nsc[ins] > nsc[ins - 1u]) {
+                                algo::swap(nsc[ins], nsc[ins - 1u]);
+                                algo::swap(nu[ins], nu[ins - 1u]);
+                                algo::swap(nv[ins], nv[ins - 1u]);
+                                --ins;
+                            }
+                        }
+                    }
                 }
             }
-            if (all_div) continue;
-            const double val = eval_avg_val_mod_pk(cm, base.deg, p, pk, e);
-            if (nr_kept < keep || val > sc[nr_kept - 1u]) {
-                uint32_t ins = (nr_kept < keep) ? nr_kept++ : (keep - 1u);
-                best_r[ci][ins] = r;
-                sc[ins] = val;
-                while (ins > 0u && sc[ins] > sc[ins - 1u]) {
-                    algo::swap(sc[ins], sc[ins - 1u]);
-                    algo::swap(best_r[ci][ins], best_r[ci][ins - 1u]);
-                    --ins;
-                }
+            if (n_kept == 0u) return;
+            b_cnt = n_kept;
+            for (uint32_t k = 0u; k < b_cnt; ++k) {
+                bu[k] = nu[k];
+                bv[k] = nv[k];
             }
+            pk_prev = pk;
         }
-        if (nr_kept == 0u) return;
-        best_cnt[ci] = nr_kept;
+        best_cnt[ci] = b_cnt;
+        for (uint32_t k = 0u; k < b_cnt; ++k) {
+            best_u[ci][k] = bu[k];
+            best_v[ci][k] = bv[k];
+        }
     }
 
-    // Combine top residues across primes via exact CRT -> up to 8 globally optimal CRT seeds mod M!
-    int64_t cur_v[8] = {0};
+    // Combine top 2D residues across primes via exact CRT -> up to 12 globally optimal (u0, v0) mod (Mu, Mv)!
+    constexpr uint32_t kMaxSeeds = 12u;
+    int64_t cur_u[kMaxSeeds] = {0};
+    int64_t cur_v[kMaxSeeds] = {0};
     uint32_t n_cur = 1u;
-    int64_t cur_m = 1;
+    int64_t cur_mu = 1;
+    int64_t cur_mv = 1;
+
     for (uint32_t ci = 0u; ci < n_ch; ++ci) {
-        const uint64_t pk = chain[ci].pk;
-        const uint64_t inv = nt::invmod_u64(uint64_t(cur_m) % pk, pk);
-        if (inv == 0u) return;
-        int64_t nxt_v[8]{};
+        const uint64_t pkv = chain[ci].pk_v;
+        const uint64_t inv_v = nt::invmod_u64(uint64_t(cur_mv) % pkv, pkv);
+        if (inv_v == 0u) return;
+        const uint64_t pku = chain[ci].pk_u;
+        const uint64_t inv_u = (pku > 1u) ? nt::invmod_u64(uint64_t(cur_mu) % pku, pku) : 1u;
+        if (pku > 1u && inv_u == 0u) return;
+
+        int64_t nxt_u[kMaxSeeds]{};
+        int64_t nxt_v[kMaxSeeds]{};
         uint32_t n_nxt = 0u;
         for (uint32_t i = 0u; i < n_cur; ++i) {
-            for (uint32_t j = 0u; j < best_cnt[ci] && n_nxt < 8u; ++j) {
-                const uint64_t r = best_r[ci][j];
-                const uint64_t cm = uint64_t(cur_v[i]) % pk;
-                const uint64_t diff = (r + pk - cm) % pk;
-                const uint64_t k = (diff * inv) % pk;
-                nxt_v[n_nxt++] = cur_v[i] + int64_t(k) * cur_m;
+            for (uint32_t j = 0u; j < best_cnt[ci] && n_nxt < kMaxSeeds; ++j) {
+                const uint64_t rv = best_v[ci][j];
+                const uint64_t cmv = uint64_t(cur_v[i]) % pkv;
+                const uint64_t kv = (((rv + pkv - cmv) % pkv) * inv_v) % pkv;
+                nxt_v[n_nxt] = cur_v[i] + int64_t(kv) * cur_mv;
+                if (pku > 1u) {
+                    const uint64_t ru = best_u[ci][j];
+                    const uint64_t cmu = uint64_t(cur_u[i]) % pku;
+                    const uint64_t ku = (((ru + pku - cmu) % pku) * inv_u) % pku;
+                    nxt_u[n_nxt] = cur_u[i] + int64_t(ku) * cur_mu;
+                } else {
+                    nxt_u[n_nxt] = cur_u[i];
+                }
+                ++n_nxt;
             }
         }
-        cur_m *= int64_t(pk);
+        cur_mv *= int64_t(pkv);
+        if (pku > 1u) cur_mu *= int64_t(pku);
         n_cur = n_nxt;
-        for (uint32_t i = 0u; i < n_cur; ++i) cur_v[i] = nxt_v[i];
+        for (uint32_t i = 0u; i < n_cur; ++i) {
+            cur_u[i] = nxt_u[i];
+            cur_v[i] = nxt_v[i];
+        }
     }
 
-    const int64_t V_sub = algo::min<int64_t>(1024, int64_t(max_v_d / double(cur_m)));
-    const int64_t Mu = (max_u_d >= 60.0 * 4.0) ? 60 : 12;
-    const int64_t U_sub =
-        (base.deg >= 4u && max_u_d >= double(Mu) * 2.0) ? algo::min<int64_t>(6, int64_t(max_u_d / double(Mu))) : 0;
+    const int64_t V_sub = algo::min<int64_t>(1024, int64_t(max_v_d / double(cur_mv)));
+    const int64_t Mu_sub = (cur_mu > 1) ? cur_mu : ((max_u_d >= 60.0 * 4.0) ? 60 : 12);
+    const int64_t U_sub = (base.deg >= 4u && max_u_d >= double(Mu_sub) * 2.0)
+                              ? algo::min<int64_t>(8, int64_t(max_u_d / double(Mu_sub)))
+                              : 0;
 
     for (uint32_t s = 0u; s < n_cur; ++s) {
         int64_t v0 = cur_v[s];
-        if (v0 > cur_m / 2) v0 -= cur_m;
+        if (v0 > cur_mv / 2) v0 -= cur_mv;
+        int64_t u0 = cur_u[s];
+        if (cur_mu > 1 && u0 > cur_mu / 2) u0 -= cur_mu;
         if (std::fabs(double(v0)) > max_v_d) continue;
+        if (u0 != 0 && std::fabs(double(u0)) > max_u_d * 1.5) continue;
+
         gnfs_poly seed = base;
+        if (u0 != 0) poly_rotate_term(seed, 1u, u0);
         poly_rotate_term(seed, 0u, v0);
         if (poly_content_small(seed) != 1u) continue;
         for (uint32_t j = 0u; j <= seed.deg; ++j) seed.cd[j] = seed.c[j].to_double();
@@ -1716,7 +1788,7 @@ void poly_ropt_crt_climb(const gnfs_poly &base, double max_v_d, double max_u_d, 
         ++ropt_tested;
         if (seed.murphy_e > best_p.murphy_e) best_p = seed;
         if (V_sub >= 4) {
-            poly_ropt_sublattice(seed, Mu, cur_m, U_sub, V_sub, B0, B1, best_p, ropt_tested);
+            poly_ropt_sublattice(seed, Mu_sub, cur_mv, U_sub, V_sub, B0, B1, best_p, ropt_tested);
         }
     }
 }
@@ -1861,10 +1933,11 @@ void poly_ropt_sieve(gnfs_poly &P, uint32_t effort, double B0, double B1, uint32
     const double n2 = (P.deg >= 5u) ? skewed_dot(b2, b2, P.deg, P.skew) : 0.0;
     if (base_norm2 <= 0.0 || n0 <= 0.0) return;
 
-    // Allow up to ~3x L2-norm increase during root search; Murphy alpha gains often reach -4..-7!
-    const double max_v_d = std::sqrt(3.5 * base_norm2 / n0);
-    const double max_u_d = (P.deg >= 4u && n1 > 0.0) ? std::sqrt(2.5 * base_norm2 / n1) : 0.0;
-    const double max_w_d = (P.deg >= 5u && n2 > 0.0 && effort >= 2u) ? std::sqrt(2.0 * base_norm2 / n2) : 0.0;
+    // Allow up to ~5x L2-norm (+1.6 lognorm) during root search: deep BKVZ alpha gains of -3..-6
+    // easily outweigh +1.0..+1.5 lognorm in Murphy E, and exact Murphy E rejects any bad trade-off!
+    const double max_v_d = std::sqrt(25.0 * base_norm2 / n0);
+    const double max_u_d = (P.deg >= 4u && n1 > 0.0) ? std::sqrt(16.0 * base_norm2 / n1) : 0.0;
+    const double max_w_d = (P.deg >= 5u && n2 > 0.0 && effort >= 2u) ? std::sqrt(9.0 * base_norm2 / n2) : 0.0;
 
     const int64_t cap_v = (effort == 1u) ? 512 : ((effort == 2u) ? 6144 : 6144);
     const int64_t cap_u = (effort == 1u) ? 16 : ((effort == 2u) ? 96 : 128);
@@ -2048,16 +2121,28 @@ void poly_ropt_sieve(gnfs_poly &P, uint32_t effort, double B0, double B1, uint32
         }
     }
 
-    // Stage 2B: Global CRT prime-power climb + two-level chained BKVZ sublattice jump (effort >= 2)
+    // Stage 2B: Global 2D (u, v) CRT prime-power climb + w-shifts (deg>=5) + chained BKVZ sublattice jump
     if (effort >= 2u) {
-        // 1. Direct global CRT optimum over {2^5, 3^3, 5^2, 7^2, 11, 13} + sublattice sieve over [p_next, 251]
+        // 1. Direct global 2D (u, v) CRT optimum + sublattice sieve over [p_next, 251]
         poly_ropt_crt_climb(P, max_v_d, max_u_d, B0, B1, best_p, ropt_tested);
-        // Also try CRT climb on small u-rotations (shifts c[2] mod {2,3,5}, unlocking deeper deg>=4 roots!)
-        if (P.deg >= 4u && max_u_d >= 0.35 && max_v_d >= 32768.0) {
-            static constexpr int64_t kSmallU[8] = {-1, 1, -2, 2, -3, 3, -4, 4};
-            const uint32_t nu_try = (P.deg >= 5u && effort >= 2u && max_u_d >= 2.0) ? 8u : 4u;
-            for (uint32_t ui = 0u; ui < nu_try; ++ui) {
-                const int64_t u_sh = kSmallU[ui];
+        // For deg >= 5 with x^2*g(x) rotation headroom, also try small w-shifts before 2D (u, v) CRT climb!
+        if (P.deg >= 5u && max_w_d >= 0.4 && max_v_d >= 4096.0) {
+            static constexpr int64_t kSmallW[4] = {-1, 1, -2, 2};
+            const uint32_t nw_try = (effort >= 3u) ? 4u : 2u;
+            for (uint32_t wi = 0u; wi < nw_try; ++wi) {
+                const int64_t w_sh = kSmallW[wi];
+                if (double(w_sh < 0 ? -w_sh : w_sh) > max_w_d * 2.0) continue;
+                gnfs_poly pw = P;
+                poly_rotate_term(pw, 2u, w_sh);
+                for (uint32_t j = 0u; j <= pw.deg; ++j) pw.cd[j] = pw.c[j].to_double();
+                poly_optimize_skew(pw.cd, pw.deg, pw.skew, pw.lognorm);
+                poly_ropt_crt_climb(pw, max_v_d, max_u_d, B0, B1, best_p, ropt_tested);
+            }
+        }
+        // When max_u_d is small (2D CRT has e_u <= 1), also probe small u-rotations around P
+        if (P.deg >= 4u && max_u_d >= 0.35 && max_v_d >= 2048.0) {
+            static constexpr int64_t kSmallU[4] = {-1, 1, -2, 2};
+            for (int64_t u_sh : kSmallU) {
                 if (double(u_sh < 0 ? -u_sh : u_sh) > max_u_d * 2.5) continue;
                 gnfs_poly pu = P;
                 poly_rotate_term(pu, 1u, u_sh);
@@ -2065,10 +2150,10 @@ void poly_ropt_sieve(gnfs_poly &P, uint32_t effort, double B0, double B1, uint32
                 poly_optimize_skew(pu.cd, pu.deg, pu.skew, pu.lognorm);
                 poly_ropt_crt_climb(pu, max_v_d, max_u_d, B0, B1, best_p, ropt_tested);
             }
-            if (max_u_d >= 2.5 && n_seeds > 0u) {
-                for (uint32_t s = 0u; s < algo::min<uint32_t>(n_seeds, 2u); ++s) {
-                    poly_ropt_crt_climb(sub_seeds[s], max_v_d, max_u_d, B0, B1, best_p, ropt_tested);
-                }
+        }
+        if (P.deg >= 4u && max_v_d >= 4096.0 && n_seeds > 0u) {
+            for (uint32_t s = 0u; s < algo::min<uint32_t>(n_seeds, 2u); ++s) {
+                poly_ropt_crt_climb(sub_seeds[s], max_v_d, max_u_d, B0, B1, best_p, ropt_tested);
             }
         }
     }
@@ -2169,6 +2254,18 @@ bool poly_quick_irreducible_check(const gnfs_poly &P) noexcept {
     return false;
 }
 
+// Fast O(1) projective alpha bonus from smooth leading coefficient a_d (exact, never biases toward large lognorm!).
+double estimate_ropt_alpha(const gnfs_poly &P, uint32_t ropt_effort) noexcept {
+    if (ropt_effort == 0u) return 0.0;
+    static constexpr uint32_t kProjP[6] = {2u, 3u, 5u, 7u, 11u, 13u};
+    static constexpr double kProjBonus[6] = {0.231049, 0.274653, 0.268240, 0.243239, 0.199825, 0.183211};
+    double proj = 0.0;
+    for (uint32_t i = 0u; i < 6u; ++i) {
+        if (sbig_mod_u64(P.c[P.deg], kProjP[i]) == 0u) proj -= kProjBonus[i];
+    }
+    return proj;
+}
+
 }  // namespace
 
 status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const poly_select_params &params,
@@ -2193,10 +2290,21 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
     }
     if (deg < 3u || deg > kMaxDegree) return status{code::unsupported, subject::domain, 0, deg, kMaxDegree};
 
-    // Keep top-K size-optimized candidates before running parallel two-stage BKVZ ropt + exact Murphy E
-    constexpr uint32_t kMaxKeep = 72u;
-    gnfs_poly top[kMaxKeep];
-    double top_score[kMaxKeep];
+    // Keep top-K size+ropt-potential candidates before parallel 2D BKVZ ropt + exact Murphy E.
+    // Allocate in e.stack when room permits (zero heap, keeps C++ call stack light!).
+    constexpr uint32_t kStackKeep = 32u;
+    gnfs_poly top_local[kStackKeep];
+    double sc_local[kStackKeep];
+    frame_scope top_pool_sc(e.stack);
+    uint32_t max_keep = kStackKeep;
+    gnfs_poly *top = top_local;
+    double *top_score = sc_local;
+    const uint32_t want_keep = (params.ropt_effort >= 3u) ? 160u : ((params.ropt_effort >= 2u) ? 96u : 32u);
+    if (want_keep > kStackKeep && e.stack.room() >= size_t(want_keep) * (sizeof(gnfs_poly) + sizeof(double)) + (2u << 20)) {
+        top = e.stack.take<gnfs_poly>(want_keep);
+        top_score = e.stack.take<double>(want_keep);
+        max_keep = want_keep;
+    }
     uint32_t n_top = 0;
     uint32_t candidates_tested = 0;
 
@@ -2205,13 +2313,13 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
         if (poly_content_small(cand) != 1u) return;
         poly_size_optimize(cand);
         if (!poly_quick_irreducible_check(cand)) return;
-        // Stage-1 size-only Murphy-E pre-score (alpha = 0): captures BOTH algebraic & rational norms and skewness
-        // without discarding small-norm polynomials due to noisy pre-ropt alpha (and 10x faster Stage 1!).
-        cand.alpha = 0.0;
+        // Stage-1 ropt-aware Murphy-E pre-score: combines algebraic/rational norms, skewness,
+        // and expected post-ropt alpha from 2D (u, v) rotation volume (O(1), zero prime loops!).
+        cand.alpha = estimate_ropt_alpha(cand, params.ropt_effort);
         const double me = poly_murphy_e(cand, params.B0, params.B1);
         const double sc = (me > 0.0) ? -std::log(me) : 1e30;
-        if (n_top < kMaxKeep || sc < top_score[n_top - 1]) {
-            uint32_t ins = n_top < kMaxKeep ? n_top++ : kMaxKeep - 1u;
+        if (n_top < max_keep || sc < top_score[n_top - 1]) {
+            uint32_t ins = n_top < max_keep ? n_top++ : max_keep - 1u;
             top[ins] = cand;
             top_score[ins] = sc;
             while (ins > 0 && top_score[ins] < top_score[ins - 1]) {
@@ -2269,7 +2377,9 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
         } else if (ndigits >= 125.0) {
             P_lo = 18000u;
         } else if (ndigits >= 115.0) {
-            P_lo = 14000u;
+            P_lo = 26000u;
+        } else if (ndigits >= 105.0) {
+            P_lo = 16000u;
         } else if (ndigits >= 95.0) {
             P_lo = 10000u;
         } else if (ndigits >= 85.0) {
@@ -2282,7 +2392,7 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
             P_lo = 1500u;
         }
         if (P_lo < 250u) P_lo = 250u;
-        if (P_lo > 20000u) P_lo = 20000u;
+        if (P_lo > 50000u) P_lo = 50000u;
         const uint32_t P_hi = P_lo * 2u;
 
         uint32_t mult_ad = 32u;
@@ -2291,11 +2401,14 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
             mult_ad = (ndigits >= 90.0) ? (nw >= 4u ? 200u : 48u) : ((ndigits >= 75.0) ? 80u : 32u);
             target_nq = (ndigits >= 90.0) ? 32u : 16u;
         } else if (ndigits >= 125.0) {
-            mult_ad = (nw >= 8u) ? 10000u : 2500u;
+            mult_ad = (nw >= 8u) ? 12000u : 2500u;
             target_nq = 128u;
         } else if (ndigits >= 115.0) {
-            mult_ad = (nw >= 8u) ? 8000u : 2000u;
+            mult_ad = (nw >= 8u) ? 6000u : 1500u;
             target_nq = 128u;
+        } else if (ndigits >= 105.0) {
+            mult_ad = (nw >= 8u) ? 5500u : 1500u;
+            target_nq = 96u;
         } else if (ndigits >= 95.0) {
             mult_ad = (nw >= 8u) ? 6000u : 1500u;
             target_nq = 64u;
@@ -2320,14 +2433,21 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
 
         // Precompute prime table P in [P_lo, P_hi], special-q pool q_i == 1 (mod d) < P_lo,
         // N mod p / p^2, and primitive d-th roots of unity ONCE (shared read-only across all threads!).
-        constexpr uint32_t kMaxP = 2560u;
+        constexpr uint32_t kMaxP = 4608u;
         constexpr uint32_t kMaxSqPool = 96u;
-        constexpr uint32_t kHashBits = 15u;
-        constexpr uint32_t kHashCap = 1u << kHashBits;
-        constexpr uint32_t kHashMask = kHashCap - 1u;
 
         uint32_t p_tab[kMaxP];
         const uint32_t n_P = build_odd_primes_range(P_lo, P_hi, p_tab, kMaxP);
+        const uint32_t pr_cap = (n_P > 0u) ? n_P : 1u;
+        const uint32_t hash_bits = (n_P > 2400u) ? 16u : ((n_P > 1100u) ? 15u : 14u);
+        const uint32_t hash_cap = 1u << hash_bits;
+        const uint32_t hash_mask = hash_cap - 1u;
+
+        struct kl_ht_slot {
+            int64_t iv;
+            uint32_t p;
+            uint32_t gen;
+        };
         uint64_t p_zeta[kMaxP]{};
         uint64_t p_Nmod_p[kMaxP]{};
         uint64_t p_Nmod_p2[kMaxP]{};
@@ -2364,8 +2484,9 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
             uint64_t r[kMaxDegree];
         };
 
-        auto search_one_ad = [&](uint32_t ad, gnfs_poly *w_top, double *w_sc, uint32_t &w_ntop, uint32_t &w_tested,
-                                 uint64_t *ht, uint16_t &ht_gen, p_roots_ad *pr_buf, uint64_t *inv_qq) noexcept {
+        auto search_one_ad = [&](uint32_t ad, gnfs_poly *w_top, double *w_sc, uint32_t w_cap, uint32_t &w_ntop,
+                                 uint32_t &w_tested, kl_ht_slot *ht, uint32_t &ht_gen, p_roots_ad *pr_buf,
+                                 uint64_t *inv_qq) noexcept {
             if (n_P == 0u || umax <= 0) return;
 
             auto push_w = [&](gnfs_poly &cand) noexcept {
@@ -2373,11 +2494,11 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
                 if (poly_content_small(cand) != 1u) return;
                 poly_size_optimize(cand);
                 if (!poly_quick_irreducible_check(cand)) return;
-                cand.alpha = 0.0;
+                cand.alpha = estimate_ropt_alpha(cand, params.ropt_effort);
                 const double me = poly_murphy_e(cand, params.B0, params.B1);
                 const double sc = (me > 0.0) ? -std::log(me) : 1e30;
-                if (w_ntop < kMaxKeep || sc < w_sc[w_ntop - 1]) {
-                    uint32_t ins = w_ntop < kMaxKeep ? w_ntop++ : kMaxKeep - 1u;
+                if (w_ntop < w_cap || sc < w_sc[w_ntop - 1]) {
+                    uint32_t ins = w_ntop < w_cap ? w_ntop++ : w_cap - 1u;
                     w_top[ins] = cand;
                     w_sc[ins] = sc;
                     while (ins > 0 && w_sc[ins] < w_sc[ins - 1]) {
@@ -2507,31 +2628,32 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
 
             auto run_collision_for_sq = [&](uint64_t q, uint64_t rq, bool use_inv_qq) noexcept {
                 if (++ht_gen == 0u) {
-                    std::memset(ht, 0, kHashCap * sizeof(uint64_t));
+                    std::memset(ht, 0, size_t(hash_cap) * sizeof(kl_ht_slot));
                     ht_gen = 1u;
                 }
-                const uint64_t gen_hi = uint64_t(ht_gen) << 48u;
                 uint32_t n_ins = 0u;
+                const uint32_t ins_lim = (hash_cap * 3u) / 4u;
 
                 auto insert_i = [&](int64_t iv, uint32_t p) noexcept {
-                    const uint32_t k32 = uint32_t(int32_t(iv));
-                    uint32_t h = uint32_t((uint64_t(k32) * 0x9e3779b185ebca87ull) >> (64u - kHashBits)) & kHashMask;
-                    for (uint32_t probe = 0u; probe < kHashCap; ++probe) {
-                        const uint64_t slot = ht[h];
-                        if ((slot >> 48u) != uint64_t(ht_gen)) {
-                            ht[h] = gen_hi | (uint64_t(p) << 32u) | uint64_t(k32);
+                    const uint64_t ku = uint64_t(iv);
+                    uint32_t h = uint32_t((ku * 0x9e3779b185ebca87ull) >> (64u - hash_bits)) & hash_mask;
+                    for (uint32_t probe = 0u; probe < hash_cap; ++probe) {
+                        kl_ht_slot &slot = ht[h];
+                        if (slot.gen != ht_gen) {
+                            slot.iv = iv;
+                            slot.p = p;
+                            slot.gen = ht_gen;
                             ++n_ins;
                             return;
                         }
-                        if (uint32_t(slot) == k32) {
-                            const uint32_t p1 = uint32_t((slot >> 32u) & 0xffffu);
-                            if (p1 != p) handle_match(p1, p, iv, q, rq);
+                        if (slot.iv == iv && slot.p != p) {
+                            handle_match(slot.p, p, iv, q, rq);
                         }
-                        h = (h + 1u) & kHashMask;
+                        h = (h + 1u) & hash_mask;
                     }
                 };
 
-                for (uint32_t idx = 0u; idx < n_pr && n_ins < (kHashCap * 3u) / 4u; ++idx) {
+                for (uint32_t idx = 0u; idx < n_pr && n_ins < ins_lim; ++idx) {
                     const uint32_t p = pr_buf[idx].p;
                     const uint64_t p2 = uint64_t(p) * uint64_t(p);
                     const uint32_t nr = pr_buf[idx].nr;
@@ -2679,47 +2801,49 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
         };
 
         const uint32_t n_ad = (ad_hi >= ad_lo) ? ((ad_hi - ad_lo) / ad_step + 1u) : 0u;
-        const size_t per_w_need = kMaxKeep * (sizeof(gnfs_poly) + sizeof(double)) + kHashCap * sizeof(uint64_t) +
-                                  kMaxP * (sizeof(p_roots_ad) + sizeof(uint64_t)) + 128u;
+        const uint32_t w_keep = algo::min<uint32_t>(max_keep, 64u);
+        const size_t per_w_need = w_keep * (sizeof(gnfs_poly) + sizeof(double)) + size_t(hash_cap) * sizeof(kl_ht_slot) +
+                                  size_t(pr_cap) * (sizeof(p_roots_ad) + sizeof(uint64_t)) + 128u;
         const size_t par_need = size_t(nw) * per_w_need + 16384u;
         if (nw > 1u && n_ad >= 2u && e.stack.room() >= par_need) {
             frame_scope psc(e.stack);
-            gnfs_poly *w_top = e.stack.take<gnfs_poly>(size_t(nw) * kMaxKeep);
-            double *w_sc = e.stack.take<double>(size_t(nw) * kMaxKeep);
+            gnfs_poly *w_top = e.stack.take<gnfs_poly>(size_t(nw) * w_keep);
+            double *w_sc = e.stack.take<double>(size_t(nw) * w_keep);
             uint32_t *w_ntop = e.stack.take<uint32_t>(nw);
             uint32_t *w_tested = e.stack.take<uint32_t>(nw);
-            uint64_t *w_ht = e.stack.take<uint64_t>(size_t(nw) * kHashCap);
-            p_roots_ad *w_pr = e.stack.take<p_roots_ad>(size_t(nw) * kMaxP);
-            uint64_t *w_inv = e.stack.take<uint64_t>(size_t(nw) * kMaxP);
+            kl_ht_slot *w_ht = e.stack.take<kl_ht_slot>(size_t(nw) * hash_cap);
+            p_roots_ad *w_pr = e.stack.take<p_roots_ad>(size_t(nw) * pr_cap);
+            uint64_t *w_inv = e.stack.take<uint64_t>(size_t(nw) * pr_cap);
             std::memset(w_ntop, 0, size_t(nw) * sizeof(uint32_t));
             std::memset(w_tested, 0, size_t(nw) * sizeof(uint32_t));
-            std::memset(w_ht, 0, size_t(nw) * kHashCap * sizeof(uint64_t));
+            std::memset(w_ht, 0, size_t(nw) * hash_cap * sizeof(kl_ht_slot));
 
             struct par_kl_ctx {
                 decltype(search_one_ad) *fn;
-                uint32_t ad_lo, ad_step, n_ad;
+                uint32_t ad_lo, ad_step, n_ad, w_keep, hash_cap, pr_cap;
                 gnfs_poly *w_top;
                 double *w_sc;
                 uint32_t *w_ntop;
                 uint32_t *w_tested;
-                uint64_t *w_ht;
+                kl_ht_slot *w_ht;
                 p_roots_ad *w_pr;
                 uint64_t *w_inv;
                 std::atomic<uint32_t> next_i{0};
-            } kctx{&search_one_ad, ad_lo, ad_step, n_ad, w_top, w_sc, w_ntop, w_tested, w_ht, w_pr, w_inv, {0}};
+            } kctx{&search_one_ad, ad_lo, ad_step, n_ad, w_keep, hash_cap, pr_cap, w_top, w_sc, w_ntop, w_tested, w_ht,
+                   w_pr, w_inv, {0}};
 
             team_run(
                 e.team,
                 [](void *vp, unsigned rank, unsigned /*width*/) {
                     auto *c = static_cast<par_kl_ctx *>(vp);
-                    uint16_t gen = 0u;
+                    uint32_t gen = 0u;
                     for (;;) {
                         const uint32_t idx = c->next_i.fetch_add(1u, std::memory_order_relaxed);
                         if (idx >= c->n_ad) break;
                         const uint32_t ad = c->ad_lo + idx * c->ad_step;
-                        (*c->fn)(ad, c->w_top + size_t(rank) * kMaxKeep, c->w_sc + size_t(rank) * kMaxKeep,
-                                 c->w_ntop[rank], c->w_tested[rank], c->w_ht + size_t(rank) * kHashCap, gen,
-                                 c->w_pr + size_t(rank) * kMaxP, c->w_inv + size_t(rank) * kMaxP);
+                        (*c->fn)(ad, c->w_top + size_t(rank) * c->w_keep, c->w_sc + size_t(rank) * c->w_keep, c->w_keep,
+                                 c->w_ntop[rank], c->w_tested[rank], c->w_ht + size_t(rank) * c->hash_cap, gen,
+                                 c->w_pr + size_t(rank) * c->pr_cap, c->w_inv + size_t(rank) * c->pr_cap);
                     }
                 },
                 &kctx);
@@ -2727,10 +2851,10 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
             for (unsigned r = 0u; r < nw; ++r) {
                 candidates_tested += w_tested[r];
                 for (uint32_t i = 0u; i < w_ntop[r]; ++i) {
-                    const double sc = w_sc[size_t(r) * kMaxKeep + i];
-                    if (n_top < kMaxKeep || sc < top_score[n_top - 1]) {
-                        uint32_t ins = n_top < kMaxKeep ? n_top++ : kMaxKeep - 1u;
-                        top[ins] = w_top[size_t(r) * kMaxKeep + i];
+                    const double sc = w_sc[size_t(r) * w_keep + i];
+                    if (n_top < max_keep || sc < top_score[n_top - 1]) {
+                        uint32_t ins = n_top < max_keep ? n_top++ : max_keep - 1u;
+                        top[ins] = w_top[size_t(r) * w_keep + i];
                         top_score[ins] = sc;
                         while (ins > 0u && top_score[ins] < top_score[ins - 1]) {
                             algo::swap(top[ins], top[ins - 1]);
@@ -2742,16 +2866,17 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
             }
         } else {
             frame_scope ssc(e.stack);
-            const size_t ser_need = kHashCap * sizeof(uint64_t) + kMaxP * (sizeof(p_roots_ad) + sizeof(uint64_t)) + 256u;
+            const size_t ser_need = size_t(hash_cap) * sizeof(kl_ht_slot) +
+                                    size_t(pr_cap) * (sizeof(p_roots_ad) + sizeof(uint64_t)) + 256u;
             if (e.stack.room() >= ser_need) {
-                uint64_t *ht = e.stack.take<uint64_t>(kHashCap);
-                p_roots_ad *pr_buf = e.stack.take<p_roots_ad>(kMaxP);
-                uint64_t *inv_qq = e.stack.take<uint64_t>(kMaxP);
-                std::memset(ht, 0, kHashCap * sizeof(uint64_t));
-                uint16_t gen = 0u;
+                kl_ht_slot *ht = e.stack.take<kl_ht_slot>(hash_cap);
+                p_roots_ad *pr_buf = e.stack.take<p_roots_ad>(pr_cap);
+                uint64_t *inv_qq = e.stack.take<uint64_t>(pr_cap);
+                std::memset(ht, 0, size_t(hash_cap) * sizeof(kl_ht_slot));
+                uint32_t gen = 0u;
                 for (uint32_t idx = 0u; idx < n_ad; ++idx) {
-                    search_one_ad(ad_lo + idx * ad_step, top, top_score, n_top, candidates_tested, ht, gen, pr_buf,
-                                  inv_qq);
+                    search_one_ad(ad_lo + idx * ad_step, top, top_score, max_keep, n_top, candidates_tested, ht, gen,
+                                  pr_buf, inv_qq);
                 }
             }
         }
@@ -2763,7 +2888,7 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
     // Phase 2: Parallel Two-Stage BKVZ `ropt` on top candidates & pick best Murphy E
     // ------------------------------------------------------------------------
     uint32_t ropt_tested = 0;
-    const uint32_t ropt_lim = (params.ropt_effort >= 2u) ? kMaxKeep : 8u;
+    const uint32_t ropt_lim = (params.ropt_effort >= 2u) ? max_keep : 8u;
     const uint32_t n_ropt = algo::min<uint32_t>(n_top, ropt_lim);
     const unsigned nw_ropt = (e.team.t != nullptr && e.team.width > 1u) ? e.team.width : 1u;
 

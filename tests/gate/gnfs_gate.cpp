@@ -25,6 +25,7 @@
 #include <cstdio>
 #include <cstring>
 #include <sched.h>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -342,12 +343,17 @@ void test_gnfs_semiprimes(const sbn4::team_view &tv) {
         bool use_team;
         bool enable_kl;
         bool use_bs;
+        bool use_spool;
     };
     const case_spec cases[] = {
-        {"c36_d3_1T", 60, 3, false, false, false},
-        {"c42_d3_4T", 70, 3, true, true, true},
-        {"c48_d4_4T", 80, 4, true, true, false},
+        {"c36_d3_1T", 60, 3, false, false, false, false},
+        {"c42_d3_4T", 70, 3, true, true, true, false},
+        {"c42_spool", 70, 3, true, true, false, true},
+        {"c48_d4_4T", 80, 4, true, true, false, false},
     };
+
+    char wd_path[128]{};
+    std::snprintf(wd_path, sizeof(wd_path), "build/gnfs_gate_wd_%ld", long(::getpid()));
 
     for (const auto &c : cases) {
         if (gate::asan && c.half_bits >= 80) continue;
@@ -361,6 +367,7 @@ void test_gnfs_semiprimes(const sbn4::team_view &tv) {
         gp.enable_kleinjung = c.enable_kl;
         gp.use_batch_smooth = c.use_bs;
         gp.ropt_effort = 1u;
+        if (c.use_spool) gp.work_dir = wd_path;
         // Tight small-case bounds so gate stays super fast (<= 5 s total!)
         if (c.half_bits <= 60) {
             gp.lim0 = 6000;
@@ -403,6 +410,7 @@ void test_gnfs_semiprimes(const sbn4::team_view &tv) {
             st = gnfs_run(e, nv.data(), nv.size(), gp, fout.data(), res, &gst);
             CHECK(allocation_watch_stop() == 0u);
         }
+        if (c.use_spool) (void)::rmdir(wd_path);
         CHECK(st.ok());
         CHECK(res.found);
         if (res.found) {

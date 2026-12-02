@@ -51,6 +51,7 @@ struct gnfs_params {
     uint32_t target_avg_weight = 88;
     uint64_t seed = 0x6ef50001ull;
     const char *checkpoint_path = nullptr;  // optional binary relation checkpoint path
+    const char *work_dir = nullptr;         // optional NVMe work directory for streaming relation spool (low RSS!)
 
     // Optional custom special-q siever (nullptr => built-in CPU sbn4::factor::gnfs::gnfs_sieve_run)
     gnfs_sieve_fn sieve_cb = nullptr;
@@ -59,6 +60,11 @@ struct gnfs_params {
     // Optional custom GF(2) LA solver (nullptr => built-in CPU sbn4::factor::gf2_block_lanczos)
     gnfs_la_solve_fn la_solve_cb = nullptr;
     void *la_solve_ctx = nullptr;
+
+    // Optional caller page-reclaim hook (e.g. madvise(MADV_DONTNEED) on caller-owned mmap arena between phases).
+    // nullptr by default so libsbn4.a makes zero mapping/madvise calls (contract 01).
+    void (*reclaim_cb)(void *ctx, void *ptr, size_t bytes) noexcept = nullptr;
+    void *reclaim_ctx = nullptr;
 };
 
 struct gnfs_stats {

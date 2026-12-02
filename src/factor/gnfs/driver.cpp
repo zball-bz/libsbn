@@ -58,8 +58,8 @@ static constexpr gnfs_preset kPresets[] = {
     {90.0,  4,   450000,   650000, 23, 23, 46, 46, 11, 20, 155},
     {100.0, 4,   919082,  1051872, 24, 25, 49, 50, 11, 22, 170},
     {110.0, 5,  1800000,  2400000, 26, 26, 52, 52, 12, 24, 174},
-    {120.0, 5,  2800000,  4500000, 27, 27, 54, 54, 12, 26, 178},
-    {130.0, 5,  4800000,  7500000, 28, 28, 56, 56, 12, 28, 184},
+    {120.0, 5,  2600000,  4200000, 27, 27, 54, 81, 12, 26, 178},
+    {130.0, 5,  3600000,  5600000, 28, 28, 56, 84, 12, 28, 184},
     {140.0, 5,  8000000, 12500000, 28, 28, 56, 84, 13, 30, 184},
     {150.0, 5, 14000000, 22000000, 29, 29, 58, 87, 13, 32, 188},
     {155.0, 5, 18000000, 28000000, 29, 29, 58, 87, 13, 32, 192},
@@ -78,7 +78,7 @@ size_t estimate_rel_cap(const gnfs_params &p) noexcept {
     const bool is_3lp = (p.mfb1 > 2u * p.lpb1);
     // With 2LP/3LP, raw relations needed before singleton pruning is roughly 7.5x..28x total FB ideals
     const double mult = is_3lp
-                            ? ((p.lpb1 >= 27u) ? 28.0 : ((p.lpb1 >= 26u) ? 26.0 : 24.0))
+                            ? ((p.lpb1 >= 28u) ? 34.0 : ((p.lpb1 >= 27u) ? 28.0 : ((p.lpb1 >= 26u) ? 26.0 : 24.0)))
                             : ((p.lpb1 >= 28u)
                                    ? 30.5
                                    : ((p.lpb1 >= 27u)
@@ -97,6 +97,13 @@ size_t estimate_rel_cap(const gnfs_params &p) noexcept {
     size_t cap = size_t(fb_tot * mult) + 32768u;
     if (cap < 32768u) cap = 32768u;
     return cap;
+}
+
+inline void notify_reclaim_frame(const gnfs_params &p, const frame &f, bool unused_only) noexcept {
+    if (!p.reclaim_cb || !f.base() || f.bytes() == 0u) return;
+    const size_t off = unused_only ? f.used() : 0u;
+    if (f.bytes() <= off || (f.bytes() - off) < (16u << 20)) return;
+    p.reclaim_cb(p.reclaim_ctx, f.base() + off, f.bytes() - off);
 }
 
 }  // namespace
@@ -128,9 +135,14 @@ size_t gnfs_bytes(const core::limb *n, size_t nm, const gnfs_params &params_in, 
     size_t fb_persist = 0, fb_scratch = 0;
     gnfs::gnfs_fb_bytes(p.lim0, p.lim1, p.degree, fb_persist, fb_scratch);
 
+    const bool use_spool = (p.work_dir != nullptr && p.work_dir[0] != '\0');
     const size_t rel_cap = estimate_rel_cap(p);
     const size_t avg_cols = 32u;
-    const size_t pool_bytes = rel_cap * sizeof(gnfs::gnfs_rel_rec) + rel_cap * avg_cols * sizeof(uint64_t) + 65536u;
+    const size_t spool_rel_cap = algo::min<size_t>(rel_cap, 524288u);
+    const size_t spool_col_cap = spool_rel_cap * 40u;
+    const size_t pool_bytes =
+        use_spool ? (spool_rel_cap * sizeof(gnfs::gnfs_rel_rec) + spool_col_cap * sizeof(uint64_t) + 65536u)
+                  : (rel_cap * sizeof(gnfs::gnfs_rel_rec) + rel_cap * avg_cols * sizeof(uint64_t) + 65536u);
 
     // Sieve scratch
     gnfs::gnfs_fb dummy_fb{};
@@ -142,7 +154,7 @@ size_t gnfs_bytes(const core::limb *n, size_t nm, const gnfs_params &params_in, 
     gnfs::gnfs_sieve_params sp{};
     sp.I = p.I;
     sp.J = p.J;
-    const size_t sieve_scratch = gnfs::gnfs_sieve_bytes(dummy_fb, sp, team_width);
+    const size_t sieve_scratch = gnfs::gnfs_sieve_bytes(dummy_fb, sp, team_width) + (use_spool ? (4u << 20) : 0u);
 
     // Filter persist + scratch (est_surv matches runtime ~5-6*fb_ideals post-purge peak; LA/sqrt on ~1.6*fb_ideals)
     const size_t fb_est = estimate_fb_ideals(p);
@@ -150,14 +162,21 @@ size_t gnfs_bytes(const core::limb *n, size_t nm, const gnfs_params &params_in, 
     const size_t est_surv = algo::min<size_t>(rel_cap, fb_est * surv_mult + 8192u);
     const size_t est_mat = algo::min<size_t>(est_surv, fb_est * 2u + 4096u);
     size_t filt_persist = 0, filt_scratch = 0;
-    filter_ideals_bytes(rel_cap, rel_cap * avg_cols, est_surv, filt_persist, filt_scratch);
+    if (use_spool) {
+        filter_ideals_stream_bytes(rel_cap, rel_cap * avg_cols, est_surv, filt_persist, filt_scratch);
+    } else {
+        filter_ideals_bytes(rel_cap, rel_cap * avg_cols, est_surv, filt_persist, filt_scratch);
+        filt_scratch += rel_cap * 18u;
+    }
 
     // LA + Sqrt peak
     const size_t la_scratch = gf2_lanczos_bytes(uint32_t(est_mat), uint32_t(est_mat + 256u));
-    const size_t sqrt_scratch = gnfs::gnfs_sqrt_bytes(est_surv / 2u + 1024u, p.degree, nm);
+    const size_t sqrt_extra =
+        rel_cap * sizeof(uint64_t) +
+        (use_spool ? (est_surv * (sizeof(gnfs::gnfs_rel_rec) + sizeof(uint64_t)) + (4u << 20)) : 0u);
+    const size_t sqrt_scratch = gnfs::gnfs_sqrt_bytes(est_surv / 2u + 1024u, p.degree, nm) + sqrt_extra;
 
-    const size_t phase_peak =
-        algo::max({fb_scratch, sieve_scratch, filt_scratch + rel_cap * 18u, la_scratch, sqrt_scratch});
+    const size_t phase_peak = algo::max({fb_scratch, sieve_scratch, filt_scratch, la_scratch, sqrt_scratch});
     return fb_persist + pool_bytes + filt_persist + phase_peak + (8u << 20);
 }
 
@@ -272,37 +291,52 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
     }
 
     // ------------------------------------------------------------------------
-    // Stage 3: Allocate Relation Pool, Emit Free Relations, and Run Adaptive Sieve + Filter Waves
+    // Stage 3: Allocate Relation Pool (or Streaming Spool), Emit Free Relations, and Run Sieve + Filter Waves
     // ------------------------------------------------------------------------
+    const bool use_spool = (p.work_dir != nullptr && p.work_dir[0] != '\0');
+    gnfs::gnfs_rel_spool spool{};
+    if (use_spool) {
+        st = spool.open_fresh(p.work_dir);
+        if (!st.ok()) return st;
+    }
+
     const size_t rel_cap = estimate_rel_cap(p);
-    const size_t col_cap = rel_cap * 32u;
-    const size_t pool_need = rel_cap * sizeof(gnfs::gnfs_rel_rec) + col_cap * sizeof(uint64_t) + 65536u;
+    const size_t pool_rel_cap = use_spool ? algo::min<size_t>(rel_cap, 524288u) : rel_cap;
+    const size_t pool_col_cap = use_spool ? (pool_rel_cap * 40u) : (rel_cap * 32u);
+    const size_t pool_need = pool_rel_cap * sizeof(gnfs::gnfs_rel_rec) + pool_col_cap * sizeof(uint64_t) + 65536u;
     if (e.stack.room() < pool_need + (4u << 20))
         return status{code::insufficient, subject::memory_bytes, 0, pool_need + (4u << 20), e.stack.room()};
 
     frame pool_frame = e.stack.sub(pool_need);
     gnfs::gnfs_rel_pool pool{};
-    pool.init(pool_frame, rel_cap, col_cap);
+    pool.init(pool_frame, pool_rel_cap, pool_col_cap);
 
-    // Load checkpoint if present, otherwise emit free relations
+    // Load checkpoint if present (in-RAM mode), otherwise emit free relations
     uint64_t q_cur = p.q_min;
-    if (p.checkpoint_path) {
+    if (!use_spool && p.checkpoint_path) {
         uint64_t q_loaded = 0;
         if (gnfs::gnfs_rels_load_checkpoint(p.checkpoint_path, pool, q_loaded).ok() && q_loaded >= q_cur) {
             q_cur = q_loaded + 1ull;
         }
     }
-    if (pool.size() == 0) {
+    if ((!use_spool && pool.size() == 0) || (use_spool && spool.total_rels == 0)) {
         const size_t n_free = gnfs::gnfs_emit_free_relations(fb, poly.deg, pool);
         if (stats) stats->free_rels = uint32_t(n_free);
+        if (use_spool && pool.size() > 0) {
+            st = spool.flush_pool(pool, fb.qc_count, e.stack);
+            if (!st.ok()) return st;
+        }
     }
+
+    auto cur_rels = [&]() noexcept -> size_t { return use_spool ? spool.total_rels : pool.size(); };
+    auto cur_cols = [&]() noexcept -> size_t { return use_spool ? spool.total_cols : pool.total_cols(); };
 
     // Estimate initial target relation count near percolation + Cavallar excess budget so we avoid
     // running redundant filter passes and give Step 4 clique removal healthy excess to prune heavy 2LP rows!
     const size_t fb_total_ideals = size_t(fb.rat_count) + size_t(fb.alg_count) + gnfs::kNumQC;
     const bool is_3lp = (p.mfb1 > 2u * p.lpb1);
     const size_t init_mult =
-        is_3lp ? ((p.lpb1 >= 27u) ? 21u : ((p.lpb1 >= 26u) ? 19u : 17u))
+        is_3lp ? ((p.lpb1 >= 28u) ? 27u : ((p.lpb1 >= 27u) ? 22u : ((p.lpb1 >= 26u) ? 19u : 17u)))
                : ((p.lpb1 >= 28u)
                       ? 24u
                       : ((p.lpb1 >= 27u)
@@ -341,54 +375,103 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
     filter_result filt{};
     frame filt_persist{};
     bool got_matrix = false;
+    bool sieve_exhausted = false;
 
     for (int wave = 0; wave < 40 && !got_matrix; ++wave) {
-        // Sieve until pool reaches wave_target
-        if (pool.size() < wave_target && pool.size() < rel_cap) {
-            const double ts0 = now_sec();
-            gnfs::gnfs_sieve_params sp{};
-            sp.I = p.I;
-            sp.J = p.J;
-            sp.lpb0 = p.lpb0;
-            sp.lpb1 = p.lpb1;
-            sp.mfb0 = p.mfb0;
-            sp.mfb1 = p.mfb1;
-            sp.fudge0 = (p.lambda0 > 0.0f) ? (p.lambda0 * float(p.lpb0)) : 0.0f;
-            sp.fudge1 = (p.lambda1 > 0.0f) ? (p.lambda1 * float(p.lpb1)) : 0.0f;
-            sp.q_min = q_cur;
-            sp.target_rels = wave_target;
-            sp.use_batch_smooth = p.use_batch_smooth;
+        // Sieve until collected relations reach wave_target
+        if (cur_rels() < wave_target && cur_rels() < rel_cap && !sieve_exhausted) {
+            if (!use_spool) {
+                const double ts0 = now_sec();
+                gnfs::gnfs_sieve_params sp{};
+                sp.I = p.I;
+                sp.J = p.J;
+                sp.lpb0 = p.lpb0;
+                sp.lpb1 = p.lpb1;
+                sp.mfb0 = p.mfb0;
+                sp.mfb1 = p.mfb1;
+                sp.fudge0 = (p.lambda0 > 0.0f) ? (p.lambda0 * float(p.lpb0)) : 0.0f;
+                sp.fudge1 = (p.lambda1 > 0.0f) ? (p.lambda1 * float(p.lpb1)) : 0.0f;
+                sp.q_min = q_cur;
+                sp.target_rels = wave_target;
+                sp.use_batch_smooth = p.use_batch_smooth;
 
-            gnfs::gnfs_sieve_stats ss{};
-            if (p.sieve_cb) {
-                st = p.sieve_cb(p.sieve_ctx, e, poly, fb, sp, pool, e.stack, &ss);
+                gnfs::gnfs_sieve_stats ss{};
+                if (p.sieve_cb) {
+                    st = p.sieve_cb(p.sieve_ctx, e, poly, fb, sp, pool, e.stack, &ss);
+                } else {
+                    st = gnfs::gnfs_sieve_run(e, poly, fb, sp, pool, e.stack, &ss);
+                }
+                if (!st.ok()) return st;
+                if (ss.q_last >= q_cur) q_cur = ss.q_last + 1ull;
+                if (stats) {
+                    stats->sieve_s += now_sec() - ts0;
+                    stats->special_qs += ss.special_qs_done;
+                    stats->survivors_raw += ss.survivors_raw;
+                    stats->raw_rels = pool.size();
+                }
+                if (p.checkpoint_path) (void)gnfs::gnfs_rels_save_checkpoint(p.checkpoint_path, pool, q_cur);
+                if (ss.special_qs_done == 0) {
+                    sieve_exhausted = true;
+                    break;
+                }
             } else {
-                st = gnfs::gnfs_sieve_run(e, poly, fb, sp, pool, e.stack, &ss);
+                const size_t chunk_cap = algo::max<size_t>(1024u, (pool_rel_cap * 7u) / 8u);
+                while (spool.total_rels < wave_target && spool.total_rels < rel_cap) {
+                    const double ts0 = now_sec();
+                    const size_t rem = algo::min<size_t>(wave_target, rel_cap) - spool.total_rels;
+                    gnfs::gnfs_sieve_params sp{};
+                    sp.I = p.I;
+                    sp.J = p.J;
+                    sp.lpb0 = p.lpb0;
+                    sp.lpb1 = p.lpb1;
+                    sp.mfb0 = p.mfb0;
+                    sp.mfb1 = p.mfb1;
+                    sp.fudge0 = (p.lambda0 > 0.0f) ? (p.lambda0 * float(p.lpb0)) : 0.0f;
+                    sp.fudge1 = (p.lambda1 > 0.0f) ? (p.lambda1 * float(p.lpb1)) : 0.0f;
+                    sp.q_min = q_cur;
+                    sp.target_rels = algo::min<size_t>(rem, chunk_cap);
+                    sp.use_batch_smooth = p.use_batch_smooth;
+
+                    gnfs::gnfs_sieve_stats ss{};
+                    if (p.sieve_cb) {
+                        st = p.sieve_cb(p.sieve_ctx, e, poly, fb, sp, pool, e.stack, &ss);
+                    } else {
+                        st = gnfs::gnfs_sieve_run(e, poly, fb, sp, pool, e.stack, &ss);
+                    }
+                    if (!st.ok()) return st;
+                    if (ss.q_last >= q_cur) q_cur = ss.q_last + 1ull;
+                    st = spool.flush_pool(pool, fb.qc_count, e.stack);
+                    if (!st.ok()) return st;
+                    if (stats) {
+                        stats->sieve_s += now_sec() - ts0;
+                        stats->special_qs += ss.special_qs_done;
+                        stats->survivors_raw += ss.survivors_raw;
+                        stats->raw_rels = spool.total_rels;
+                    }
+                    if (ss.special_qs_done == 0) {
+                        sieve_exhausted = true;
+                        break;
+                    }
+                }
             }
-            if (!st.ok()) return st;
-            if (ss.q_last >= q_cur) q_cur = ss.q_last + 1ull;
-            if (stats) {
-                stats->sieve_s += now_sec() - ts0;
-                stats->special_qs += ss.special_qs_done;
-                stats->survivors_raw += ss.survivors_raw;
-                stats->raw_rels = pool.size();
-            }
-            if (p.checkpoint_path) (void)gnfs::gnfs_rels_save_checkpoint(p.checkpoint_path, pool, q_cur);
-            if (ss.special_qs_done == 0) break;
         }
 
-        // Run parallel unified ideal filter to test if we have enough excess for LA!
+        // Run parallel unified ideal filter (in-RAM or NVMe-streaming) to test if we have enough excess for LA!
         const double tf0 = now_sec();
-        const size_t n_rels = pool.size();
-        const size_t n_cols = pool.total_cols();
+        const size_t n_rels = cur_rels();
+        const size_t n_cols = cur_cols();
+        if (n_rels == 0u) break;
         const size_t est_surv = algo::min<size_t>(n_rels, fb_total_ideals * ((p.lpb1 >= 28u) ? 6u : 5u) + 4096u);
         size_t fp_bytes = 0, fs_bytes = 0;
-        filter_ideals_bytes(n_rels, n_cols, est_surv, fp_bytes, fs_bytes);
+        if (use_spool) {
+            filter_ideals_stream_bytes(n_rels, n_cols, est_surv, fp_bytes, fs_bytes);
+        } else {
+            filter_ideals_bytes(n_rels, n_cols, est_surv, fp_bytes, fs_bytes);
+        }
 
-        // Allocate flat view arrays in temporary scratch & persistent matrix space
-        const size_t view_bytes = n_rels * (sizeof(uint64_t) * 2u + sizeof(uint16_t)) + 4096u;
+        const size_t view_bytes = use_spool ? 0u : (n_rels * (sizeof(uint64_t) * 2u + sizeof(uint16_t)) + 4096u);
         if (e.stack.room() < fp_bytes + fs_bytes + view_bytes + 65536u) {
-            // Tighten fp_bytes to half of available room if conservative quote overshot
+            // Tighten fp_bytes to remaining available room if conservative quote overshot
             if (e.stack.room() > view_bytes + fs_bytes + 131072u) {
                 fp_bytes = (e.stack.room() - view_bytes - fs_bytes - 65536u) & ~size_t(63u);
             } else {
@@ -400,25 +483,34 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
         filt_persist = e.stack.sub(fp_bytes);
         {
             frame_scope fsc(e.stack);
-            uint64_t *rel_off = e.stack.take<uint64_t>(n_rels);
-            uint16_t *rel_len = e.stack.take<uint16_t>(n_rels);
-            uint64_t *rel_qc = e.stack.take<uint64_t>(n_rels);
-            for (size_t r = 0; r < n_rels; ++r) {
-                rel_off[r] = pool.rels[r].col_offset;
-                rel_len[r] = pool.rels[r].col_count;
-                rel_qc[r] = pool.rels[r].qc_mask;
+            fp.min_excess = (n_rels >= rel_cap || sieve_exhausted) ? 8u : target_min_excess;
+            if (use_spool) {
+                ideal_stream_source ssrc{};
+                ssrc.fd_meta = spool.fd_meta;
+                ssrc.fd_cols = spool.fd_cols;
+                ssrc.num_rels = n_rels;
+                ssrc.total_entries = n_cols;
+                ssrc.num_fixed_dense = fb.qc_count;
+                st = filter_run_ideals_stream(ssrc, fp, e.team, filt_persist, e.stack, filt);
+            } else {
+                uint64_t *rel_off = e.stack.take<uint64_t>(n_rels);
+                uint16_t *rel_len = e.stack.take<uint16_t>(n_rels);
+                uint64_t *rel_qc = e.stack.take<uint64_t>(n_rels);
+                for (size_t r = 0; r < n_rels; ++r) {
+                    rel_off[r] = pool.rels[r].col_offset;
+                    rel_len[r] = pool.rels[r].col_count;
+                    rel_qc[r] = pool.rels[r].qc_mask;
+                }
+                ideal_source_view view{};
+                view.col_ids = pool.col_ids;
+                view.rel_off = rel_off;
+                view.rel_len = rel_len;
+                view.rel_dense = rel_qc;
+                view.num_rels = n_rels;
+                view.total_entries = n_cols;
+                view.num_fixed_dense = fb.qc_count;
+                st = filter_run_ideals(view, fp, e.team, filt_persist, e.stack, filt);
             }
-            ideal_source_view view{};
-            view.col_ids = pool.col_ids;
-            view.rel_off = rel_off;
-            view.rel_len = rel_len;
-            view.rel_dense = rel_qc;
-            view.num_rels = n_rels;
-            view.total_entries = n_cols;
-            view.num_fixed_dense = fb.qc_count;
-
-            fp.min_excess = (pool.size() >= rel_cap) ? 8u : target_min_excess;
-            st = filter_run_ideals(view, fp, e.team, filt_persist, e.stack, filt);
             if (!st.ok()) return st;
         }
         if (stats) {
@@ -434,23 +526,30 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
                 stats->matrix_cols = filt.merged_cols;
                 stats->matrix_nnz = filt.merged_nnz;
             }
+            // Reclaim filter scratch + unused persist tail + spool pool/page-cache before LA/VRAM!
+            notify_reclaim_frame(p, e.stack, true);
+            notify_reclaim_frame(p, filt_persist, true);
+            if (use_spool) {
+                notify_reclaim_frame(p, pool_frame, false);
+                spool.drop_page_cache();
+            }
             break;
         }
 
         // Not enough excess yet: rewind filter persist and sieve another wave sized to exact shortfall!
         e.stack.rewind(m_before_filt);
+        if (sieve_exhausted || cur_rels() >= rel_cap) break;
         size_t step = algo::max<size_t>(fb_total_ideals / 2u, 2048u);
         if (filt.purged_rels == 0u) {
             // Still below giant-component percolation: advance decisively!
-            step = algo::max<size_t>(fb_total_ideals, pool.size() / 4u);
+            step = algo::max<size_t>(fb_total_ideals, cur_rels() / 4u);
         } else if (filt.purged_cols + fp.min_excess > filt.purged_rels) {
             const size_t deficit = size_t(filt.purged_cols + fp.min_excess - filt.purged_rels) + p.target_excess + 512u;
-            const size_t min_step = (fb_total_ideals >= 10000u) ? algo::max<size_t>(fb_total_ideals / 2u, pool.size() / 12u)
+            const size_t min_step = (fb_total_ideals >= 10000u) ? algo::max<size_t>(fb_total_ideals / 2u, cur_rels() / 12u)
                                                                 : (fb_total_ideals / 4u);
             step = algo::max<size_t>(deficit * 4u, min_step);
         }
-        wave_target = algo::min<size_t>(rel_cap, pool.size() + step);
-        if (pool.size() >= rel_cap) break;
+        wave_target = algo::min<size_t>(rel_cap, cur_rels() + step);
     }
 
     if (!got_matrix) {
@@ -470,6 +569,7 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
         st = gf2_block_lanczos(filt.matrix, e, col_deps, la_res, p.seed);
     }
     if (!st.ok()) return st;
+    notify_reclaim_frame(p, e.stack, true);
     if (stats) {
         stats->la_s = now_sec() - t_la0;
         stats->lanczos_iters = la_res.iterations;
@@ -484,15 +584,37 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
     // Stage 5: Expand Dependencies & Extract Algebraic Square Root
     // ------------------------------------------------------------------------
     const double t_sq0 = now_sec();
-    const size_t n_rels = pool.size();
+    const size_t n_rels = cur_rels();
     uint64_t *rel_parity = e.stack.take<uint64_t>(n_rels);
     filter_expand_deps(filt, col_deps, n_rels, rel_parity, e.stack);
+    // `filt` is never referenced after `filter_expand_deps`: reclaim matrix/history pages before sqrt!
+    notify_reclaim_frame(p, filt_persist, false);
 
     gnfs::gnfs_sqrt_stats sq_st{};
     bool found = false;
     size_t flimbs = 0;
-    st = gnfs::gnfs_sqrt_extract(e, n, nm, poly, pool.rels, n_rels, rel_parity, la_res.num_deps, factor_out, flimbs,
-                                 found, &sq_st, tu);
+    if (!use_spool) {
+        st = gnfs::gnfs_sqrt_extract(e, n, nm, poly, pool.rels, n_rels, rel_parity, la_res.num_deps, factor_out, flimbs,
+                                     found, &sq_st, tu);
+    } else {
+        size_t n_used = 0;
+        for (size_t r = 0; r < n_rels; ++r) {
+            if (rel_parity[r] != 0ull) ++n_used;
+        }
+        if (n_used > 0u) {
+            const size_t cneed = n_used * (sizeof(gnfs::gnfs_rel_rec) + sizeof(uint64_t)) + 4096u;
+            if (e.stack.room() < cneed)
+                return status{code::insufficient, subject::memory_bytes, 0, cneed, e.stack.room()};
+            gnfs::gnfs_rel_rec *compact_rels = e.stack.take<gnfs::gnfs_rel_rec>(n_used);
+            uint64_t *compact_parity = e.stack.take<uint64_t>(n_used);
+            size_t loaded_n = 0;
+            st = spool.load_parity_rels(rel_parity, n_rels, compact_rels, compact_parity, n_used, loaded_n, e.stack);
+            if (!st.ok()) return st;
+            spool.close_and_cleanup(true);
+            st = gnfs::gnfs_sqrt_extract(e, n, nm, poly, compact_rels, loaded_n, compact_parity, la_res.num_deps,
+                                         factor_out, flimbs, found, &sq_st, tu);
+        }
+    }
     if (!st.ok()) return st;
     if (stats) {
         stats->sqrt_s = now_sec() - t_sq0;

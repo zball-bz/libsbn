@@ -5,6 +5,7 @@
 #include "common/algo.hpp"
 #include "common/check.hpp"
 #include <cstring>
+#include <unistd.h>
 
 namespace sbn4::factor {
 
@@ -23,6 +24,29 @@ struct hash_rel {
     bool operator<(const hash_rel &o) const noexcept { return h < o.h || (h == o.h && rel < o.rel); }
 };
 
+struct hash128_rel {
+    uint64_t h0;
+    uint64_t h1;
+    uint32_t rel;
+    uint32_t pad;
+    bool operator<(const hash128_rel &o) const noexcept {
+        if (h0 != o.h0) return h0 < o.h0;
+        if (h1 != o.h1) return h1 < o.h1;
+        return rel < o.rel;
+    }
+};
+
+inline bool fd_read_all(int fd, void *buf, size_t bytes) noexcept {
+    uint8_t *p = static_cast<uint8_t *>(buf);
+    while (bytes > 0u) {
+        const ssize_t got = ::read(fd, p, bytes);
+        if (got <= 0) return false;
+        p += size_t(got);
+        bytes -= size_t(got);
+    }
+    return true;
+}
+
 struct lp_entry {
     uint64_t lp;
     uint32_t rel;
@@ -35,6 +59,50 @@ struct ideal_pair {
     uint32_t rel;
     bool operator<(const ideal_pair &o) const noexcept { return id < o.id || (id == o.id && rel < o.rel); }
 };
+
+struct ideal_ht_slot {
+    uint64_t id;
+    uint32_t cid;
+    uint32_t deg;  // 0 == empty sentinel (valid for all 64-bit ideal IDs)
+};
+
+inline uint64_t bloom_h1(uint64_t x) noexcept {
+    x ^= x >> 33u;
+    x *= 0xff51afd7ed558ccdull;
+    x ^= x >> 33u;
+    x *= 0xc4ceb9fe1a85ec53ull;
+    x ^= x >> 33u;
+    return x;
+}
+
+inline uint64_t bloom_h2(uint64_t x) noexcept {
+    x += 0x9e3779b97f4a7c15ull;
+    x = (x ^ (x >> 30u)) * 0xbf58476d1ce4e5b9ull;
+    x = (x ^ (x >> 27u)) * 0x94d049bb133111ebull;
+    return x ^ (x >> 31u);
+}
+
+inline void bloom_add_bit_st(uint64_t *seen1, uint64_t *seen2, uint64_t bit) noexcept {
+    const size_t w = size_t(bit >> 6u);
+    const uint64_t m = 1ull << (bit & 63u);
+    if ((seen2[w] & m) != 0ull) return;
+    if ((seen1[w] & m) != 0ull)
+        seen2[w] |= m;
+    else
+        seen1[w] |= m;
+}
+
+inline void bloom_add_bit_mt(uint64_t *seen1, uint64_t *seen2, uint64_t bit) noexcept {
+    const size_t w = size_t(bit >> 6u);
+    const uint64_t m = 1ull << (bit & 63u);
+    if ((__atomic_load_n(&seen2[w], __ATOMIC_RELAXED) & m) != 0ull) return;
+    const uint64_t prev = __atomic_fetch_or(&seen1[w], m, __ATOMIC_RELAXED);
+    if ((prev & m) != 0ull) __atomic_fetch_or(&seen2[w], m, __ATOMIC_RELAXED);
+}
+
+inline bool bloom_has2(const uint64_t *seen2, uint64_t bit) noexcept {
+    return (seen2[size_t(bit >> 6u)] & (1ull << (bit & 63u))) != 0ull;
+}
 
 struct col_deg_pair {
     uint32_t deg;
@@ -1138,32 +1206,118 @@ status filter_run_mt(const relation_source_view &src, const filter_params &param
 }
 
 // ============================================================================
-// GNFS / Canonical 64-bit Ideal Stream Filter (parallel radix sort + dense QC)
+// GNFS / Canonical 64-bit Ideal Stream Filter
+//   Step 1:  Parallel 64-bit hash + exact dedup
+//   Step 2A: Parallel iterative 2-bit Counting Bloom singleton peeling (<= 64/128 MiB, 0 false negatives)
+//   Step 2B: Exact open-addressing hash table compaction on Bloom-surviving relations only
+//   Step 3:  Exact O(nnz) XOR-trick singleton peeling (removes remaining <1% Bloom FPs)
+//   Step 4-6: Excess clique pruning + Cavallar/Bouvier Markowitz k-way merge + Dense QC + CSR/CSC pack
 // ============================================================================
+
+namespace {
+
+status filter_ideals_xor_peel_and_pack(size_t R, uint32_t total_cols, uint32_t num_fixed_dense,
+                                       const uint64_t *rel_dense, uint8_t *alive, uint32_t *rel_ptr, uint32_t *rel_cols,
+                                       const filter_params &params, frame &persist, frame &scratch,
+                                       filter_result &out) noexcept {
+    if (total_cols == 0u) {
+        out.enough_relations = false;
+        return ok_status();
+    }
+
+    // Step 3: Iterative singleton peeling via O(nnz) XOR-trick
+    uint32_t *col_deg = scratch.take<uint32_t>(total_cols);
+    uint32_t *col_xor = scratch.take<uint32_t>(total_cols);
+    std::memset(col_deg, 0, size_t(total_cols) * sizeof(uint32_t));
+    std::memset(col_xor, 0, size_t(total_cols) * sizeof(uint32_t));
+
+    size_t alive_rels = 0;
+    for (size_t r = 0; r < R; ++r) {
+        if (!alive[r]) continue;
+        ++alive_rels;
+        for (uint32_t k = rel_ptr[r]; k < rel_ptr[r + 1u]; ++k) {
+            const uint32_t c = rel_cols[k];
+            ++col_deg[c];
+            col_xor[c] ^= uint32_t(r);
+        }
+    }
+
+    {
+        frame_scope qsc(scratch);
+        uint32_t *queue = scratch.take<uint32_t>(total_cols);
+        size_t qh = 0, qt = 0;
+        for (uint32_t c = 0; c < total_cols; ++c) {
+            if (col_deg[c] == 1u) queue[qt++] = c;
+        }
+        while (qh < qt) {
+            const uint32_t c = queue[qh++];
+            if (col_deg[c] != 1u) continue;
+            const uint32_t r = col_xor[c];
+            if (!alive[r]) continue;
+            alive[r] = 0u;
+            --alive_rels;
+            for (uint32_t k = rel_ptr[r]; k < rel_ptr[r + 1u]; ++k) {
+                const uint32_t c2 = rel_cols[k];
+                col_xor[c2] ^= r;
+                if (--col_deg[c2] == 1u) queue[qt++] = c2;
+            }
+        }
+    }
+
+    uint32_t alive_cols = 0;
+    for (uint32_t c = 0; c < total_cols; ++c) {
+        if (col_deg[c] >= 2u) ++alive_cols;
+    }
+
+    // Notice: in GNFS unified ideal space, ALL columns are treated uniformly in Pass 5b (lp_col_start = total_cols),
+    // with k = 2 always eliminating degree-2 chains unconditionally and k = 3..max_merge_deg guarded by target_avg_weight!
+    return filter_prune_merge_pack(R, total_cols, total_cols, num_fixed_dense, rel_dense, alive, rel_ptr, rel_cols,
+                                   col_deg, alive_rels, alive_cols, params, persist, scratch, out);
+}
+
+}  // namespace
 
 void filter_ideals_bytes(size_t num_rels, size_t total_entries, size_t est_surv_slots, size_t &persist_bytes,
                          size_t &scratch_bytes) noexcept {
     const size_t R = num_rels ? num_rels : 1u;
     const size_t E = total_entries > R * 8u ? total_entries : R * 8u;
     const size_t S_est = est_surv_slots > 0 ? est_surv_slots : R;
-    const size_t max_cols = (S_est * 2u > R ? S_est * 2u : R) + 4096u;
-    const size_t persist_nnz = S_est * 96u + 65536u;
-    const size_t merge_nnz = S_est * 120u + 65536u;
+    // After 2-bit Counting Bloom singleton peeling, surviving relations <= ~S_est and surviving ideals <= ~2*S_est.
+    const size_t surv_E_cap = S_est * 44u + 65536u;
+    const size_t surv_E = (E < surv_E_cap) ? E : surv_E_cap;
+    const size_t max_cols = S_est * 2u + 8192u;
+    const size_t persist_nnz = S_est * 84u + 65536u;
+    const size_t merge_nnz = S_est * 72u + 65536u;
     const size_t max_hist = S_est * 8u + 4096u;
 
     persist_bytes = S_est * sizeof(uint32_t) * 2u + max_hist * sizeof(merge_op) + S_est * sizeof(uint64_t) +
                     (S_est + 65u) * sizeof(uint32_t) + (S_est + 1u) * sizeof(uint32_t) +
                     2u * persist_nnz * sizeof(uint32_t) + 262144u;
 
-    // Step 2 peak: 2 * E * sizeof(ideal_pair) (array + parallel radix tmp) + R * (hash_rel + rel_ptr + alive)
-    const size_t step2_peak = 2u * E * sizeof(ideal_pair) + R * (sizeof(hash_rel) * 2u + sizeof(uint32_t) * 2u + 2u) +
-                              E * sizeof(uint32_t) + 524288u;
-    const size_t step5_peak = E * sizeof(uint32_t) + R * (sizeof(uint32_t) + 1u) +
+    // Step 1 peak: alive[R] + hash_rel[R] + parallel_radix_sort tmp[R]
+    const size_t step1_peak = R * (sizeof(hash_rel) * 2u + 1u) + 524288u;
+    // Step 2A peak: alive[R] + 2-bit Counting Bloom (<= 64 MiB for R <= 32M, <= 128 MiB for R > 32M)
+    size_t bloom_bits = 65536u;
+    const size_t max_bloom_bits = (R > 32000000u) ? (512ull << 20) : (256ull << 20);
+    while (bloom_bits < R * 16u && bloom_bits < max_bloom_bits) bloom_bits <<= 1u;
+    const size_t step2a_peak = R + (bloom_bits >> 2u) + 524288u;
+    // Step 2B peak: alive[R] + rel_ptr[R+1] + rel_cols[surv_E] + open-addressing hash table
+    size_t ht_cap = 4096u;
+    const size_t ht_want = (surv_E * 2u < S_est * 8u + 8192u) ? (surv_E * 2u + 64u) : (S_est * 8u + 8192u);
+    while (ht_cap < ht_want) ht_cap <<= 1u;
+    const size_t step2b_peak = R * (sizeof(uint32_t) + 1u) + surv_E * sizeof(uint32_t) +
+                               ht_cap * sizeof(ideal_ht_slot) + 524288u;
+    // Step 5 peak: alive + rel_ptr + rel_cols[surv_E] + Markowitz merge arena/nodes/heap/history
+    const size_t step5_peak = surv_E * sizeof(uint32_t) + R * (sizeof(uint32_t) + 1u) +
                               S_est * (sizeof(uint32_t) * 4u + sizeof(uint64_t) + 1u) +
                               merge_nnz * (sizeof(uint32_t) + sizeof(col_node)) + max_hist * sizeof(merge_op) +
                               max_cols * (sizeof(uint32_t) * 5u + 1u + sizeof(uint64_t) * 3u + sizeof(col_deg_pair)) +
                               524288u;
-    scratch_bytes = (step2_peak > step5_peak ? step2_peak : step5_peak) + 524288u;
+    size_t peak = step1_peak;
+    if (step2a_peak > peak) peak = step2a_peak;
+    if (step2b_peak > peak) peak = step2b_peak;
+    if (step5_peak > peak) peak = step5_peak;
+    scratch_bytes = peak + 524288u;
 }
 
 status filter_run_ideals(const ideal_source_view &src, const filter_params &params, const team_view &tv, frame &persist,
@@ -1173,16 +1327,17 @@ status filter_run_ideals(const ideal_source_view &src, const filter_params &para
     const size_t R = src.num_rels;
     const uint32_t num_fixed_dense = src.num_fixed_dense <= 64u ? src.num_fixed_dense : 64u;
     const uint64_t dense_mask = (num_fixed_dense >= 64u) ? ~uint64_t(0) : ((1ull << num_fixed_dense) - 1ull);
+    const unsigned nw = (tv.t != nullptr && tv.width > 1u && R >= 4096u) ? tv.width : 1u;
 
     frame_scope sc(scratch);
 
     uint8_t *alive = scratch.take<uint8_t>(R);
 
     // Step 1: Parallel hash & dedup of identical canonical ideal vectors
+    size_t alive_cnt = 0;
     {
         frame_scope hsc(scratch);
         hash_rel *hlist = scratch.take<hash_rel>(R);
-        const unsigned nw = (tv.t != nullptr && tv.width > 1u && R >= 4096u) ? tv.width : 1u;
         if (nw == 1u) {
             for (size_t r = 0; r < R; ++r) {
                 alive[r] = 1u;
@@ -1248,127 +1403,853 @@ status filter_run_ideals(const ideal_source_view &src, const filter_params &para
             i = j;
         }
         out.unique_rels = unique_rels;
+        alive_cnt = unique_rels;
     }
 
-    // Step 2: Collect all `(ideal_id, rel)` pairs from alive relations, parallel radix-sort by `id`,
-    // immediately kill degree-1 ideals, and compact remaining ideals into `0 .. total_cols - 1`!
-    size_t alive_entries = 0;
-    for (size_t r = 0; r < R; ++r) {
-        if (alive[r]) alive_entries += src.rel_len[r];
-    }
-    if (alive_entries == 0) {
+    if (alive_cnt == 0u) {
         out.enough_relations = false;
         return ok_status();
     }
 
+    // Step 2A: Parallel iterative 2-bit Counting Bloom singleton peeling (<= 64/128 MiB, 0 false negatives).
+    // Kills ~98-99% of degree-1 large-prime cascades before allocating rel_cols or ideal hash table!
+    if (alive_cnt >= 64u) {
+        frame_scope bsc(scratch);
+        size_t bloom_bits = 65536u;
+        const size_t max_bloom_bits = (R > 32000000u) ? (512ull << 20) : (256ull << 20);
+        while (bloom_bits < alive_cnt * 16u && bloom_bits < max_bloom_bits) bloom_bits <<= 1u;
+        while (bloom_bits > 65536u && (bloom_bits >> 2u) + 65536u > scratch.room()) bloom_bits >>= 1u;
+        if ((bloom_bits >> 2u) + 4096u <= scratch.room()) {
+            const size_t bloom_words = bloom_bits >> 6u;
+            const uint64_t bmask = uint64_t(bloom_bits - 1u);
+            uint64_t *seen1 = scratch.take<uint64_t>(bloom_words);
+            uint64_t *seen2 = scratch.take<uint64_t>(bloom_words);
+            size_t *rank_killed = (nw > 1u) ? scratch.take<size_t>(nw) : nullptr;
+
+            for (unsigned round = 0; round < 6u && alive_cnt >= 64u; ++round) {
+                std::memset(seen1, 0, bloom_words * sizeof(uint64_t));
+                std::memset(seen2, 0, bloom_words * sizeof(uint64_t));
+                const uint64_t salt = (uint64_t(round) + 1ull) * 0x9e3779b97f4a7c15ull;
+
+                size_t killed = 0;
+                if (nw == 1u) {
+                    for (size_t r = 0; r < R; ++r) {
+                        if (!alive[r]) continue;
+                        const uint64_t *cols = src.col_ids + src.rel_off[r];
+                        const uint16_t len = src.rel_len[r];
+                        for (uint16_t k = 0; k < len; ++k) {
+                            const uint64_t x = cols[k] ^ salt;
+                            bloom_add_bit_st(seen1, seen2, bloom_h1(x) & bmask);
+                            bloom_add_bit_st(seen1, seen2, bloom_h2(x) & bmask);
+                        }
+                    }
+                    for (size_t r = 0; r < R; ++r) {
+                        if (!alive[r]) continue;
+                        const uint64_t *cols = src.col_ids + src.rel_off[r];
+                        const uint16_t len = src.rel_len[r];
+                        for (uint16_t k = 0; k < len; ++k) {
+                            const uint64_t x = cols[k] ^ salt;
+                            if (!bloom_has2(seen2, bloom_h1(x) & bmask) || !bloom_has2(seen2, bloom_h2(x) & bmask)) {
+                                alive[r] = 0u;
+                                ++killed;
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    struct bctx_t {
+                        const ideal_source_view *src;
+                        uint8_t *alive;
+                        uint64_t *seen1;
+                        uint64_t *seen2;
+                        size_t *rank_killed;
+                        uint64_t bmask;
+                        uint64_t salt;
+                    } bctx{&src, alive, seen1, seen2, rank_killed, bmask, salt};
+
+                    team_run(
+                        tv,
+                        [](void *vp, unsigned rank, unsigned width) {
+                            auto *c = static_cast<bctx_t *>(vp);
+                            const size_t beg = (c->src->num_rels * rank) / width;
+                            const size_t end = (c->src->num_rels * (rank + 1u)) / width;
+                            for (size_t r = beg; r < end; ++r) {
+                                if (!c->alive[r]) continue;
+                                const uint64_t *cols = c->src->col_ids + c->src->rel_off[r];
+                                const uint16_t len = c->src->rel_len[r];
+                                for (uint16_t k = 0; k < len; ++k) {
+                                    const uint64_t x = cols[k] ^ c->salt;
+                                    bloom_add_bit_mt(c->seen1, c->seen2, bloom_h1(x) & c->bmask);
+                                    bloom_add_bit_mt(c->seen1, c->seen2, bloom_h2(x) & c->bmask);
+                                }
+                            }
+                        },
+                        &bctx);
+
+                    team_run(
+                        tv,
+                        [](void *vp, unsigned rank, unsigned width) {
+                            auto *c = static_cast<bctx_t *>(vp);
+                            const size_t beg = (c->src->num_rels * rank) / width;
+                            const size_t end = (c->src->num_rels * (rank + 1u)) / width;
+                            size_t lk = 0;
+                            for (size_t r = beg; r < end; ++r) {
+                                if (!c->alive[r]) continue;
+                                const uint64_t *cols = c->src->col_ids + c->src->rel_off[r];
+                                const uint16_t len = c->src->rel_len[r];
+                                for (uint16_t k = 0; k < len; ++k) {
+                                    const uint64_t x = cols[k] ^ c->salt;
+                                    if (!bloom_has2(c->seen2, bloom_h1(x) & c->bmask) ||
+                                        !bloom_has2(c->seen2, bloom_h2(x) & c->bmask)) {
+                                        c->alive[r] = 0u;
+                                        ++lk;
+                                        break;
+                                    }
+                                }
+                            }
+                            c->rank_killed[rank] = lk;
+                        },
+                        &bctx);
+                    for (unsigned t = 0; t < nw; ++t) killed += rank_killed[t];
+                }
+
+                const size_t prev_alive = alive_cnt;
+                alive_cnt -= killed;
+                if (killed == 0u || (round >= 1u && killed * 100u < prev_alive * 2u)) break;
+            }
+        }
+    }
+
+    // Step 2B: Exact open-addressing hash table compaction on Bloom-surviving relations ONLY!
+    size_t surv_rels = 0;
+    size_t surv_entries = 0;
+    for (size_t r = 0; r < R; ++r) {
+        if (alive[r]) {
+            ++surv_rels;
+            surv_entries += src.rel_len[r];
+        }
+    }
+    if (surv_rels == 0u || surv_entries == 0u) {
+        out.enough_relations = false;
+        return ok_status();
+    }
+
+    const size_t ptr_cols_need = (R + 1u + surv_entries) * sizeof(uint32_t) + 4096u;
+    if (scratch.room() < ptr_cols_need + 65536u) {
+        return status{code::insufficient, subject::memory_bytes, 0, ptr_cols_need + 65536u, scratch.room()};
+    }
+
     uint32_t *rel_ptr = scratch.take<uint32_t>(R + 1u);
-    uint32_t *rel_cols = scratch.take<uint32_t>(alive_entries);
+    uint32_t *rel_cols = scratch.take<uint32_t>(surv_entries);
     uint32_t total_cols = 0;
 
     {
-        frame_scope psc(scratch);
-        ideal_pair *pairs = scratch.take<ideal_pair>(alive_entries);
-        size_t pos = 0;
-        for (size_t r = 0; r < R; ++r) {
-            if (!alive[r]) continue;
-            const uint64_t *cols = src.col_ids + src.rel_off[r];
-            const uint16_t len = src.rel_len[r];
-            for (uint16_t k = 0; k < len; ++k) pairs[pos++] = {cols[k], uint32_t(r)};
+        size_t ht_cap = 4096u;
+        const size_t ht_init = algo::min<size_t>(surv_entries * 2u + 64u, surv_rels * 4u + 4096u);
+        while (ht_cap < ht_init) ht_cap <<= 1u;
+
+        for (;;) {
+            if (ht_cap * sizeof(ideal_ht_slot) + 4096u > scratch.room()) {
+                return status{code::insufficient, subject::memory_bytes, 0, ht_cap * sizeof(ideal_ht_slot) + 4096u,
+                              scratch.room()};
+            }
+            frame_scope htsc(scratch);
+            ideal_ht_slot *ht = scratch.take<ideal_ht_slot>(ht_cap);
+            std::memset(ht, 0, ht_cap * sizeof(ideal_ht_slot));
+            const size_t ht_mask = ht_cap - 1u;
+            const size_t max_load = (ht_cap * 7u) / 10u;
+            size_t n_unique = 0;
+            bool need_grow = false;
+
+            auto ht_insert_one = [&](uint64_t id, size_t slot) noexcept -> bool {
+                for (;;) {
+                    if (ht[slot].deg == 0u) {
+                        if (n_unique >= max_load) return false;
+                        ht[slot].id = id;
+                        ht[slot].cid = kNil;
+                        ht[slot].deg = 1u;
+                        ++n_unique;
+                        return true;
+                    }
+                    if (ht[slot].id == id) {
+                        ++ht[slot].deg;
+                        return true;
+                    }
+                    slot = (slot + 1u) & ht_mask;
+                }
+            };
+
+            // Pass 2B-1: Insert surviving ideals with 16-deep software prefetch ring
+            constexpr size_t kPf = 16u;
+            uint64_t pf_id[kPf];
+            size_t pf_h[kPf];
+            size_t pf_cnt = 0;
+            for (size_t r = 0; r < R && !need_grow; ++r) {
+                if (!alive[r]) continue;
+                const uint64_t *cols = src.col_ids + src.rel_off[r];
+                const uint16_t len = src.rel_len[r];
+                for (uint16_t k = 0; k < len; ++k) {
+                    const uint64_t id = cols[k];
+                    const size_t slot = size_t(bloom_h1(id)) & ht_mask;
+                    __builtin_prefetch(&ht[slot], 1, 1);
+                    if (pf_cnt >= kPf) {
+                        const size_t idx = pf_cnt & (kPf - 1u);
+                        if (!ht_insert_one(pf_id[idx], pf_h[idx])) {
+                            need_grow = true;
+                            break;
+                        }
+                    }
+                    pf_id[pf_cnt & (kPf - 1u)] = id;
+                    pf_h[pf_cnt & (kPf - 1u)] = slot;
+                    ++pf_cnt;
+                }
+            }
+            if (!need_grow) {
+                const size_t drain_beg = (pf_cnt > kPf) ? (pf_cnt - kPf) : 0u;
+                for (size_t q = drain_beg; q < pf_cnt; ++q) {
+                    if (!ht_insert_one(pf_id[q & (kPf - 1u)], pf_h[q & (kPf - 1u)])) {
+                        need_grow = true;
+                        break;
+                    }
+                }
+            }
+            if (need_grow) {
+                ht_cap <<= 1u;
+                continue;
+            }
+
+            // Pass 2B-2: Assign dense column IDs to all ideals with exact deg >= 2 (residual deg-1 FPs keep kNil)
+            total_cols = 0;
+            for (size_t i = 0; i < ht_cap; ++i) {
+                if (ht[i].deg >= 2u) ht[i].cid = total_cols++;
+            }
+
+            // Pass 2B-3a: Kill any relation hitting a residual degree-1 Bloom FP (parallel, read-only ht)
+            auto ht_find_cid = [&](uint64_t id) noexcept -> uint32_t {
+                size_t slot = size_t(bloom_h1(id)) & ht_mask;
+                for (;;) {
+                    if (ht[slot].deg == 0u) return kNil;
+                    if (ht[slot].id == id) return ht[slot].cid;
+                    slot = (slot + 1u) & ht_mask;
+                }
+            };
+
+            if (nw == 1u) {
+                for (size_t r = 0; r < R; ++r) {
+                    if (!alive[r]) continue;
+                    const uint64_t *cols = src.col_ids + src.rel_off[r];
+                    const uint16_t len = src.rel_len[r];
+                    for (uint16_t k = 0; k < len; ++k) {
+                        if (ht_find_cid(cols[k]) == kNil) {
+                            alive[r] = 0u;
+                            break;
+                        }
+                    }
+                }
+            } else {
+                struct lctx_t {
+                    const ideal_source_view *src;
+                    uint8_t *alive;
+                    const ideal_ht_slot *ht;
+                    size_t ht_mask;
+                } lctx{&src, alive, ht, ht_mask};
+                team_run(
+                    tv,
+                    [](void *vp, unsigned rank, unsigned width) {
+                        auto *c = static_cast<lctx_t *>(vp);
+                        const size_t beg = (c->src->num_rels * rank) / width;
+                        const size_t end = (c->src->num_rels * (rank + 1u)) / width;
+                        for (size_t r = beg; r < end; ++r) {
+                            if (!c->alive[r]) continue;
+                            const uint64_t *cols = c->src->col_ids + c->src->rel_off[r];
+                            const uint16_t len = c->src->rel_len[r];
+                            for (uint16_t k = 0; k < len; ++k) {
+                                size_t slot = size_t(bloom_h1(cols[k])) & c->ht_mask;
+                                uint32_t cid = kNil;
+                                for (;;) {
+                                    if (c->ht[slot].deg == 0u) break;
+                                    if (c->ht[slot].id == cols[k]) {
+                                        cid = c->ht[slot].cid;
+                                        break;
+                                    }
+                                    slot = (slot + 1u) & c->ht_mask;
+                                }
+                                if (cid == kNil) {
+                                    c->alive[r] = 0u;
+                                    break;
+                                }
+                            }
+                        }
+                    },
+                    &lctx);
+            }
+
+            // Build rel_ptr prefix sums for still-alive relations
+            size_t cur_off = 0;
+            for (size_t r = 0; r < R; ++r) {
+                rel_ptr[r] = uint32_t(cur_off);
+                if (alive[r]) cur_off += src.rel_len[r];
+            }
+            rel_ptr[R] = uint32_t(cur_off);
+
+            // Pass 2B-3b: Parallel lookup + per-relation sort into rel_cols (ascending cid required by merge_xor)
+            if (nw == 1u) {
+                for (size_t r = 0; r < R; ++r) {
+                    if (!alive[r]) continue;
+                    const uint64_t *cols = src.col_ids + src.rel_off[r];
+                    const uint16_t len = src.rel_len[r];
+                    uint32_t *dst = rel_cols + rel_ptr[r];
+                    for (uint16_t k = 0; k < len; ++k) dst[k] = ht_find_cid(cols[k]);
+                    if (len > 1u) algo::sort(dst, dst + len);
+                }
+            } else {
+                struct sctx_t {
+                    const ideal_source_view *src;
+                    const uint8_t *alive;
+                    const uint32_t *rel_ptr;
+                    uint32_t *rel_cols;
+                    const ideal_ht_slot *ht;
+                    size_t ht_mask;
+                } sctx{&src, alive, rel_ptr, rel_cols, ht, ht_mask};
+                team_run(
+                    tv,
+                    [](void *vp, unsigned rank, unsigned width) {
+                        auto *c = static_cast<sctx_t *>(vp);
+                        const size_t beg = (c->src->num_rels * rank) / width;
+                        const size_t end = (c->src->num_rels * (rank + 1u)) / width;
+                        for (size_t r = beg; r < end; ++r) {
+                            if (!c->alive[r]) continue;
+                            const uint64_t *cols = c->src->col_ids + c->src->rel_off[r];
+                            const uint16_t len = c->src->rel_len[r];
+                            uint32_t *dst = c->rel_cols + c->rel_ptr[r];
+                            for (uint16_t k = 0; k < len; ++k) {
+                                size_t slot = size_t(bloom_h1(cols[k])) & c->ht_mask;
+                                for (;;) {
+                                    if (c->ht[slot].id == cols[k]) {
+                                        dst[k] = c->ht[slot].cid;
+                                        break;
+                                    }
+                                    slot = (slot + 1u) & c->ht_mask;
+                                }
+                            }
+                            if (len > 1u) algo::sort(dst, dst + len);
+                        }
+                    },
+                    &sctx);
+            }
+            break;
+        }
+    }
+
+    return filter_ideals_xor_peel_and_pack(R, total_cols, num_fixed_dense, src.rel_dense, alive, rel_ptr, rel_cols,
+                                           params, persist, scratch, out);
+}
+
+void filter_ideals_stream_bytes(size_t num_rels, size_t total_entries, size_t est_surv_slots, size_t &persist_bytes,
+                                size_t &scratch_bytes) noexcept {
+    const size_t R = num_rels ? num_rels : 1u;
+    const size_t E = total_entries > R * 8u ? total_entries : R * 8u;
+    const size_t S_est = est_surv_slots > 0 ? est_surv_slots : R;
+    const size_t surv_E_cap = S_est * 44u + 65536u;
+    const size_t surv_E = (E < surv_E_cap) ? E : surv_E_cap;
+    const size_t max_cols = S_est * 2u + 8192u;
+    const size_t persist_nnz = S_est * 84u + 65536u;
+    const size_t merge_nnz = S_est * 72u + 65536u;
+    const size_t max_hist = S_est * 8u + 4096u;
+
+    persist_bytes = S_est * sizeof(uint32_t) * 2u + max_hist * sizeof(merge_op) + S_est * sizeof(uint64_t) +
+                    (S_est + 65u) * sizeof(uint32_t) + (S_est + 1u) * sizeof(uint32_t) +
+                    2u * persist_nnz * sizeof(uint32_t) + 262144u;
+
+    // Persistent across Steps 1-5: alive[R] + rel_len[R] + rel_dense[R] = 11 * R
+    const size_t base_live = R * (1u + sizeof(uint16_t) + sizeof(uint64_t)) + 4096u;
+    // Step 1 peak: base_live + 2 * R * sizeof(hash128_rel) + 512 KiB meta read buf
+    const size_t step1_peak = base_live + R * sizeof(hash128_rel) * 2u + (1u << 20);
+    // Step 2A peak: base_live + 2 * bloom (double-buffered for fused Check+Insert) + 16 MiB io_cols
+    size_t bloom_bits = 65536u;
+    const size_t max_bloom_bits = (R > 32000000u) ? (512ull << 20) : (256ull << 20);
+    while (bloom_bits < R * 16u && bloom_bits < max_bloom_bits) bloom_bits <<= 1u;
+    const size_t io_bytes = (E > 65536u ? (16u << 20) : (512u << 10)) + (512u << 10);
+    const size_t step2a_peak = base_live + (bloom_bits >> 1u) + io_bytes + 524288u;
+    // Step 2B peak: base_live + rel_ptr[R+1] + rel_cols[surv_E] + open-addressing hash table + io_cols
+    size_t ht_cap = 4096u;
+    const size_t ht_want = (surv_E * 2u < S_est * 8u + 8192u) ? (surv_E * 2u + 64u) : (S_est * 8u + 8192u);
+    while (ht_cap < ht_want) ht_cap <<= 1u;
+    const size_t step2b_peak = base_live + (R + 1u) * sizeof(uint32_t) + surv_E * sizeof(uint32_t) +
+                               ht_cap * sizeof(ideal_ht_slot) + io_bytes + 524288u;
+    // Step 5 peak: base_live + rel_ptr + rel_cols[surv_E] + Markowitz merge arena/nodes/heap/history
+    const size_t step5_peak = base_live + (R + 1u) * sizeof(uint32_t) + surv_E * sizeof(uint32_t) +
+                              S_est * (sizeof(uint32_t) * 4u + sizeof(uint64_t) + 1u) +
+                              merge_nnz * (sizeof(uint32_t) + sizeof(col_node)) + max_hist * sizeof(merge_op) +
+                              max_cols * (sizeof(uint32_t) * 5u + 1u + sizeof(uint64_t) * 3u + sizeof(col_deg_pair)) +
+                              524288u;
+    size_t peak = step1_peak;
+    if (step2a_peak > peak) peak = step2a_peak;
+    if (step2b_peak > peak) peak = step2b_peak;
+    if (step5_peak > peak) peak = step5_peak;
+    scratch_bytes = peak + 524288u;
+}
+
+status filter_run_ideals_stream(const ideal_stream_source &src, const filter_params &params, const team_view &tv,
+                                frame &persist, frame &scratch, filter_result &out) noexcept {
+    out = {};
+    if (src.num_rels == 0u) return ok_status();
+    if (src.fd_meta < 0 || src.fd_cols < 0) return status{code::io, subject::none, 0, 0, 0};
+
+    const size_t R = src.num_rels;
+    const uint32_t num_fixed_dense = src.num_fixed_dense <= 64u ? src.num_fixed_dense : 64u;
+    const uint64_t dense_mask = (num_fixed_dense >= 64u) ? ~uint64_t(0) : ((1ull << num_fixed_dense) - 1ull);
+    const unsigned nw = (tv.t != nullptr && tv.width > 1u && R >= 4096u) ? tv.width : 1u;
+
+    frame_scope sc(scratch);
+
+    const size_t base_need = R * (1u + sizeof(uint16_t) + (num_fixed_dense ? sizeof(uint64_t) : 0u)) + 4096u;
+    if (scratch.room() < base_need + 65536u)
+        return status{code::insufficient, subject::memory_bytes, 0, base_need + 65536u, scratch.room()};
+
+    uint8_t *alive = scratch.take<uint8_t>(R);
+    uint16_t *rel_len = scratch.take<uint16_t>(R);
+    uint64_t *rel_dense = num_fixed_dense ? scratch.take<uint64_t>(R) : nullptr;
+
+    // Step 1: Sequentially read `fd_meta` and deduplicate via exact 128-bit content hash (zero random disk I/O!)
+    size_t alive_cnt = 0;
+    {
+        frame_scope hsc(scratch);
+        constexpr size_t kMetaChunk = 16384u;
+        const size_t h_need = R * sizeof(hash128_rel) + kMetaChunk * sizeof(ideal_stream_meta) + 4096u;
+        if (scratch.room() < h_need)
+            return status{code::insufficient, subject::memory_bytes, 0, h_need, scratch.room()};
+
+        hash128_rel *hlist = scratch.take<hash128_rel>(R);
+        ideal_stream_meta *mbuf = scratch.take<ideal_stream_meta>(kMetaChunk);
+
+        if (::lseek(src.fd_meta, 0, SEEK_SET) != 0) return status{code::io, subject::none, 0, 0, 0};
+        for (size_t r = 0; r < R;) {
+            const size_t take = (R - r < kMetaChunk) ? (R - r) : kMetaChunk;
+            if (!fd_read_all(src.fd_meta, mbuf, take * sizeof(ideal_stream_meta)))
+                return status{code::io, subject::none, 0, 0, 0};
+            for (size_t i = 0; i < take; ++i) {
+                const size_t idx = r + i;
+                alive[idx] = 1u;
+                rel_len[idx] = mbuf[i].col_cnt;
+                if (rel_dense) rel_dense[idx] = mbuf[i].dense & dense_mask;
+                hlist[idx] = {mbuf[i].h0, mbuf[i].h1, uint32_t(idx), 0u};
+            }
+            r += take;
         }
 
-        // Parallel radix sort by 64-bit ideal_id (hash-mix? No, direct key gives deterministic order!)
-        parallel_radix_sort(pairs, pos, [](const ideal_pair &x) noexcept { return x.id; }, tv, scratch);
+        parallel_radix_sort(hlist, R, [](const hash128_rel &x) noexcept { return x.h0; }, tv, scratch);
 
-        // Pass 2a: Count surviving relations' lengths & kill degree-1 ideals immediately!
-        uint32_t *rel_cnt = scratch.take<uint32_t>(R);
-        std::memset(rel_cnt, 0, R * sizeof(uint32_t));
-        for (size_t i = 0; i < pos;) {
+        uint32_t unique_rels = 0;
+        for (size_t i = 0; i < R;) {
             size_t j = i + 1u;
-            while (j < pos && pairs[j].id == pairs[i].id) ++j;
-            if (j - i == 1u) {
-                alive[pairs[i].rel] = 0u;
-                pairs[i].id = UINT64_MAX;
-            } else {
-                const uint32_t cid = total_cols++;
-                for (size_t k = i; k < j; ++k) {
-                    pairs[k].id = cid;
-                    ++rel_cnt[pairs[k].rel];
+            while (j < R && hlist[j].h0 == hlist[i].h0 && hlist[j].h1 == hlist[i].h1) ++j;
+            for (size_t a = i; a < j; ++a) {
+                const uint32_t ra = hlist[a].rel;
+                if (!alive[ra]) continue;
+                ++unique_rels;
+                const uint16_t la = rel_len[ra];
+                const uint64_t qa = rel_dense ? rel_dense[ra] : 0ull;
+                for (size_t b = a + 1u; b < j; ++b) {
+                    const uint32_t rb = hlist[b].rel;
+                    if (!alive[rb]) continue;
+                    if (la == rel_len[rb] && qa == (rel_dense ? rel_dense[rb] : 0ull)) alive[rb] = 0u;
                 }
             }
             i = j;
         }
-
-        // Build rel_ptr prefix sums for still-alive relations
-        size_t cur_off = 0;
-        for (size_t r = 0; r < R; ++r) {
-            rel_ptr[r] = uint32_t(cur_off);
-            if (alive[r]) cur_off += rel_cnt[r];
-            rel_cnt[r] = rel_ptr[r];  // reuse as write cursor
-        }
-        rel_ptr[R] = uint32_t(cur_off);
-
-        // Scatter compact column IDs directly in ascending column order (since pairs[] is ALREADY sorted by cid!)
-        for (size_t k = 0; k < pos; ++k) {
-            if (pairs[k].id == UINT64_MAX) continue;
-            const uint32_t r = pairs[k].rel;
-            if (!alive[r]) continue;
-            rel_cols[rel_cnt[r]++] = uint32_t(pairs[k].id);
-        }
+        out.unique_rels = unique_rels;
+        alive_cnt = unique_rels;
     }
 
-    if (total_cols == 0) {
+    if (alive_cnt == 0u) {
         out.enough_relations = false;
         return ok_status();
     }
 
-    // Step 3: Iterative singleton peeling via O(nnz) XOR-trick
-    uint32_t *col_deg = scratch.take<uint32_t>(total_cols);
-    uint32_t *col_xor = scratch.take<uint32_t>(total_cols);
-    std::memset(col_deg, 0, size_t(total_cols) * sizeof(uint32_t));
-    std::memset(col_xor, 0, size_t(total_cols) * sizeof(uint32_t));
+    const size_t kChunkWords =
+        algo::min<size_t>(2097152u, algo::max<size_t>(65536u, src.total_entries + 1024u));  // <= 16 MiB
+    const size_t kMaxChunkRels = algo::min<size_t>(65536u, R + 1u);
 
-    size_t alive_rels = 0;
-    for (size_t r = 0; r < R; ++r) {
-        if (!alive[r]) continue;
-        ++alive_rels;
-        for (uint32_t k = rel_ptr[r]; k < rel_ptr[r + 1u]; ++k) {
-            const uint32_t c = rel_cols[k];
-            ++col_deg[c];
-            col_xor[c] ^= uint32_t(r);
+    auto stream_scan_cols = [&](uint64_t *io_cols, uint32_t *chunk_off, auto &&fn) noexcept -> status {
+        if (::lseek(src.fd_cols, 0, SEEK_SET) != 0) return status{code::io, subject::none, 0, 0, 0};
+        for (size_t r_beg = 0; r_beg < R;) {
+            size_t r_end = r_beg;
+            size_t n_words = 0;
+            bool any_alive = false;
+            while (r_end < R && (r_end - r_beg) < kMaxChunkRels) {
+                const size_t len = rel_len[r_end];
+                if (len > kChunkWords) return status{code::integrity, subject::none, 0, len, kChunkWords};
+                if (n_words + len > kChunkWords) break;
+                chunk_off[r_end - r_beg] = uint32_t(n_words);
+                n_words += len;
+                if (alive[r_end]) any_alive = true;
+                ++r_end;
+            }
+            if (n_words > 0u) {
+                if (!any_alive) {
+                    if (::lseek(src.fd_cols, off_t(n_words * sizeof(uint64_t)), SEEK_CUR) < 0)
+                        return status{code::io, subject::none, 0, 0, 0};
+                } else {
+                    if (!fd_read_all(src.fd_cols, io_cols, n_words * sizeof(uint64_t)))
+                        return status{code::io, subject::none, 0, 0, 0};
+                }
+            }
+            fn(r_beg, r_end, io_cols, chunk_off, any_alive);
+            r_beg = r_end;
         }
-    }
+        return ok_status();
+    };
 
-    {
-        frame_scope qsc(scratch);
-        uint32_t *queue = scratch.take<uint32_t>(total_cols);
-        size_t qh = 0, qt = 0;
-        for (uint32_t c = 0; c < total_cols; ++c) {
-            if (col_deg[c] == 1u) queue[qt++] = c;
-        }
-        while (qh < qt) {
-            const uint32_t c = queue[qh++];
-            if (col_deg[c] != 1u) continue;
-            const uint32_t r = col_xor[c];
-            if (!alive[r]) continue;
-            alive[r] = 0u;
-            --alive_rels;
-            for (uint32_t k = rel_ptr[r]; k < rel_ptr[r + 1u]; ++k) {
-                const uint32_t c2 = rel_cols[k];
-                col_xor[c2] ^= r;
-                if (--col_deg[c2] == 1u) queue[qt++] = c2;
+    // Step 2A: Fused double-buffered multi-round 2-bit Counting Bloom singleton peeling over `fd_cols`.
+    // Round k Check + Round k+1 Insert execute in a single sequential scan (halving disk reads!).
+    if (alive_cnt >= 64u) {
+        frame_scope bsc(scratch);
+        const size_t io_need = kChunkWords * sizeof(uint64_t) + kMaxChunkRels * sizeof(uint32_t) + 65536u;
+        size_t bloom_bits = 65536u;
+        const size_t max_bloom_bits = (R > 32000000u) ? (512ull << 20) : (256ull << 20);
+        while (bloom_bits < alive_cnt * 16u && bloom_bits < max_bloom_bits) bloom_bits <<= 1u;
+        // Need TWO Bloom pairs = bloom_bits / 2 bytes total
+        while (bloom_bits > 65536u && (bloom_bits >> 1u) + io_need > scratch.room()) bloom_bits >>= 1u;
+
+        if ((bloom_bits >> 1u) + io_need <= scratch.room()) {
+            const size_t bloom_words = bloom_bits >> 6u;
+            const uint64_t bmask = uint64_t(bloom_bits - 1u);
+            uint64_t *cur1 = scratch.take<uint64_t>(bloom_words);
+            uint64_t *cur2 = scratch.take<uint64_t>(bloom_words);
+            uint64_t *nxt1 = scratch.take<uint64_t>(bloom_words);
+            uint64_t *nxt2 = scratch.take<uint64_t>(bloom_words);
+            uint64_t *io_cols = scratch.take<uint64_t>(kChunkWords);
+            uint32_t *chunk_off = scratch.take<uint32_t>(kMaxChunkRels);
+            size_t *rank_killed = (nw > 1u) ? scratch.take<size_t>(nw) : nullptr;
+
+            // Scan 0: Insert Round 0 into (cur1, cur2)
+            std::memset(cur1, 0, bloom_words * sizeof(uint64_t));
+            std::memset(cur2, 0, bloom_words * sizeof(uint64_t));
+            uint64_t salt_cur = 0x9e3779b97f4a7c15ull;
+
+            status st = stream_scan_cols(
+                io_cols, chunk_off,
+                [&](size_t r_beg, size_t r_end, const uint64_t *cols_buf, const uint32_t *offs, bool any_alive) noexcept {
+                    if (!any_alive) return;
+                    const size_t cnt = r_end - r_beg;
+                    if (nw == 1u || cnt < 512u) {
+                        for (size_t i = 0; i < cnt; ++i) {
+                            const size_t r = r_beg + i;
+                            if (!alive[r]) continue;
+                            const uint64_t *cols = cols_buf + offs[i];
+                            const uint16_t len = rel_len[r];
+                            for (uint16_t k = 0; k < len; ++k) {
+                                const uint64_t x = cols[k] ^ salt_cur;
+                                bloom_add_bit_st(cur1, cur2, bloom_h1(x) & bmask);
+                                bloom_add_bit_st(cur1, cur2, bloom_h2(x) & bmask);
+                            }
+                        }
+                    } else {
+                        struct ictx_t {
+                            size_t r_beg, cnt;
+                            const uint8_t *alive;
+                            const uint16_t *rel_len;
+                            const uint64_t *cols_buf;
+                            const uint32_t *offs;
+                            uint64_t *seen1, *seen2;
+                            uint64_t bmask, salt;
+                        } ictx{r_beg, cnt, alive, rel_len, cols_buf, offs, cur1, cur2, bmask, salt_cur};
+                        team_run(
+                            tv,
+                            [](void *vp, unsigned rank, unsigned width) {
+                                auto *c = static_cast<ictx_t *>(vp);
+                                const size_t i0 = (c->cnt * rank) / width;
+                                const size_t i1 = (c->cnt * (rank + 1u)) / width;
+                                for (size_t i = i0; i < i1; ++i) {
+                                    const size_t r = c->r_beg + i;
+                                    if (!c->alive[r]) continue;
+                                    const uint64_t *cols = c->cols_buf + c->offs[i];
+                                    const uint16_t len = c->rel_len[r];
+                                    for (uint16_t k = 0; k < len; ++k) {
+                                        const uint64_t x = cols[k] ^ c->salt;
+                                        bloom_add_bit_mt(c->seen1, c->seen2, bloom_h1(x) & c->bmask);
+                                        bloom_add_bit_mt(c->seen1, c->seen2, bloom_h2(x) & c->bmask);
+                                    }
+                                }
+                            },
+                            &ictx);
+                    }
+                });
+            if (!st.ok()) return st;
+
+            // Fused Check(cur) + Insert(nxt) rounds (max 5 rounds = at most 6 sequential scans!)
+            constexpr unsigned kMaxRounds = 5u;
+            for (unsigned round = 0; round < kMaxRounds && alive_cnt >= 64u; ++round) {
+                const bool build_next = (round + 1u < kMaxRounds);
+                const uint64_t salt_nxt = (uint64_t(round) + 2ull) * 0x9e3779b97f4a7c15ull;
+                if (build_next) {
+                    std::memset(nxt1, 0, bloom_words * sizeof(uint64_t));
+                    std::memset(nxt2, 0, bloom_words * sizeof(uint64_t));
+                }
+
+                size_t killed = 0;
+                st = stream_scan_cols(
+                    io_cols, chunk_off,
+                    [&](size_t r_beg, size_t r_end, const uint64_t *cols_buf, const uint32_t *offs,
+                        bool any_alive) noexcept {
+                        if (!any_alive) return;
+                        const size_t cnt = r_end - r_beg;
+                        if (nw == 1u || cnt < 512u) {
+                            for (size_t i = 0; i < cnt; ++i) {
+                                const size_t r = r_beg + i;
+                                if (!alive[r]) continue;
+                                const uint64_t *cols = cols_buf + offs[i];
+                                const uint16_t len = rel_len[r];
+                                bool dead = false;
+                                for (uint16_t k = 0; k < len; ++k) {
+                                    const uint64_t x = cols[k] ^ salt_cur;
+                                    if (!bloom_has2(cur2, bloom_h1(x) & bmask) ||
+                                        !bloom_has2(cur2, bloom_h2(x) & bmask)) {
+                                        dead = true;
+                                        break;
+                                    }
+                                }
+                                if (dead) {
+                                    alive[r] = 0u;
+                                    ++killed;
+                                } else if (build_next) {
+                                    for (uint16_t k = 0; k < len; ++k) {
+                                        const uint64_t x = cols[k] ^ salt_nxt;
+                                        bloom_add_bit_st(nxt1, nxt2, bloom_h1(x) & bmask);
+                                        bloom_add_bit_st(nxt1, nxt2, bloom_h2(x) & bmask);
+                                    }
+                                }
+                            }
+                        } else {
+                            struct fctx_t {
+                                size_t r_beg, cnt;
+                                uint8_t *alive;
+                                const uint16_t *rel_len;
+                                const uint64_t *cols_buf;
+                                const uint32_t *offs;
+                                const uint64_t *cur2;
+                                uint64_t *nxt1, *nxt2;
+                                size_t *rank_killed;
+                                uint64_t bmask, salt_cur, salt_nxt;
+                                bool build_next;
+                            } fctx{r_beg, cnt, alive, rel_len, cols_buf, offs, cur2, nxt1, nxt2, rank_killed,
+                                   bmask, salt_cur, salt_nxt, build_next};
+                            team_run(
+                                tv,
+                                [](void *vp, unsigned rank, unsigned width) {
+                                    auto *c = static_cast<fctx_t *>(vp);
+                                    const size_t i0 = (c->cnt * rank) / width;
+                                    const size_t i1 = (c->cnt * (rank + 1u)) / width;
+                                    size_t lk = 0;
+                                    for (size_t i = i0; i < i1; ++i) {
+                                        const size_t r = c->r_beg + i;
+                                        if (!c->alive[r]) continue;
+                                        const uint64_t *cols = c->cols_buf + c->offs[i];
+                                        const uint16_t len = c->rel_len[r];
+                                        bool dead = false;
+                                        for (uint16_t k = 0; k < len; ++k) {
+                                            const uint64_t x = cols[k] ^ c->salt_cur;
+                                            if (!bloom_has2(c->cur2, bloom_h1(x) & c->bmask) ||
+                                                !bloom_has2(c->cur2, bloom_h2(x) & c->bmask)) {
+                                                dead = true;
+                                                break;
+                                            }
+                                        }
+                                        if (dead) {
+                                            c->alive[r] = 0u;
+                                            ++lk;
+                                        } else if (c->build_next) {
+                                            for (uint16_t k = 0; k < len; ++k) {
+                                                const uint64_t x = cols[k] ^ c->salt_nxt;
+                                                bloom_add_bit_mt(c->nxt1, c->nxt2, bloom_h1(x) & c->bmask);
+                                                bloom_add_bit_mt(c->nxt1, c->nxt2, bloom_h2(x) & c->bmask);
+                                            }
+                                        }
+                                    }
+                                    c->rank_killed[rank] = lk;
+                                },
+                                &fctx);
+                            for (unsigned t = 0; t < nw; ++t) killed += rank_killed[t];
+                        }
+                    });
+                if (!st.ok()) return st;
+
+                const size_t prev_alive = alive_cnt;
+                alive_cnt -= killed;
+                if (killed == 0u || (round >= 1u && killed * 100u < prev_alive * 2u)) break;
+                algo::swap(cur1, nxt1);
+                algo::swap(cur2, nxt2);
+                salt_cur = salt_nxt;
             }
         }
     }
 
-    uint32_t alive_cols = 0;
-    for (uint32_t c = 0; c < total_cols; ++c) {
-        if (col_deg[c] >= 2u) ++alive_cols;
+    // Step 2B: Exact open-addressing hash table compaction via 2 sequential streaming scans of `fd_cols`.
+    size_t surv_rels = 0;
+    size_t surv_entries = 0;
+    for (size_t r = 0; r < R; ++r) {
+        if (alive[r]) {
+            ++surv_rels;
+            surv_entries += rel_len[r];
+        }
+    }
+    if (surv_rels == 0u || surv_entries == 0u) {
+        out.enough_relations = false;
+        return ok_status();
     }
 
-    // Notice: in GNFS unified ideal space, ALL columns are treated uniformly in Pass 5b (lp_col_start = total_cols),
-    // with k = 2 always eliminating degree-2 chains unconditionally and k = 3..max_merge_deg guarded by target_avg_weight!
-    return filter_prune_merge_pack(R, total_cols, total_cols, num_fixed_dense, src.rel_dense, alive, rel_ptr, rel_cols,
-                                   col_deg, alive_rels, alive_cols, params, persist, scratch, out);
+    const size_t ptr_cols_need = (R + 1u + surv_entries) * sizeof(uint32_t) + 4096u;
+    if (scratch.room() < ptr_cols_need + 65536u) {
+        return status{code::insufficient, subject::memory_bytes, 0, ptr_cols_need + 65536u, scratch.room()};
+    }
+
+    uint32_t *rel_ptr = scratch.take<uint32_t>(R + 1u);
+    uint32_t *rel_cols = scratch.take<uint32_t>(surv_entries);
+    uint32_t total_cols = 0;
+
+    {
+        size_t ht_cap = 4096u;
+        const size_t ht_init = algo::min<size_t>(surv_entries * 2u + 64u, surv_rels * 4u + 4096u);
+        while (ht_cap < ht_init) ht_cap <<= 1u;
+
+        for (;;) {
+            const size_t ht_need = ht_cap * sizeof(ideal_ht_slot) + kChunkWords * sizeof(uint64_t) +
+                                   kMaxChunkRels * sizeof(uint32_t) + 8192u;
+            if (ht_need > scratch.room()) {
+                return status{code::insufficient, subject::memory_bytes, 0, ht_need, scratch.room()};
+            }
+            frame_scope htsc(scratch);
+            ideal_ht_slot *ht = scratch.take<ideal_ht_slot>(ht_cap);
+            uint64_t *io_cols = scratch.take<uint64_t>(kChunkWords);
+            uint32_t *chunk_off = scratch.take<uint32_t>(kMaxChunkRels);
+            std::memset(ht, 0, ht_cap * sizeof(ideal_ht_slot));
+            const size_t ht_mask = ht_cap - 1u;
+            const size_t max_load = (ht_cap * 7u) / 10u;
+            size_t n_unique = 0;
+            bool need_grow = false;
+
+            auto ht_insert_one = [&](uint64_t id, size_t slot) noexcept -> bool {
+                for (;;) {
+                    if (ht[slot].deg == 0u) {
+                        if (n_unique >= max_load) return false;
+                        ht[slot].id = id;
+                        ht[slot].cid = kNil;
+                        ht[slot].deg = 1u;
+                        ++n_unique;
+                        return true;
+                    }
+                    if (ht[slot].id == id) {
+                        ++ht[slot].deg;
+                        return true;
+                    }
+                    slot = (slot + 1u) & ht_mask;
+                }
+            };
+
+            // Pass 2B-1: Stream surviving ideals into `ht[]` with 16-deep prefetch ring
+            constexpr size_t kPf = 16u;
+            uint64_t pf_id[kPf];
+            size_t pf_h[kPf];
+            size_t pf_cnt = 0;
+
+            status st = stream_scan_cols(
+                io_cols, chunk_off,
+                [&](size_t r_beg, size_t r_end, const uint64_t *cols_buf, const uint32_t *offs,
+                    bool any_alive) noexcept {
+                    if (!any_alive || need_grow) return;
+                    for (size_t r = r_beg; r < r_end && !need_grow; ++r) {
+                        if (!alive[r]) continue;
+                        const uint64_t *cols = cols_buf + offs[r - r_beg];
+                        const uint16_t len = rel_len[r];
+                        for (uint16_t k = 0; k < len; ++k) {
+                            const uint64_t id = cols[k];
+                            const size_t slot = size_t(bloom_h1(id)) & ht_mask;
+                            __builtin_prefetch(&ht[slot], 1, 1);
+                            if (pf_cnt >= kPf) {
+                                const size_t idx = pf_cnt & (kPf - 1u);
+                                if (!ht_insert_one(pf_id[idx], pf_h[idx])) {
+                                    need_grow = true;
+                                    break;
+                                }
+                            }
+                            pf_id[pf_cnt & (kPf - 1u)] = id;
+                            pf_h[pf_cnt & (kPf - 1u)] = slot;
+                            ++pf_cnt;
+                        }
+                    }
+                });
+            if (!st.ok()) return st;
+
+            if (!need_grow) {
+                const size_t drain_beg = (pf_cnt > kPf) ? (pf_cnt - kPf) : 0u;
+                for (size_t q = drain_beg; q < pf_cnt; ++q) {
+                    if (!ht_insert_one(pf_id[q & (kPf - 1u)], pf_h[q & (kPf - 1u)])) {
+                        need_grow = true;
+                        break;
+                    }
+                }
+            }
+            if (need_grow) {
+                ht_cap <<= 1u;
+                continue;
+            }
+
+            total_cols = 0;
+            for (size_t i = 0; i < ht_cap; ++i) {
+                if (ht[i].deg >= 2u) ht[i].cid = total_cols++;
+            }
+
+            auto ht_find_cid = [&](uint64_t id) noexcept -> uint32_t {
+                size_t slot = size_t(bloom_h1(id)) & ht_mask;
+                for (;;) {
+                    if (ht[slot].deg == 0u) return kNil;
+                    if (ht[slot].id == id) return ht[slot].cid;
+                    slot = (slot + 1u) & ht_mask;
+                }
+            };
+
+            // Pass 2B-2: Single sequential scatter pass into `rel_ptr` / `rel_cols` (killing residual deg-1 FPs)
+            size_t write_pos = 0;
+            st = stream_scan_cols(
+                io_cols, chunk_off,
+                [&](size_t r_beg, size_t r_end, const uint64_t *cols_buf, const uint32_t *offs,
+                    bool any_alive) noexcept {
+                    if (!any_alive) {
+                        for (size_t r = r_beg; r < r_end; ++r) rel_ptr[r] = uint32_t(write_pos);
+                        return;
+                    }
+                    for (size_t r = r_beg; r < r_end; ++r) {
+                        rel_ptr[r] = uint32_t(write_pos);
+                        if (!alive[r]) continue;
+                        const uint64_t *cols = cols_buf + offs[r - r_beg];
+                        const uint16_t len = rel_len[r];
+                        uint32_t *dst = rel_cols + write_pos;
+                        bool ok = true;
+                        for (uint16_t k = 0; k < len; ++k) {
+                            const uint32_t cid = ht_find_cid(cols[k]);
+                            if (cid == kNil) {
+                                ok = false;
+                                break;
+                            }
+                            dst[k] = cid;
+                        }
+                        if (!ok) {
+                            alive[r] = 0u;
+                        } else {
+                            if (len > 1u) algo::sort(dst, dst + len);
+                            write_pos += len;
+                        }
+                    }
+                });
+            if (!st.ok()) return st;
+            rel_ptr[R] = uint32_t(write_pos);
+            break;
+        }
+    }
+
+    return filter_ideals_xor_peel_and_pack(R, total_cols, num_fixed_dense, rel_dense, alive, rel_ptr, rel_cols,
+                                           params, persist, scratch, out);
 }
 
 void filter_expand_deps(const filter_result &filt, const uint64_t *col_deps, size_t num_orig_rels,

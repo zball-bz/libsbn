@@ -66,6 +66,25 @@ struct ideal_source_view {
     uint32_t num_fixed_dense = 0;          // low bits used in rel_dense[] (0..64)
 };
 
+// Fixed-size 32 B per-relation streaming metadata record for disk-spooled filtering (`filter_run_ideals_stream`).
+struct ideal_stream_meta {
+    uint64_t h0;      // 128-bit content hash low (over sorted ideal IDs + masked dense bits + col_cnt)
+    uint64_t h1;      // 128-bit content hash high
+    uint64_t dense;   // fixed dense row bitmask (low num_fixed_dense bits)
+    uint16_t col_cnt; // count of odd-parity 64-bit ideal IDs in fd_cols for this relation
+    uint16_t pad;
+    uint32_t flags;
+};
+
+// Disk-spooled canonical 64-bit ideal stream descriptor (POSIX FDs, zero heap).
+struct ideal_stream_source {
+    int fd_meta = -1;             // packed `ideal_stream_meta[num_rels]` in exact relation order
+    int fd_cols = -1;             // flat packed `uint64_t` ideal IDs in exact relation order
+    size_t num_rels = 0;
+    size_t total_entries = 0;
+    uint32_t num_fixed_dense = 0; // low bits used in meta.dense (0..64)
+};
+
 // Conservative persistent & temporary byte quotes for SIQS `filter_run`.
 void filter_bytes(size_t num_rels, uint32_t fb_size, size_t raw_entries, size_t &persist_bytes,
                   size_t &scratch_bytes) noexcept;
@@ -85,6 +104,15 @@ void filter_ideals_bytes(size_t num_rels, size_t total_entries, size_t est_surv_
 // Run parallel Purge + Cavallar/Bouvier Markowitz Merge + Dense QC Matrix Packing on `ideal_source_view`.
 status filter_run_ideals(const ideal_source_view &src, const filter_params &params, const team_view &tv, frame &persist,
                          frame &scratch, filter_result &out) noexcept;
+
+// Conservative persistent & temporary byte quotes for disk-spooled `filter_run_ideals_stream`.
+void filter_ideals_stream_bytes(size_t num_rels, size_t total_entries, size_t est_surv_slots, size_t &persist_bytes,
+                                size_t &scratch_bytes) noexcept;
+
+// Disk-spooled streaming Purge (128-bit hash dedup + fused multi-round 2-bit Bloom peel + exact hash compaction)
+// + Cavallar/Bouvier Markowitz Merge + Dense QC Matrix Packing. Zero heap allocation, zero TLS.
+status filter_run_ideals_stream(const ideal_stream_source &src, const filter_params &params, const team_view &tv,
+                                frame &persist, frame &scratch, filter_result &out) noexcept;
 
 // Expand up to 64 matrix-column dependency bitvectors `col_deps[0 .. filt.matrix.ncols)` back into
 // `orig_rel_parity[0 .. num_orig_rels)` (bit d = 1 iff original relation r appears an odd number of times in dep d).

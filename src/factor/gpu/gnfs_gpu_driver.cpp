@@ -109,6 +109,8 @@ uint32_t compute_gpu_bkt_cap(uint32_t lim, uint32_t W, uint32_t B_reg) noexcept 
     uint32_t cap = uint32_t(expected * 1.60 + 512.0);
     if (cap < 1024u) cap = 1024u;
     cap = (cap + 63u) & ~63u;
+    // Break power-of-two MALL/L2 set & memory-channel aliasing across buckets (never a multiple of 256 u32s = 1 KB!)
+    if ((cap & 255u) == 0u) cap += 64u;
     return cap;
 }
 
