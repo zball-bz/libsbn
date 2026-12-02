@@ -52,6 +52,14 @@ struct gf2_gpu_striped_dev {
     const uint16_t *d_idx = nullptr;      // [sparse_nnz]
 };
 
+struct alignas(16) gf2_heavy_chunk {
+    uint32_t row = 0;       // sparse row index in [0, heavy_rows)
+    uint32_t beg = 0;       // start offset in d_heavy_cols
+    uint32_t end = 0;       // end offset in d_heavy_cols
+    uint32_t is_multi = 0;  // 0 => single chunk for this row (direct store), 1 => multi-chunk (atomicXor)
+};
+static_assert(sizeof(gf2_heavy_chunk) == 16u && alignof(gf2_heavy_chunk) == 16u, "gf2_heavy_chunk must be 16 bytes");
+
 // Device-resident GF(2) sparse+dense matrix descriptor uploaded once per solve.
 struct gf2_gpu_mat_dev {
     uint32_t nrows = 0;
@@ -64,13 +72,19 @@ struct gf2_gpu_mat_dev {
     bool stream_indices = false;   // non-temporal streaming loads on flat row_cols / col_rows
     bool use_striped = false;      // true when striped 16-bit CSR/CSC is uploaded
 
-    const uint64_t *d_dense_cols = nullptr;  // [ncols]
-    const uint32_t *d_row_ptr = nullptr;     // [sparse_rows + 1] (flat mode)
-    const uint32_t *d_row_cols = nullptr;    // [sparse_nnz]      (flat mode)
-    const uint32_t *d_col_ptr = nullptr;     // [ncols + 1]       (flat mode)
-    const uint32_t *d_col_rows = nullptr;    // [sparse_nnz]      (flat mode)
+    uint32_t heavy_rows = 0;        // contiguous prefix [0, heavy_rows) handled by chunked 256-thread blocks
+    uint32_t heavy_multi_rows = 0;  // prefix [0, heavy_multi_rows) containing multi-chunk rows requiring zero + atomicXor
+    uint32_t heavy_num_chunks = 0;  // number of chunks in d_heavy_chunks
 
-    gf2_gpu_striped_dev csr_s{};             // 16-bit column-striped CSR (for M * v)
+    const uint64_t *d_dense_cols = nullptr;           // [ncols]
+    const uint32_t *d_row_ptr = nullptr;              // [sparse_rows + 1] (flat mode)
+    const uint32_t *d_row_cols = nullptr;             // [sparse_nnz]      (flat mode)
+    const uint32_t *d_col_ptr = nullptr;              // [ncols + 1]       (flat mode)
+    const uint32_t *d_col_rows = nullptr;             // [sparse_nnz]      (flat mode)
+    const gf2_heavy_chunk *d_heavy_chunks = nullptr;  // [heavy_num_chunks]
+    const uint32_t *d_heavy_cols = nullptr;           // [heavy_nnz]
+
+    gf2_gpu_striped_dev csr_s{};             // 16-bit column-striped CSR (for M * v tail [heavy_rows, sparse_rows))
     gf2_gpu_striped_dev csc_s{};             // 16-bit row-striped CSC    (for M^T * u)
 };
 

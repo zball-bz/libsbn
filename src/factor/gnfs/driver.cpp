@@ -57,22 +57,43 @@ static constexpr gnfs_preset kPresets[] = {
     {80.0,  4,   160000,   220000, 21, 21, 42, 42, 11, 20, 130},
     {90.0,  4,   450000,   650000, 23, 23, 46, 46, 11, 20, 155},
     {100.0, 4,   919082,  1051872, 24, 25, 49, 50, 11, 22, 170},
-    {110.0, 5,  1500000,  2400000, 25, 25, 50, 75, 12, 24, 172},
-    {120.0, 5,  2800000,  4200000, 26, 26, 52, 78, 12, 26, 176},
-    {130.0, 5,  4800000,  7500000, 27, 27, 54, 81, 12, 28, 180},
+    {110.0, 5,  1800000,  2400000, 26, 26, 52, 52, 12, 24, 174},
+    {120.0, 5,  2800000,  4500000, 27, 27, 54, 54, 12, 26, 178},
+    {130.0, 5,  4800000,  7500000, 28, 28, 56, 56, 12, 28, 184},
     {140.0, 5,  8000000, 12500000, 28, 28, 56, 84, 13, 30, 184},
     {150.0, 5, 14000000, 22000000, 29, 29, 58, 87, 13, 32, 188},
     {155.0, 5, 18000000, 28000000, 29, 29, 58, 87, 13, 32, 192},
 };
 
-size_t estimate_rel_cap(const gnfs_params &p) noexcept {
-    // Expected FB ideals across both sides ~ pi(lim0) + pi(lim1)
+size_t estimate_fb_ideals(const gnfs_params &p) noexcept {
     const double l0 = double(p.lim0 > 100u ? p.lim0 : 100u);
     const double l1 = double(p.lim1 > 100u ? p.lim1 : 100u);
-    const double fb_tot = l0 / std::log(l0) + l1 / std::log(l1);
-    // With 2LP/3LP, raw relations needed before singleton pruning is roughly 7x..20x total FB ideals
-    const double mult =
-        (p.lpb1 >= 24u) ? 20.0 : ((p.lpb1 >= 23u) ? 18.0 : ((p.lpb1 >= 20u) ? 14.0 : ((p.lpb1 >= 17u) ? 10.0 : 7.5)));
+    const double d0 = std::log(l0) - 1.0;
+    const double d1 = std::log(l1) - 1.0;
+    return size_t(l0 / (d0 > 1.0 ? d0 : 1.0) + l1 / (d1 > 1.0 ? d1 : 1.0)) + 128u;
+}
+
+size_t estimate_rel_cap(const gnfs_params &p) noexcept {
+    const double fb_tot = double(estimate_fb_ideals(p));
+    const bool is_3lp = (p.mfb1 > 2u * p.lpb1);
+    // With 2LP/3LP, raw relations needed before singleton pruning is roughly 7.5x..28x total FB ideals
+    const double mult = is_3lp
+                            ? ((p.lpb1 >= 27u) ? 28.0 : ((p.lpb1 >= 26u) ? 26.0 : 24.0))
+                            : ((p.lpb1 >= 28u)
+                                   ? 30.5
+                                   : ((p.lpb1 >= 27u)
+                                          ? 26.0
+                                          : ((p.lpb1 >= 26u)
+                                                 ? 24.0
+                                                 : ((p.lpb1 >= 25u)
+                                                        ? 22.0
+                                                        : ((p.lpb1 >= 24u)
+                                                               ? 20.0
+                                                               : ((p.lpb1 >= 23u)
+                                                                      ? 18.0
+                                                                      : ((p.lpb1 >= 20u)
+                                                                             ? 14.0
+                                                                             : ((p.lpb1 >= 17u) ? 10.0 : 7.5))))))));
     size_t cap = size_t(fb_tot * mult) + 32768u;
     if (cap < 32768u) cap = 32768u;
     return cap;
@@ -108,7 +129,7 @@ size_t gnfs_bytes(const core::limb *n, size_t nm, const gnfs_params &params_in, 
     gnfs::gnfs_fb_bytes(p.lim0, p.lim1, p.degree, fb_persist, fb_scratch);
 
     const size_t rel_cap = estimate_rel_cap(p);
-    const size_t avg_cols = 28u;
+    const size_t avg_cols = 32u;
     const size_t pool_bytes = rel_cap * sizeof(gnfs::gnfs_rel_rec) + rel_cap * avg_cols * sizeof(uint64_t) + 65536u;
 
     // Sieve scratch
@@ -123,13 +144,16 @@ size_t gnfs_bytes(const core::limb *n, size_t nm, const gnfs_params &params_in, 
     sp.J = p.J;
     const size_t sieve_scratch = gnfs::gnfs_sieve_bytes(dummy_fb, sp, team_width);
 
-    // Filter persist + scratch
-    const size_t est_surv = rel_cap / 2u + 4096u;
+    // Filter persist + scratch (est_surv matches runtime ~5-6*fb_ideals post-purge peak; LA/sqrt on ~1.6*fb_ideals)
+    const size_t fb_est = estimate_fb_ideals(p);
+    const size_t surv_mult = (p.lpb1 >= 28u) ? 6u : 5u;
+    const size_t est_surv = algo::min<size_t>(rel_cap, fb_est * surv_mult + 8192u);
+    const size_t est_mat = algo::min<size_t>(est_surv, fb_est * 2u + 4096u);
     size_t filt_persist = 0, filt_scratch = 0;
     filter_ideals_bytes(rel_cap, rel_cap * avg_cols, est_surv, filt_persist, filt_scratch);
 
     // LA + Sqrt peak
-    const size_t la_scratch = gf2_lanczos_bytes(uint32_t(est_surv), uint32_t(est_surv + 128u));
+    const size_t la_scratch = gf2_lanczos_bytes(uint32_t(est_mat), uint32_t(est_mat + 256u));
     const size_t sqrt_scratch = gnfs::gnfs_sqrt_bytes(est_surv / 2u + 1024u, p.degree, nm);
 
     const size_t phase_peak =
@@ -276,15 +300,28 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
     // Estimate initial target relation count near percolation + Cavallar excess budget so we avoid
     // running redundant filter passes and give Step 4 clique removal healthy excess to prune heavy 2LP rows!
     const size_t fb_total_ideals = size_t(fb.rat_count) + size_t(fb.alg_count) + gnfs::kNumQC;
+    const bool is_3lp = (p.mfb1 > 2u * p.lpb1);
     const size_t init_mult =
-        (p.lpb1 >= 26u) ? 19u
-                        : ((p.lpb1 >= 25u) ? 16u
-                                           : ((p.lpb1 >= 24u) ? 13u
-                                                              : ((p.lpb1 >= 23u) ? 10u
-                                                                                 : ((p.lpb1 >= 22u) ? 8u
-                                                                                                    : ((p.lpb1 >= 21u) ? 7u
-                                                                                                                       : ((p.lpb1 >= 19u) ? 5u
-                                                                                                                                          : ((p.lpb1 >= 17u) ? 4u : 3u)))))));
+        is_3lp ? ((p.lpb1 >= 27u) ? 21u : ((p.lpb1 >= 26u) ? 19u : 17u))
+               : ((p.lpb1 >= 28u)
+                      ? 24u
+                      : ((p.lpb1 >= 27u)
+                             ? 21u
+                             : ((p.lpb1 >= 26u)
+                                    ? 19u
+                                    : ((p.lpb1 >= 25u)
+                                           ? 16u
+                                           : ((p.lpb1 >= 24u)
+                                                  ? 13u
+                                                  : ((p.lpb1 >= 23u)
+                                                         ? 10u
+                                                         : ((p.lpb1 >= 22u)
+                                                                ? 8u
+                                                                : ((p.lpb1 >= 21u)
+                                                                       ? 7u
+                                                                       : ((p.lpb1 >= 19u)
+                                                                              ? 5u
+                                                                              : ((p.lpb1 >= 17u) ? 4u : 3u))))))))));
     size_t wave_target = fb_total_ideals * init_mult + 1024u;
     if (wave_target > rel_cap) wave_target = rel_cap;
 
@@ -344,7 +381,7 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
         const double tf0 = now_sec();
         const size_t n_rels = pool.size();
         const size_t n_cols = pool.total_cols();
-        const size_t est_surv = algo::min<size_t>(n_rels, fb_total_ideals * 2u + 4096u);
+        const size_t est_surv = algo::min<size_t>(n_rels, fb_total_ideals * ((p.lpb1 >= 28u) ? 6u : 5u) + 4096u);
         size_t fp_bytes = 0, fs_bytes = 0;
         filter_ideals_bytes(n_rels, n_cols, est_surv, fp_bytes, fs_bytes);
 

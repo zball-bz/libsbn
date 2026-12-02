@@ -716,7 +716,8 @@ u128 ecm_impl(const ring8<D, Lazy> &r, u128 n, unsigned bits, const factor_plans
     using value = typename Ring::value;
     using Curve = std::conditional_t<Affine, curve_aff<Ring>, curve_proj<Ring>>;
     const ecm_stage1 stage1 = P.stage1;
-    for (unsigned round = 0; round < ecm_max_rounds / V; ++round) {
+    const unsigned max_r = P.max_ecm_curves ? ((unsigned(P.max_ecm_curves) + 8u * V - 1u) / (8u * V)) : (ecm_max_rounds / V);
+    for (unsigned round = 0; round < max_r; ++round) {
         unsigned B1 = 0, B2 = 0;
         const bool want_210_fixed = P.stage2 == ecm_stage2::affine210 || P.stage2 == ecm_stage2::pairs210;
         round_bounds(bits, round, P, B1, B2, want_210_fixed);
@@ -1596,7 +1597,8 @@ void factor_words_block(const u128 *n, unsigned m, word_factor *out, unsigned *c
                 } else {
                     w.sigma += tried;
                     w.round = uint16_t(w.round + tried);
-                    if (w.round >= ecm_max_rounds) {
+                    const unsigned max_c = P.max_ecm_curves ? unsigned(P.max_ecm_curves) : ecm_max_rounds;
+                    if (w.round >= max_c) {
                         emit(w.owner, w.n, w.exp, proof::composite_unfactored);
                         w.n = 0;
                     }

@@ -81,12 +81,25 @@ struct mont128 {
     }
 };
 
-// Cofactorization plan: SIQS/GNFS cofactors already had FB primes divided out, so clamp trial division
-// to the minimum 171 primes (~25 ns in AVX-512) and disable full 16-bit sqrt TD.
-inline nt::factor_plans make_cofact_plans() noexcept {
+// Effort-bounded cofactorization plan (Kleinjung / CADO-NFS strategy):
+//   - SIQS/GNFS cofactors already had FB primes stripped -> clamp TD to minimum 171 primes (~25 ns AVX-512).
+//   - Any LP-smooth cofactor (2LP or 3LP) has its smallest prime factor <= lp1_bound (<= lpb bits), so cap
+//     ECM B1 to the optimum for a `2*lpb+2`-bit balanced semiprime and abandon unsmooth composites after
+//     16..24 curves (~5-8 us in 8-lane IFMA) instead of completely factoring 80-bit unsmooth semiprimes!
+inline nt::factor_plans make_cofact_plans(uint64_t lp1_bound = 0ull, uint8_t max_lps = 2u) noexcept {
     nt::factor_plans P = nt::factor_defaults();
     P.td_primes = 171u;
     P.td_sqrt = false;
+    if (lp1_bound >= 256ull) {
+        const unsigned lpb = 64u - unsigned(__builtin_clzll(lp1_bound));
+        const unsigned cap_bits = (2u * lpb + 2u <= nt::ecm_bits_max) ? (2u * lpb + 2u) : nt::ecm_bits_max;
+        const uint16_t b1_cap = P.b1[cap_bits];
+        for (unsigned b = cap_bits + 1u; b <= nt::ecm_bits_max; ++b) {
+            if (P.b1[b] > b1_cap) P.b1[b] = b1_cap;
+        }
+        P.ramp_min = 120u;
+        P.max_ecm_curves = (max_lps >= 3u) ? 16u : 24u;
+    }
     return P;
 }
 
@@ -147,7 +160,7 @@ bool is_sprp2_u128(u128 n) noexcept {
 bool split_2lp_u64(uint64_t n, uint64_t /*fb_max*/, uint64_t lp1_bound, uint64_t &p1, uint64_t &p2) noexcept {
     if (n <= 3ull || (n & 1ull) == 0ull) return false;
     nt::word_factor wf[nt::word_factor_max];
-    const unsigned cnt = nt::factor_word_with(u128(n), wf, make_cofact_plans());
+    const unsigned cnt = nt::factor_word_with(u128(n), wf, make_cofact_plans(lp1_bound, 2u));
 
     uint64_t ps[2];
     uint32_t np = 0u;
@@ -173,7 +186,7 @@ bool cofact_composite(u128 n, uint64_t /*fb_max*/, uint64_t lp1_bound, uint64_t 
 
     const uint32_t max_np = (lp3_bound != 0u && n > u128(lp2_bound)) ? 3u : 2u;
     nt::word_factor wf[nt::word_factor_max];
-    const unsigned cnt = nt::factor_word_with(n, wf, make_cofact_plans());
+    const unsigned cnt = nt::factor_word_with(n, wf, make_cofact_plans(lp1_bound, uint8_t(max_np)));
 
     uint32_t np = 0u;
     for (unsigned i = 0; i < cnt; ++i) {
@@ -191,7 +204,7 @@ bool cofact_composite(u128 n, uint64_t /*fb_max*/, uint64_t lp1_bound, uint64_t 
 void cofact_batch(const u128 *cofs, uint32_t count, uint64_t fb_max, uint64_t lp1_bound, uint8_t max_lps,
                   cofact_slot_result *out) noexcept {
     if (count == 0u) return;
-    const nt::factor_plans P = make_cofact_plans();
+    const nt::factor_plans P = make_cofact_plans(lp1_bound, max_lps);
     const u128 fb_lim(fb_max);
     const u128 lp1_lim(lp1_bound);
     const uint8_t lp_cap = max_lps <= 3u ? max_lps : 3u;

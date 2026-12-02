@@ -687,6 +687,8 @@ status gf2_block_lanczos_gpu(const gf2_matrix &M, const exec &e, uint64_t *deps,
     uint32_t *d_row_cols = nullptr;
     uint32_t *d_col_ptr = nullptr;
     uint32_t *d_col_rows = nullptr;
+    gf2_heavy_chunk *d_heavy_chunks = nullptr;
+    uint32_t *d_heavy_cols = nullptr;
     uint32_t *d_csr_p1 = nullptr;
     gf2_pass2_row *d_csr_p2 = nullptr;
     gf2_pass4_row *d_csr_p4 = nullptr;
@@ -723,6 +725,8 @@ status gf2_block_lanczos_gpu(const gf2_matrix &M, const exec &e, uint64_t *deps,
         gpu::free_device(d_row_cols);
         gpu::free_device(d_col_ptr);
         gpu::free_device(d_col_rows);
+        gpu::free_device(d_heavy_chunks);
+        gpu::free_device(d_heavy_cols);
         gpu::free_device(d_csr_p1);
         gpu::free_device(d_csr_p2);
         gpu::free_device(d_csr_p4);
@@ -758,13 +762,58 @@ status gf2_block_lanczos_gpu(const gf2_matrix &M, const exec &e, uint64_t *deps,
     }
     if (st.ok() && dr > 0u) st = gpu::alloc_device(reinterpret_cast<void **>(&d_dense_cols), size_t(n) * sizeof(uint64_t));
 
-    // Try building & uploading 16-bit striped CSR+CSC first (halves index VRAM & keeps v in L2!)
+    // Split heavy sparse prefix rows (deg > 512, sorted descending by filter.cpp) into chunked 256T blocks
+    // so monster small-prime rows (e.g. 5K..100K+ nnz in GNFS) never stall 39/40 CUs on 4-lane subwarps!
+    constexpr uint32_t kHeavyRowThresh = 512u;
+    constexpr uint32_t kHeavyChunkNnz = 2048u;
+    uint32_t heavy_rows = 0u;
+    uint32_t heavy_multi_rows = 0u;
+    uint32_t heavy_num_chunks = 0u;
+    size_t heavy_nnz = 0u;
+    while (heavy_rows < sr && (M.row_ptr[heavy_rows + 1u] - M.row_ptr[heavy_rows]) > kHeavyRowThresh) {
+        const uint32_t deg = M.row_ptr[heavy_rows + 1u] - M.row_ptr[heavy_rows];
+        const uint32_t nc = (deg + kHeavyChunkNnz - 1u) / kHeavyChunkNnz;
+        heavy_num_chunks += nc;
+        if (nc > 1u) heavy_multi_rows = heavy_rows + 1u;
+        ++heavy_rows;
+    }
+    if (heavy_rows > 0u) {
+        heavy_nnz = M.row_ptr[heavy_rows];
+        gf2_heavy_chunk *h_chunks = nullptr;
+        if (st.ok()) st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&h_chunks), size_t(heavy_num_chunks) * sizeof(gf2_heavy_chunk));
+        if (st.ok()) {
+            uint32_t ci = 0u;
+            for (uint32_t hr = 0u; hr < heavy_rows; ++hr) {
+                const uint32_t rbeg = M.row_ptr[hr];
+                const uint32_t rend = M.row_ptr[hr + 1u];
+                const uint32_t is_m = ((rend - rbeg) > kHeavyChunkNnz) ? 1u : 0u;
+                for (uint32_t p = rbeg; p < rend; p += kHeavyChunkNnz) {
+                    const uint32_t pe = (p + kHeavyChunkNnz < rend) ? (p + kHeavyChunkNnz) : rend;
+                    h_chunks[ci++] = {hr, p, pe, is_m};
+                }
+            }
+            st = gpu::alloc_device(reinterpret_cast<void **>(&d_heavy_chunks), size_t(heavy_num_chunks) * sizeof(gf2_heavy_chunk));
+            if (st.ok()) st = gpu::memcpy_h2d(d_heavy_chunks, h_chunks, size_t(heavy_num_chunks) * sizeof(gf2_heavy_chunk), stream);
+            if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&d_heavy_cols), heavy_nnz * sizeof(uint32_t));
+            if (st.ok()) st = gpu::memcpy_h2d(d_heavy_cols, M.row_cols, heavy_nnz * sizeof(uint32_t), stream);
+            if (st.ok()) st = gpu::stream_sync(stream);
+        }
+        gpu::free_host_pinned(h_chunks);
+    }
+
+    // Try building & uploading 16-bit striped CSR (tail [heavy_rows, sr)) + full CSC first!
     gf2_gpu_striped_dev csr_s{}, csc_s{};
     bool use_striped = false;
     if (st.ok() && pass_w >= 1u && sr > 0u && nnz > 0u) {
-        bool ok_csr = false, ok_csc = false;
-        st = build_and_upload_striped(M.row_ptr, M.row_cols, sr, n, nnz, pass_w, striped_subw_m, e.team, stream, csr_s,
-                                      d_csr_p1, d_csr_p2, d_csr_p4, d_csr_idx, ok_csr);
+        const uint32_t tail_sr = sr - heavy_rows;
+        const size_t tail_nnz = nnz - heavy_nnz;
+        bool ok_csr = (tail_sr == 0u || tail_nnz == 0u);
+        bool ok_csc = false;
+        if (!ok_csr) {
+            st = build_and_upload_striped(M.row_ptr + heavy_rows, M.row_cols, tail_sr, n, tail_nnz, pass_w,
+                                          striped_subw_m, e.team, stream, csr_s, d_csr_p1, d_csr_p2, d_csr_p4,
+                                          d_csr_idx, ok_csr);
+        }
         if (st.ok() && ok_csr) {
             st = build_and_upload_striped(M.col_ptr, M.col_rows, n, sr, nnz, pass_w, striped_subw_mt, e.team, stream,
                                           csc_s, d_csc_p1, d_csc_p2, d_csc_p4, d_csc_idx, ok_csc);
@@ -860,11 +909,16 @@ status gf2_block_lanczos_gpu(const gf2_matrix &M, const exec &e, uint64_t *deps,
     mdev.multiprocessors = info.multiprocessors ? info.multiprocessors : 20u;
     mdev.stream_indices = stream_idx;
     mdev.use_striped = use_striped;
+    mdev.heavy_rows = heavy_rows;
+    mdev.heavy_multi_rows = heavy_multi_rows;
+    mdev.heavy_num_chunks = heavy_num_chunks;
     mdev.d_dense_cols = d_dense_cols;
     mdev.d_row_ptr = d_row_ptr;
     mdev.d_row_cols = d_row_cols;
     mdev.d_col_ptr = d_col_ptr;
     mdev.d_col_rows = d_col_rows;
+    mdev.d_heavy_chunks = d_heavy_chunks;
+    mdev.d_heavy_cols = d_heavy_cols;
     mdev.csr_s = csr_s;
     mdev.csc_s = csc_s;
 

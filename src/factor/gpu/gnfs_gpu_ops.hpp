@@ -145,6 +145,7 @@ struct gnfs_gpu_batch_dev {
     uint32_t *d_bkt1_p = nullptr;            // [q_sub * num_regs * bkt1_cap] (nullptr if compact_4b)
     uint32_t *d_bkt1_slice_end = nullptr;    // [q_sub * num_regs * kGnfsGpuMaxSlices]
     uint32_t *d_bkt1_len = nullptr;          // [q_sub * num_regs]
+    uint32_t *d_slice_rp = nullptr;          // [q_sub * 65536] L2/MALL-resident batch-projected (dlp<<30)|rp
 
     // Active double-buffered output slot
     uint32_t *d_hdr = nullptr;               // [4]

@@ -52,6 +52,7 @@ struct factor_plans {
     uint8_t batch_rho_bits;                    // factor_words: try batched 8-lane SIMD rho on D=1 parts up to this bits
     uint16_t stage2_d210_b2;                   // affine_auto switches from D = 60 to D = 210 when B2 >= this
     uint8_t b2_ratio;                 // B2 / B1
+    uint16_t max_ecm_curves;          // optional per-part ECM curve cap (0 => default ecm_max_rounds = 4096)
     uint16_t b1[ecm_bits_max + 1];    // B1 for parts of this many bits (round 7: per bit, it was by classes of 4 .. 8)
 };
 

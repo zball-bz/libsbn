@@ -320,6 +320,7 @@ struct gnfs_gpu_session {
         if (bt.d_bkt1_p) gpu::free_device(bt.d_bkt1_p);
         if (bt.d_bkt1_slice_end) gpu::free_device(bt.d_bkt1_slice_end);
         if (bt.d_bkt1_len) gpu::free_device(bt.d_bkt1_len);
+        if (bt.d_slice_rp) gpu::free_device(bt.d_slice_rp);
         bt = {};
         release_side_fb(fb_dev.side[0]);
         release_side_fb(fb_dev.side[1]);
@@ -576,10 +577,8 @@ struct gnfs_gpu_session {
             size_t(num_regs) * (size_t(bt.bkt0_cap) * b0_elem + size_t(bt.bkt1_cap) * b1_elem);
         uint32_t qsub = gp.q_sub;
         if (qsub == 0u) {
-            if (num_regs <= 128u) {
+            if (num_regs <= 512u) {
                 qsub = qb;
-            } else if (num_regs <= 512u) {
-                qsub = algo::min<uint32_t>(qb, 16u);
             } else {
                 qsub = algo::min<uint32_t>(qb, 8u);
             }
@@ -618,6 +617,8 @@ struct gnfs_gpu_session {
             s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_bkt1_slice_end),
                                   blen_words * kGnfsGpuMaxSlices * sizeof(uint32_t));
         if (s.ok()) s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_bkt1_len), blen_words * sizeof(uint32_t));
+        if (s.ok())
+            s = gpu::alloc_device(reinterpret_cast<void **>(&bt.d_slice_rp), size_t(qsub) * 65536u * sizeof(uint32_t));
         if (!s.ok()) return s;
 
         const size_t sq_bytes = size_t(qb) * sizeof(gnfs_gpu_sq_desc);

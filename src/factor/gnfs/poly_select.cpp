@@ -1603,8 +1603,8 @@ void poly_ropt_crt_climb(const gnfs_poly &base, double max_v_d, double max_u_d, 
         uint32_t e;
         uint32_t keep;
     };
-    // Build largest prime-power chain with product M <= max_v_d / 32 (leaving >= 32 sublattice steps for [17..251]!)
-    pp_spec chain[6];
+    // Build largest prime-power chain with product M <= max_v_d / 32 (leaving >= 32 sublattice steps for [p_next..251]!)
+    pp_spec chain[8];
     uint32_t n_ch = 0u;
     int64_t M = 1;
     const double m_lim = max_v_d / 32.0;
@@ -1624,11 +1624,13 @@ void poly_ropt_crt_climb(const gnfs_poly &base, double max_v_d, double max_u_d, 
     try_add(7u, 49u, 2u, 7u, 1u, 1u);
     try_add(11u, 11u, 1u, 0u, 0u, 1u);
     try_add(13u, 13u, 1u, 0u, 0u, 1u);
+    try_add(17u, 17u, 1u, 0u, 0u, 1u);
+    try_add(19u, 19u, 1u, 0u, 0u, 1u);
     if (n_ch < 2u || M < 16) return;
 
     // For each prime power independently, find top-`keep` content-free residues v mod pk maximizing alpha_p!
-    uint32_t best_r[6][2]{};
-    uint32_t best_cnt[6]{};
+    uint32_t best_r[8][2]{};
+    uint32_t best_cnt[8]{};
     for (uint32_t ci = 0u; ci < n_ch; ++ci) {
         const uint32_t p = chain[ci].p;
         const uint32_t pk = chain[ci].pk;
@@ -2052,8 +2054,10 @@ void poly_ropt_sieve(gnfs_poly &P, uint32_t effort, double B0, double B1, uint32
         poly_ropt_crt_climb(P, max_v_d, max_u_d, B0, B1, best_p, ropt_tested);
         // Also try CRT climb on small u-rotations (shifts c[2] mod {2,3,5}, unlocking deeper deg>=4 roots!)
         if (P.deg >= 4u && max_u_d >= 0.35 && max_v_d >= 32768.0) {
-            static constexpr int64_t kSmallU[4] = {-1, 1, -2, 2};
-            for (int64_t u_sh : kSmallU) {
+            static constexpr int64_t kSmallU[8] = {-1, 1, -2, 2, -3, 3, -4, 4};
+            const uint32_t nu_try = (P.deg >= 5u && effort >= 2u && max_u_d >= 2.0) ? 8u : 4u;
+            for (uint32_t ui = 0u; ui < nu_try; ++ui) {
+                const int64_t u_sh = kSmallU[ui];
                 if (double(u_sh < 0 ? -u_sh : u_sh) > max_u_d * 2.5) continue;
                 gnfs_poly pu = P;
                 poly_rotate_term(pu, 1u, u_sh);
@@ -2190,7 +2194,7 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
     if (deg < 3u || deg > kMaxDegree) return status{code::unsupported, subject::domain, 0, deg, kMaxDegree};
 
     // Keep top-K size-optimized candidates before running parallel two-stage BKVZ ropt + exact Murphy E
-    constexpr uint32_t kMaxKeep = 48u;
+    constexpr uint32_t kMaxKeep = 72u;
     gnfs_poly top[kMaxKeep];
     double top_score[kMaxKeep];
     uint32_t n_top = 0;
@@ -2252,7 +2256,9 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
     if (params.enable_kleinjung && (ndigits >= 50.0 || params.kleinjung_p_max > 0)) {
         const unsigned nw = (e.team.t != nullptr && e.team.width > 1u) ? e.team.width : 1u;
         const bool deep = (params.ropt_effort >= 2u);
-        const uint32_t ad_step = params.ad_step ? params.ad_step : 60u;
+        const uint32_t ad_step =
+            params.ad_step ? params.ad_step
+                           : ((deg >= 5u && ndigits >= 125.0) ? 420u : ((deg >= 5u && ndigits >= 115.0) ? 210u : 60u));
         const uint32_t ad_lo = params.ad_min ? params.ad_min : ad_step;
 
         uint32_t P_lo = 1500u;
@@ -2260,6 +2266,10 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
             P_lo = params.kleinjung_p_max / 2u;
         } else if (!deep) {
             P_lo = (ndigits >= 90.0) ? 5000u : ((ndigits >= 75.0) ? 2500u : 1200u);
+        } else if (ndigits >= 125.0) {
+            P_lo = 18000u;
+        } else if (ndigits >= 115.0) {
+            P_lo = 14000u;
         } else if (ndigits >= 95.0) {
             P_lo = 10000u;
         } else if (ndigits >= 85.0) {
@@ -2272,7 +2282,7 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
             P_lo = 1500u;
         }
         if (P_lo < 250u) P_lo = 250u;
-        if (P_lo > 12000u) P_lo = 12000u;
+        if (P_lo > 20000u) P_lo = 20000u;
         const uint32_t P_hi = P_lo * 2u;
 
         uint32_t mult_ad = 32u;
@@ -2280,6 +2290,9 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
         if (!deep) {
             mult_ad = (ndigits >= 90.0) ? (nw >= 4u ? 200u : 48u) : ((ndigits >= 75.0) ? 80u : 32u);
             target_nq = (ndigits >= 90.0) ? 32u : 16u;
+        } else if (ndigits >= 125.0) {
+            mult_ad = (nw >= 8u) ? 10000u : 2500u;
+            target_nq = 128u;
         } else if (ndigits >= 115.0) {
             mult_ad = (nw >= 8u) ? 8000u : 2000u;
             target_nq = 128u;
@@ -2307,9 +2320,9 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
 
         // Precompute prime table P in [P_lo, P_hi], special-q pool q_i == 1 (mod d) < P_lo,
         // N mod p / p^2, and primitive d-th roots of unity ONCE (shared read-only across all threads!).
-        constexpr uint32_t kMaxP = 1536u;
+        constexpr uint32_t kMaxP = 2560u;
         constexpr uint32_t kMaxSqPool = 96u;
-        constexpr uint32_t kHashBits = 14u;
+        constexpr uint32_t kHashBits = 15u;
         constexpr uint32_t kHashCap = 1u << kHashBits;
         constexpr uint32_t kHashMask = kHashCap - 1u;
 
@@ -2573,14 +2586,15 @@ status gnfs_poly_select(const exec &e, const core::limb *N, size_t nm, const pol
             }
             if (n_sq == 0u) return;
 
-            // Choose optimal number k of special-q prime factors (cap k <= 3 for deg==4 so g1 stays in
-            // 10^12..10^14, preserving rich BKVZ ropt rotation space for deep alpha = -5..-6.5!)
+            // Choose optimal number k of special-q prime factors (keep g1 in sweet spot for rich BKVZ ropt space;
+            // let target_nq enumerate more q-combinations at that optimal k rather than forcing oversized k!)
             const double umax_d = double(umax);
             const uint32_t k_cap = (deg <= 4u) ? 3u : 4u;
+            const uint64_t k_prod_lim = (deg <= 4u) ? 64u : ((ndigits >= 125.0) ? 200u : 125u);
             uint32_t k = 0u;
             uint64_t prod_r = 1u;
             double q_est = 1.0;
-            while (k < n_sq && k < k_cap && prod_r < target_nq) {
+            while (k < n_sq && k < k_cap && prod_r < k_prod_lim) {
                 const double nq_val = q_est * double(sq_p[k]);
                 if (nq_val > double(1ull << 30)) break;
                 if (umax_d * umax_d * nq_val >= m0_d) break;

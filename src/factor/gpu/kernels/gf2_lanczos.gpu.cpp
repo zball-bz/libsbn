@@ -36,6 +36,62 @@ SBN4_GPU_DEV void atomic_xor_u4(uint4 *dst, uint4 v) noexcept {
     if (v.w) atomicXor(p + 3u, v.w);
 }
 
+SBN4_GPU_GLOBAL void k_bl128_zero_u4_kernel(uint4 *__restrict__ dst, uint32_t count) {
+    const uint32_t i = blockIdx.x * 256u + threadIdx.x;
+    if (i < count) dst[i] = make_uint4(0u, 0u, 0u, 0u);
+}
+
+// Heavy-row chunked 256-thread CSR SpMV for rows [0, heavy_rows) whose degree exceeds subwarp balance
+// (e.g. GNFS small primes p=31..250 with 1K..100K+ nonzeros after kNumQC=40 occupies dense_cols).
+// Eliminates single-block tail stall across 39/40 CUs!
+SBN4_GPU_GLOBAL __launch_bounds__(256) void k_bl128_spmv_heavy_m_kernel(
+    const gf2_heavy_chunk *__restrict__ chunks, const uint32_t *__restrict__ heavy_cols,
+    const uint4 *__restrict__ v, uint4 *__restrict__ y_sparse) {
+    SBN4_GPU_SHARED uint4 s_warp[8];
+    const gf2_heavy_chunk ch = chunks[blockIdx.x];
+    const uint32_t tid = threadIdx.x;
+    const uint32_t warp = tid >> 5u;
+    const uint32_t lane = tid & 31u;
+
+    uint4 acc = make_uint4(0u, 0u, 0u, 0u);
+    uint32_t p = ch.beg + tid;
+    for (; p + 256u < ch.end; p += 512u) {
+        const uint4 v0 = v[heavy_cols[p]];
+        const uint4 v1 = v[heavy_cols[p + 256u]];
+        acc.x ^= v0.x ^ v1.x;
+        acc.y ^= v0.y ^ v1.y;
+        acc.z ^= v0.z ^ v1.z;
+        acc.w ^= v0.w ^ v1.w;
+    }
+    if (p < ch.end) {
+        const uint4 v0 = v[heavy_cols[p]];
+        acc.x ^= v0.x;
+        acc.y ^= v0.y;
+        acc.z ^= v0.z;
+        acc.w ^= v0.w;
+    }
+
+#pragma unroll
+    for (uint32_t off = 16u; off >= 1u; off >>= 1u) {
+        acc.x ^= shfl_xor32(acc.x, static_cast<int>(off));
+        acc.y ^= shfl_xor32(acc.y, static_cast<int>(off));
+        acc.z ^= shfl_xor32(acc.z, static_cast<int>(off));
+        acc.w ^= shfl_xor32(acc.w, static_cast<int>(off));
+    }
+    if (lane == 0u) s_warp[warp] = acc;
+    SBN4_GPU_SYNC();
+    if (tid == 0u) {
+        uint4 sum = s_warp[0];
+#pragma unroll
+        for (uint32_t w = 1u; w < 8u; ++w) sum = xor4(sum, s_warp[w]);
+        if (ch.is_multi) {
+            atomic_xor_u4(y_sparse + ch.row, sum);
+        } else {
+            y_sparse[ch.row] = sum;
+        }
+    }
+}
+
 // ============================================================================
 // K1: Adaptive sub-warp 128-bit CSR SpMV: y_sparse = M_sparse * v
 // ============================================================================
@@ -989,34 +1045,55 @@ status op_spmv_m(const gf2_gpu_mat_dev &m, const gf2_b128 *d_v, gf2_b128 *d_y_sp
     auto stream = to_native_stream(st);
     const auto *v = reinterpret_cast<const uint4 *>(d_v);
     auto *ys = reinterpret_cast<uint4 *>(d_y_sparse);
+
+    if (m.heavy_rows > 0u && m.heavy_num_chunks > 0u) {
+        if (m.heavy_multi_rows > 0u) {
+            const dim3 zblk(256u);
+            const dim3 zgrd((m.heavy_multi_rows + 255u) / 256u);
+            SBN4_GPU_LAUNCH(k_bl128_zero_u4_kernel, zgrd, zblk, 0, stream, ys, m.heavy_multi_rows);
+            status zs = check_last_launch();
+            if (!zs.ok()) return zs;
+        }
+        const dim3 hblk(256u);
+        const dim3 hgrd(m.heavy_num_chunks);
+        SBN4_GPU_LAUNCH(k_bl128_spmv_heavy_m_kernel, hgrd, hblk, 0, stream, m.d_heavy_chunks, m.d_heavy_cols, v, ys);
+        status hs = check_last_launch();
+        if (!hs.ok()) return hs;
+    }
+
+    const uint32_t tail_rows = m.sparse_rows - m.heavy_rows;
+    if (tail_rows == 0u) return ok_status();
+    uint4 *ys_tail = ys + m.heavy_rows;
+
     if (m.use_striped) {
         if (m.csr_s.pass_width == 1u && m.csr_s.subwarp_w == 2u) {
-            return launch_striped_pass1<2u>(m.csr_s, nullptr, 0u, v, nullptr, ys, stream);
+            return launch_striped_pass1<2u>(m.csr_s, nullptr, 0u, v, nullptr, ys_tail, stream);
         }
         if (m.csr_s.subwarp_w == 4u) {
-            return launch_striped_passes<4u>(m.csr_s, nullptr, 0u, v, nullptr, ys, stream);
+            return launch_striped_passes<4u>(m.csr_s, nullptr, 0u, v, nullptr, ys_tail, stream);
         }
-        return launch_striped_passes<8u>(m.csr_s, nullptr, 0u, v, nullptr, ys, stream);
+        return launch_striped_passes<8u>(m.csr_s, nullptr, 0u, v, nullptr, ys_tail, stream);
     }
     const uint32_t sub = (m.subwarp_w == 8u) ? 8u : 16u;
     const uint32_t rows_per_blk = 256u / sub;
     const dim3 block(256u);
-    const dim3 grid((m.sparse_rows + rows_per_blk - 1u) / rows_per_blk);
+    const dim3 grid((tail_rows + rows_per_blk - 1u) / rows_per_blk);
+    const uint32_t *rp_tail = m.d_row_ptr + m.heavy_rows;
     if (sub == 8u) {
         if (m.stream_indices) {
-            SBN4_GPU_LAUNCH_T2(k_bl128_spmv_m_kernel, 8u, true, grid, block, 0, stream, m.d_row_ptr, m.d_row_cols,
-                               m.sparse_rows, v, ys);
+            SBN4_GPU_LAUNCH_T2(k_bl128_spmv_m_kernel, 8u, true, grid, block, 0, stream, rp_tail, m.d_row_cols,
+                               tail_rows, v, ys_tail);
         } else {
-            SBN4_GPU_LAUNCH_T2(k_bl128_spmv_m_kernel, 8u, false, grid, block, 0, stream, m.d_row_ptr, m.d_row_cols,
-                               m.sparse_rows, v, ys);
+            SBN4_GPU_LAUNCH_T2(k_bl128_spmv_m_kernel, 8u, false, grid, block, 0, stream, rp_tail, m.d_row_cols,
+                               tail_rows, v, ys_tail);
         }
     } else {
         if (m.stream_indices) {
-            SBN4_GPU_LAUNCH_T2(k_bl128_spmv_m_kernel, 16u, true, grid, block, 0, stream, m.d_row_ptr, m.d_row_cols,
-                               m.sparse_rows, v, ys);
+            SBN4_GPU_LAUNCH_T2(k_bl128_spmv_m_kernel, 16u, true, grid, block, 0, stream, rp_tail, m.d_row_cols,
+                               tail_rows, v, ys_tail);
         } else {
-            SBN4_GPU_LAUNCH_T2(k_bl128_spmv_m_kernel, 16u, false, grid, block, 0, stream, m.d_row_ptr, m.d_row_cols,
-                               m.sparse_rows, v, ys);
+            SBN4_GPU_LAUNCH_T2(k_bl128_spmv_m_kernel, 16u, false, grid, block, 0, stream, rp_tail, m.d_row_cols,
+                               tail_rows, v, ys_tail);
         }
     }
     return check_last_launch();

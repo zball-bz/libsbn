@@ -1146,9 +1146,9 @@ void filter_ideals_bytes(size_t num_rels, size_t total_entries, size_t est_surv_
     const size_t R = num_rels ? num_rels : 1u;
     const size_t E = total_entries > R * 8u ? total_entries : R * 8u;
     const size_t S_est = est_surv_slots > 0 ? est_surv_slots : R;
-    const size_t max_cols = S_est * 2u + 4096u;
-    const size_t persist_nnz = S_est * 180u + 65536u;
-    const size_t merge_nnz = S_est * 240u + 65536u;
+    const size_t max_cols = (S_est * 2u > R ? S_est * 2u : R) + 4096u;
+    const size_t persist_nnz = S_est * 96u + 65536u;
+    const size_t merge_nnz = S_est * 120u + 65536u;
     const size_t max_hist = S_est * 8u + 4096u;
 
     persist_bytes = S_est * sizeof(uint32_t) * 2u + max_hist * sizeof(merge_op) + S_est * sizeof(uint64_t) +
