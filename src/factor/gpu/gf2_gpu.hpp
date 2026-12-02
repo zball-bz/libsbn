@@ -29,11 +29,13 @@ struct gf2_gpu_params {
     const char *arch_module_path = nullptr; // optional Level-2 .hsaco / .cubin / .ptx override
     bool enable_timing = false;             // collect per-phase GPU event timings (adds lightweight events)
     uint32_t max_iters_override = 0;        // 0 = full solve; >0 = stop after N iters (for GNFS-scale per-iter probes)
+    uint32_t block_bits = 0;                // 0 = auto (256 when ncols >= 32768 else 128), 128, or 256
 };
 
 struct gf2_gpu_stats {
     gpu::device_info device{};
     bool used_gpu = false;
+    uint32_t active_block_bits = 128;
     uint32_t subwarp_width = 0;
     gf2_spmv_mode active_mode = gf2_spmv_mode::flat32;
     bool used_stream_indices = false;

@@ -584,12 +584,12 @@ struct owned_gf2_mat {
 };
 
 owned_gf2_mat make_random_gf2_matrix(uint32_t nrows, uint32_t ncols, uint32_t dense_rows, uint32_t avg_w,
-                                     uint64_t seed) {
+                                     uint64_t seed, uint32_t heavy_prefix = 0u, uint32_t heavy_w = 0u) {
     owned_gf2_mat out{};
     const uint32_t sr = nrows - dense_rows;
     out.dense_cols.assign(ncols, 0ull);
     out.row_ptr.assign(sr + 1u, 0u);
-    out.row_cols.reserve(size_t(sr) * avg_w);
+    out.row_cols.reserve(size_t(sr) * avg_w + size_t(heavy_prefix) * heavy_w);
 
     uint64_t rng = seed;
     auto next_u64 = [&]() -> uint64_t {
@@ -605,12 +605,24 @@ owned_gf2_mat make_random_gf2_matrix(uint32_t nrows, uint32_t ncols, uint32_t de
 
     std::vector<uint32_t> col_deg(ncols, 0u);
     std::vector<uint32_t> row_tmp;
-    row_tmp.reserve(avg_w * 2u);
+    row_tmp.reserve((heavy_w > avg_w ? heavy_w : avg_w) * 2u);
     for (uint32_t r = 0; r < sr; ++r) {
         out.row_ptr[r] = uint32_t(out.row_cols.size());
-        const uint32_t w = (avg_w / 2u) + uint32_t(next_u64() % (avg_w + 1u));
         row_tmp.clear();
-        for (uint32_t k = 0; k < w; ++k) row_tmp.push_back(uint32_t(next_u64() % ncols));
+        if (r < heavy_prefix && heavy_w > 0u) {
+            // Deterministic dense prefix rows with >2048 distinct columns to exercise 16-bit strip-sorted heavy chunks
+            const uint32_t target = (heavy_w < ncols) ? heavy_w : (ncols - 1u);
+            const uint32_t step = (ncols / target) ? (ncols / target) : 1u;
+            uint32_t c = uint32_t(next_u64() % ncols);
+            for (uint32_t k = 0; k < target; ++k) {
+                row_tmp.push_back(c);
+                c += step + uint32_t(next_u64() & 1u);
+                if (c >= ncols) c -= ncols;
+            }
+        } else {
+            const uint32_t w = (avg_w / 2u) + uint32_t(next_u64() % (avg_w + 1u));
+            for (uint32_t k = 0; k < w; ++k) row_tmp.push_back(uint32_t(next_u64() % ncols));
+        }
         algo::sort(row_tmp.data(), row_tmp.data() + row_tmp.size());
         uint32_t prev = 0xffffffffu;
         for (uint32_t c : row_tmp) {
@@ -722,23 +734,32 @@ void test_gf2_block_lanczos_gpu(team *tm) {
         expect(sg.ok() && g_bad == 0u, "gf2_gram2_sym bit-for-bit match vs CPU");
     }
 
-    // 2. Full GPU 128-bit Block Lanczos solves across flat, strip64k, strip128k, and strip256k
+    // 2. Full GPU 128-bit & 256-bit Block Lanczos solves across flat, strip64k, strip128k, strip256k, and heavy rows
     struct bl_case {
         const char *name;
         uint32_t nr, nc, dr, avg_w, min_deps;
         uint32_t subw;
         gf2_spmv_mode mode;
+        uint32_t block_bits;
+        uint32_t heavy_prefix;
+        uint32_t heavy_w;
     };
     static constexpr bl_case kCases[] = {
-        {"2048x2176_flat_d64_sub8", 2048u, 2176u, 64u, 36u, 64u, 8u, gf2_spmv_mode::flat32},
-        {"4099x4163_flat_d0_sub16", 4099u, 4163u, 0u, 56u, 60u, 16u, gf2_spmv_mode::flat32},
-        {"4097x4129_s64k_d37_sub2", 4097u, 4129u, 37u, 48u, 28u, 2u, gf2_spmv_mode::strip64k},
-        {"4097x4129_s128k_d37_sub4", 4097u, 4129u, 37u, 48u, 28u, 4u, gf2_spmv_mode::strip128k},
-        {"4097x4225_s256k_d64_sub8", 4097u, 4225u, 64u, 52u, 64u, 8u, gf2_spmv_mode::strip256k},
+        {"2048x2176_flat_d64_sub8", 2048u, 2176u, 64u, 36u, 64u, 8u, gf2_spmv_mode::flat32, 128u, 0u, 0u},
+        {"4099x4163_flat_d0_sub16", 4099u, 4163u, 0u, 56u, 60u, 16u, gf2_spmv_mode::flat32, 128u, 0u, 0u},
+        {"4097x4129_s64k_d37_sub2", 4097u, 4129u, 37u, 48u, 28u, 2u, gf2_spmv_mode::strip64k, 128u, 0u, 0u},
+        {"4097x4129_s128k_d37_sub4", 4097u, 4129u, 37u, 48u, 28u, 4u, gf2_spmv_mode::strip128k, 128u, 0u, 0u},
+        {"4097x4225_s256k_d64_sub8", 4097u, 4225u, 64u, 52u, 64u, 8u, gf2_spmv_mode::strip256k, 128u, 6u, 2600u},
+        {"4099x4163_b256_flat_d0_sub16", 4099u, 4163u, 0u, 56u, 60u, 16u, gf2_spmv_mode::flat32, 256u, 0u, 0u},
+        {"4097x4129_b256_s64k_d37_sub2", 4097u, 4129u, 37u, 48u, 28u, 2u, gf2_spmv_mode::strip64k, 256u, 0u, 0u},
+        {"4097x4225_b256_s128k_d64_sub4_heavy", 4097u, 4225u, 64u, 52u, 64u, 4u, gf2_spmv_mode::strip128k, 256u, 8u, 2800u},
+        {"4097x4225_b256_s256k_d64_sub8_heavy", 4097u, 4225u, 64u, 52u, 64u, 8u, gf2_spmv_mode::strip256k, 256u, 8u, 2800u},
     };
     std::vector<unsigned char> mem(32u << 20);
     for (const auto &c : kCases) {
-        auto om = make_random_gf2_matrix(c.nr, c.nc, c.dr, c.avg_w, 0x9988776655443322ull ^ c.nr ^ uint32_t(c.mode));
+        auto om = make_random_gf2_matrix(c.nr, c.nc, c.dr, c.avg_w,
+                                         0x9988776655443322ull ^ c.nr ^ uint32_t(c.mode) ^ c.block_bits,
+                                         c.heavy_prefix, c.heavy_w);
         std::vector<uint64_t> deps(c.nc, 0ull);
         frame f(mem.data(), mem.size());
         exec e{f, tm ? team_all(tm) : team_view{}};
@@ -746,17 +767,20 @@ void test_gf2_block_lanczos_gpu(team *tm) {
         gp.device_id = 0;
         gp.subwarp_width = c.subw;
         gp.spmv_mode = c.mode;
+        gp.block_bits = c.block_bits;
         gp.enable_timing = true;
         gf2_solve_result res{};
         gf2_gpu_stats gs{};
         status st = gf2_block_lanczos_gpu(om.view, e, deps.data(), res, gp, 0x51a5c0de12345678ull, &gs);
         const uint64_t valid_mask = gf2_verify_deps(om.view, deps.data(), res.num_deps, f);
         const uint64_t want_mask = (res.num_deps == 64u) ? ~0ull : ((1ull << res.num_deps) - 1ull);
-        std::printf("[gf2_bl128 %s] ok=%d mode=%u sub=%u it=%u deps=%u valid=0x%llx total=%.2fms (spmv_m=%.2f mt=%.2f dm=%.2f gram=%.2f upd=%.2f cpu=%.2f)\n",
-                    c.name, st.ok() ? 1 : 0, unsigned(gs.active_mode), gs.subwarp_width, res.iterations, res.num_deps,
-                    (unsigned long long)valid_mask, gs.total_ms, gs.spmv_m_ms, gs.spmv_mt_ms, gs.dense_m_ms, gs.gram_ms,
-                    gs.update_ms, gs.cpu_step_ms);
-        expect(st.ok() && res.used_lanczos && res.num_deps >= c.min_deps && valid_mask == want_mask, c.name);
+        std::printf("[gf2_bl%u %s] ok=%d mode=%u sub=%u it=%u deps=%u valid=0x%llx total=%.2fms (spmv_m=%.2f mt=%.2f dm=%.2f gram=%.2f upd=%.2f cpu=%.2f)\n",
+                    gs.active_block_bits, c.name, st.ok() ? 1 : 0, unsigned(gs.active_mode), gs.subwarp_width,
+                    res.iterations, res.num_deps, (unsigned long long)valid_mask, gs.total_ms, gs.spmv_m_ms,
+                    gs.spmv_mt_ms, gs.dense_m_ms, gs.gram_ms, gs.update_ms, gs.cpu_step_ms);
+        expect(st.ok() && res.used_lanczos && gs.active_block_bits == c.block_bits && res.num_deps >= c.min_deps &&
+                   valid_mask == want_mask,
+               c.name);
     }
 }
 
