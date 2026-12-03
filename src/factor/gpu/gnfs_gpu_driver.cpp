@@ -489,7 +489,7 @@ struct gnfs_gpu_session {
             if (!ss.ok()) return ss;
         }
 
-        // 2. Upload large primes (p >= small_cut) partitioned into <= 16 slices (4 logp levels & <= 65535 primes/slice)
+        // 2. Upload large primes (p >= small_cut) partitioned into <= kGnfsGpuMaxSlices slices (4 logp levels & <= 65535 primes/slice)
         const size_t n_large = count - split_idx;
         out.n_large = uint32_t(n_large);
         out.slices = {};
@@ -707,13 +707,19 @@ struct gnfs_gpu_session {
         if (qsub == 0u) {
             if (num_regs <= 512u) {
                 qsub = qb;
+            } else if (dev.multiprocessors >= 96u && dev.total_vram_bytes >= (16ull << 30)) {
+                // High-SM >=16 GiB GPUs (RTX 4090/5090/H100): q_sub=32 at I=13 unlocks 1-sub-batch K1p + full SM
+                // saturation for lds2048 (~5.5 GiB bucket VRAM) with 8 MiB L2-resident d_slice_rp!
+                qsub = qb;
             } else {
                 qsub = algo::min<uint32_t>(qb, 8u);
             }
         }
         const size_t vram_budget =
-            (dev.total_vram_bytes > 0) ? algo::min<size_t>(size_t(6ull << 30), size_t(dev.total_vram_bytes / 3u))
-                                       : size_t(1ull << 30);
+            (dev.total_vram_bytes >= (16ull << 30))
+                ? algo::min<size_t>(size_t(8ull << 30), size_t(dev.total_vram_bytes / 2u))
+                : ((dev.total_vram_bytes > 0) ? algo::min<size_t>(size_t(6ull << 30), size_t(dev.total_vram_bytes / 3u))
+                                              : size_t(1ull << 30));
         while (qsub > 1u && vram_bytes_per_sq * size_t(qsub) > vram_budget) qsub >>= 1u;
         if (qsub == 0u) qsub = 1u;
         if (qsub > qb) qsub = qb;

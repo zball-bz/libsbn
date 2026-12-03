@@ -592,7 +592,6 @@ void k1_scatter_4b_win_kernel(
     uint32_t *__restrict__ bkt_len, uint32_t *__restrict__ d_hdr) {
     SBN4_GPU_SHARED uint32_t s_bkt[kWinRegs][kLCap];
     SBN4_GPU_SHARED uint32_t s_cnt[kWinRegs];
-    SBN4_GPU_SHARED uint32_t s_gbase[kWinRegs];
 
     const uint32_t tid = threadIdx.x;
     const uint32_t warp = tid >> 5u;
@@ -666,18 +665,19 @@ void k1_scatter_4b_win_kernel(
                                                      bkt_len, d_hdr);
 
             SBN4_GPU_SYNC();
-            for (uint32_t r = tid; r < win_n; r += kThr) {
-                uint32_t c = s_cnt[r];
-                if (c > kLCap) c = kLCap;
-                s_cnt[r] = c;
-                s_gbase[r] = c ? atomicAdd(&bkt_len[sq_bkt_base + reg_lo + r], c) : 0u;
-            }
-            SBN4_GPU_SYNC();
-
             for (uint32_t r = warp; r < win_n; r += kWarps) {
-                const uint32_t c = s_cnt[r];
+                uint32_t c = 0u, gb = 0u;
+                if (lane == 0u) {
+                    c = s_cnt[r];
+                    if (c > 0u) {
+                        if (c > kLCap) c = kLCap;
+                        gb = atomicAdd(&bkt_len[sq_bkt_base + reg_lo + r], c);
+                        s_cnt[r] = 0u;
+                    }
+                }
+                c = gpu::dev::shfl32(c, 0);
                 if (c == 0u) continue;
-                const uint32_t gb = s_gbase[r];
+                gb = gpu::dev::shfl32(gb, 0);
                 uint32_t *__restrict__ dst = bkt_data + (sq_bkt_base + reg_lo + r) * bkt_cap;
                 if (gb + c <= bkt_cap) {
                     for (uint32_t j = lane; j < c; j += 32u) dst[gb + j] = s_bkt[r][j];
@@ -692,7 +692,6 @@ void k1_scatter_4b_win_kernel(
                     }
                     if (ovf_loc) atomicAdd(&d_hdr[1], ovf_loc);
                 }
-                if (lane == 0u) s_cnt[r] = 0u;
             }
         }
     }
@@ -717,7 +716,7 @@ SBN4_GPU_GLOBAL __launch_bounds__(kThr) void k1_scatter_4b_lds_kernel(
     extern SBN4_GPU_SHARED uint32_t s_dyn[];
     SBN4_GPU_SHARED uint32_t s_bkt_static[kDynSmem ? 1u : (kMaxRegs * kLCap)];
     SBN4_GPU_SHARED uint32_t s_cnt[kMaxRegs];
-    SBN4_GPU_SHARED uint32_t s_gbase[kMaxRegs];
+    SBN4_GPU_SHARED uint32_t s_gbase[(kMaxRegs <= 8u) ? kMaxRegs : 1u];
     uint32_t *__restrict__ s_bkt = kDynSmem ? s_dyn : s_bkt_static;
 
     const uint32_t tid = threadIdx.x;
@@ -826,15 +825,14 @@ SBN4_GPU_GLOBAL __launch_bounds__(kThr) void k1_scatter_4b_lds_kernel(
         }
 
         SBN4_GPU_SYNC();
-        for (uint32_t r = tid; r < nr_eff; r += kThr) {
-            uint32_t c = s_cnt[r];
-            if (c > kLCap) c = kLCap;
-            s_cnt[r] = c;
-            s_gbase[r] = c ? atomicAdd(&bkt_len[sq_bkt_base + r], c) : 0u;
-        }
-        SBN4_GPU_SYNC();
-
         if constexpr (kMaxRegs <= 8u) {
+            for (uint32_t r = tid; r < nr_eff; r += kThr) {
+                uint32_t c = s_cnt[r];
+                if (c > kLCap) c = kLCap;
+                s_cnt[r] = c;
+                s_gbase[r] = c ? atomicAdd(&bkt_len[sq_bkt_base + r], c) : 0u;
+            }
+            SBN4_GPU_SYNC();
             for (uint32_t r = 0u; r < nr_eff; ++r) {
                 const uint32_t c = s_cnt[r];
                 if (c == 0u) continue;
@@ -852,11 +850,51 @@ SBN4_GPU_GLOBAL __launch_bounds__(kThr) void k1_scatter_4b_lds_kernel(
             }
             SBN4_GPU_SYNC();
             for (uint32_t r = tid; r < nr_eff; r += kThr) s_cnt[r] = 0u;
+        } else if constexpr (kLCap <= 16u) {
+            // Half-warp (16-lane) flush: 2 buckets/warp halves flush iterations & doubles atomicAdd parallelism!
+            constexpr uint32_t kHalfWarps = kThr >> 4u;
+            const uint32_t hw = tid >> 4u;
+            const uint32_t hl = tid & 15u;
+            const int src_lane = static_cast<int>(lane & 16u);
+            for (uint32_t r_base = 0u; r_base < nr_eff; r_base += kHalfWarps) {
+                const uint32_t r = r_base + hw;
+                uint32_t c = 0u, gb = 0u;
+                if (r < nr_eff && hl == 0u) {
+                    c = s_cnt[r];
+                    if (c > 0u) {
+                        if (c > kLCap) c = kLCap;
+                        gb = atomicAdd(&bkt_len[sq_bkt_base + r], c);
+                        s_cnt[r] = 0u;
+                    }
+                }
+                c = gpu::dev::shfl32(c, src_lane);
+                gb = gpu::dev::shfl32(gb, src_lane);
+                if (c == 0u) continue;
+                uint32_t *__restrict__ dst = bkt_data + (sq_bkt_base + r) * bkt_cap;
+                if (gb + c <= bkt_cap) {
+                    if (hl < c) dst[gb + hl] = s_bkt[r * kLCap + hl];
+                } else if (hl < c) {
+                    const uint32_t pos = gb + hl;
+                    if (pos < bkt_cap)
+                        dst[pos] = s_bkt[r * kLCap + hl];
+                    else
+                        atomicAdd(&d_hdr[1], 1u);
+                }
+            }
         } else {
             for (uint32_t r = warp; r < nr_eff; r += kWarps) {
-                const uint32_t c = s_cnt[r];
+                uint32_t c = 0u, gb = 0u;
+                if (lane == 0u) {
+                    c = s_cnt[r];
+                    if (c > 0u) {
+                        if (c > kLCap) c = kLCap;
+                        gb = atomicAdd(&bkt_len[sq_bkt_base + r], c);
+                        s_cnt[r] = 0u;
+                    }
+                }
+                c = gpu::dev::shfl32(c, 0);
                 if (c == 0u) continue;
-                const uint32_t gb = s_gbase[r];
+                gb = gpu::dev::shfl32(gb, 0);
                 uint32_t *__restrict__ dst = bkt_data + (sq_bkt_base + r) * bkt_cap;
                 if (gb + c <= bkt_cap) {
                     if constexpr (kLCap <= 32u) {
@@ -878,7 +916,6 @@ SBN4_GPU_GLOBAL __launch_bounds__(kThr) void k1_scatter_4b_lds_kernel(
                     }
                     if (ovf_loc) atomicAdd(&d_hdr[1], ovf_loc);
                 }
-                if (lane == 0u) s_cnt[r] = 0u;
             }
         }
     }
@@ -2648,13 +2685,16 @@ status op_scatter_large(const gnfs_gpu_fb_dev &fb, const gnfs_gpu_batch_dev &bt,
     const auto nst = static_cast<native_stream_t>(st);
 
     if (sf.compact_4b) {
-        const bool use_lds = (bt.k1_mode != 1u) && (bt.num_regs <= 512u);
+        const bool use_lds = (bt.k1_mode != 1u) && (bt.num_regs <= 2048u);
         const uint32_t total_bkts = bt.q_batch * bt.num_regs;
         const uint64_t N_pts_max = static_cast<uint64_t>(bt.W) * static_cast<uint64_t>(bt.J);
 #if SBN4_GPU_HIP
         constexpr uint32_t kLds512Cap = 29u;
         constexpr uint32_t kLds512Hits = 12u;
         constexpr uint32_t kLds512Thr = 1024u;
+        constexpr uint32_t kLds2048Cap = 6u;
+        constexpr uint32_t kLds2048Hits = 6u;
+        constexpr uint32_t kLds2048Thr = 1024u;
         constexpr uint32_t kWin32Cap = 481u;
         constexpr uint32_t kWin32Hits = 16u;
         constexpr uint32_t kWin32P = 1u;
@@ -2663,13 +2703,17 @@ status op_scatter_large(const gnfs_gpu_fb_dev &fb, const gnfs_gpu_batch_dev &bt,
         constexpr uint32_t kWin128P = 1u;
         constexpr uint32_t kWinThr = 1024u;
 #else
-        // Ada sm_89 (100 KB MaxShared, 1536 max thr/SM):
+        // Ada sm_89 (99 KB MaxShared opt-in, 1536 max thr/SM):
         //   - win32: 512T x 2 CTAs/SM x 47 KB, kHits=8 (adaptive tail) eliminates SMEM overflow storms
         //   - win128: 512T x 2 CTAs/SM x 47 KB, kP=4 primes/thr cuts global bkt_len atomics 4x & boosts flush fill 4x
-        //   - lds512: 100 KB dynamic SMEM (kLCap=47, 1024T, kHits=14) + adaptive round_cap kills straggler tail rounds!
+        //   - lds512: 96 KB dynamic SMEM (kLCap=47, 1024T, kHits=14) + 1-barrier warp-shuffle flush
+        //   - lds2048 (I=13): 96 KB total SMEM (kLCap=11, 1024T, kHits=12) eliminates direct fallback completely!
         constexpr uint32_t kLds512Cap = 47u;
         constexpr uint32_t kLds512Hits = 14u;
         constexpr uint32_t kLds512Thr = 1024u;
+        constexpr uint32_t kLds2048Cap = 11u;
+        constexpr uint32_t kLds2048Hits = 12u;
+        constexpr uint32_t kLds2048Thr = 1024u;
         constexpr uint32_t kWin32Cap = 369u;
         constexpr uint32_t kWin32Hits = 8u;
         constexpr uint32_t kWin32P = 1u;
@@ -2682,7 +2726,8 @@ status op_scatter_large(const gnfs_gpu_fb_dev &fb, const gnfs_gpu_batch_dev &bt,
                                   : (bt.num_regs <= 32u)  ? 128u
                                   : (bt.num_regs <= 64u)  ? 72u
                                   : (bt.num_regs <= 128u) ? 40u
-                                                          : kLds512Cap;
+                                  : (bt.num_regs <= 512u) ? kLds512Cap
+                                                          : kLds2048Cap;
         // At num_regs > 128 (lds512), target 1 single full LDS flush round per block for crisp CU/SM balance!
         const uint64_t target_hits_per_blk =
             static_cast<uint64_t>(bt.num_regs) * static_cast<uint64_t>(lcap_est) * (bt.num_regs > 128u ? 1ull : 2ull);
@@ -2741,12 +2786,13 @@ status op_scatter_large(const gnfs_gpu_fb_dev &fb, const gnfs_gpu_batch_dev &bt,
         auto launch_lds_band = [&](uint32_t sbeg, uint32_t sn, uint32_t sub_off, uint32_t sub_end,
                                    uint32_t chunks) noexcept {
             const uint32_t band_n = sub_end - sub_off;
-            const uint32_t thr = (bt.num_regs > 128u) ? kLds512Thr : 256u;
+            const uint32_t thr = (bt.num_regs > 512u) ? kLds2048Thr : ((bt.num_regs > 128u) ? kLds512Thr : 256u);
             const uint32_t raw_chunks = (band_n + thr - 1u) / thr;
             if (raw_chunks == 0u) return ok_status();
-            // Scale minimum wave count by hardware CU/SM count (4 waves @ I=12: 160 on 40-CU 8060S, 512 on 128-SM 4090).
+            // Scale minimum wave count by hardware CU/SM count (lds2048 @ 1024T = 1 CTA/SM -> 2 waves keeps high fill).
             const uint32_t mps = bt.multiprocessors ? bt.multiprocessors : 40u;
-            const uint32_t min_grid = (bt.num_regs >= 256u) ? (mps * 4u) : (mps * 12u);
+            const uint32_t min_grid =
+                (bt.num_regs > 512u) ? (mps * 2u) : ((bt.num_regs >= 256u) ? (mps * 4u) : (mps * 12u));
             while (chunks > 1u && bt.q_batch * ((raw_chunks + chunks - 1u) / chunks) < min_grid) --chunks;
             const uint32_t gy = (raw_chunks + chunks - 1u) / chunks;
             const dim3 grid(bt.q_batch, gy, 1u);
@@ -2767,7 +2813,7 @@ status op_scatter_large(const gnfs_gpu_fb_dev &fb, const gnfs_gpu_batch_dev &bt,
                 SBN4_GPU_LAUNCH_T4(k1_scatter_4b_lds_kernel, 128u, 40u, 12u, 256u, grid, block, 0u, nst, bt.d_sq,
                                    sf.d_large_p, bt.d_slice_rp, sbeg, sn, sub_off, sub_end, chunks, bt.W, bt.B_reg,
                                    bt.num_regs, bkt_cap, bkt_data, bkt_len, bt.d_hdr);
-            } else {
+            } else if (bt.num_regs <= 512u) {
                 uint32_t dyn_smem = 0u;
 #if SBN4_GPU_CUDA
                 constexpr uint32_t kNeedBytes = 512u * kLds512Cap * sizeof(uint32_t);
@@ -2777,6 +2823,19 @@ status op_scatter_large(const gnfs_gpu_fb_dev &fb, const gnfs_gpu_batch_dev &bt,
                 cuda_prefer_max_shared(k1_scatter_4b_lds_kernel<512u, kLds512Cap, kLds512Hits, kLds512Thr>, dyn_smem);
 #endif
                 SBN4_GPU_LAUNCH_T4(k1_scatter_4b_lds_kernel, 512u, kLds512Cap, kLds512Hits, kLds512Thr, grid, block,
+                                   dyn_smem, nst, bt.d_sq, sf.d_large_p, bt.d_slice_rp, sbeg, sn, sub_off, sub_end,
+                                   chunks, bt.W, bt.B_reg, bt.num_regs, bkt_cap, bkt_data, bkt_len, bt.d_hdr);
+            } else {
+                uint32_t dyn_smem = 0u;
+#if SBN4_GPU_CUDA
+                constexpr uint32_t kNeedBytes = 2048u * kLds2048Cap * sizeof(uint32_t);
+                if constexpr (kNeedBytes > 45056u) {
+                    dyn_smem = kNeedBytes;
+                }
+                cuda_prefer_max_shared(k1_scatter_4b_lds_kernel<2048u, kLds2048Cap, kLds2048Hits, kLds2048Thr>,
+                                       dyn_smem);
+#endif
+                SBN4_GPU_LAUNCH_T4(k1_scatter_4b_lds_kernel, 2048u, kLds2048Cap, kLds2048Hits, kLds2048Thr, grid, block,
                                    dyn_smem, nst, bt.d_sq, sf.d_large_p, bt.d_slice_rp, sbeg, sn, sub_off, sub_end,
                                    chunks, bt.W, bt.B_reg, bt.num_regs, bkt_cap, bkt_data, bkt_len, bt.d_hdr);
             }
@@ -2789,9 +2848,15 @@ status op_scatter_large(const gnfs_gpu_fb_dev &fb, const gnfs_gpu_batch_dev &bt,
             if (sn > 0u) {
                 const uint32_t p_mid = sf.slices.sl[s].p_mid > 0u ? sf.slices.sl[s].p_mid : bt.W;
                 const uint64_t avg_hits = (3ull * N_pts_max) / (8ull * static_cast<uint64_t>(p_mid));
-                const bool use_win16 = (bt.k1_mode != 1u && avg_hits >= 16ull);
+                // win32 window density depends on hits per 16KB region (invariant across I=11..14!),
+                // avoiding 64 near-empty 32-region sweeps on medium slices at I=13!
+                const uint64_t avg_hits_512 =
+                    (bt.num_regs > 512u)
+                        ? ((3ull * 512ull * static_cast<uint64_t>(bt.B_reg)) / (8ull * static_cast<uint64_t>(p_mid)))
+                        : avg_hits;
+                const bool use_win16 = (bt.k1_mode != 1u && avg_hits_512 >= 16ull);
                 const bool use_win64 =
-                    (!use_win16 && bt.k1_mode != 1u && bt.num_regs >= 256u && avg_hits >= 4ull);
+                    (!use_win16 && bt.k1_mode != 1u && bt.num_regs >= 256u && avg_hits_512 >= 4ull);
                 if (use_win16 || use_win64 || use_lds) {
                     status st_p = launch_proj_slice(sbeg, sn);
                     if (!st_p.ok()) return st_p;
@@ -2803,12 +2868,14 @@ status op_scatter_large(const gnfs_gpu_fb_dev &fb, const gnfs_gpu_batch_dev &bt,
                     status st_w = launch_win_band(sbeg, sn, 0u, sn, true);
                     if (!st_w.ok()) return st_w;
                 } else if (use_lds) {
-                    const uint64_t thr64 = (bt.num_regs > 128u) ? static_cast<uint64_t>(kLds512Thr) : 256ull;
+                    const uint64_t thr64 =
+                        (bt.num_regs > 512u) ? static_cast<uint64_t>(kLds2048Thr)
+                                             : ((bt.num_regs > 128u) ? static_cast<uint64_t>(kLds512Thr) : 256ull);
                     const uint64_t hits_per_chunk =
                         (3ull * thr64 * N_pts_max) / (8ull * static_cast<uint64_t>(p_mid));
                     uint32_t tail_chunks = static_cast<uint32_t>(
                         target_hits_per_blk / (hits_per_chunk > 0ull ? hits_per_chunk : 1ull));
-                    const uint32_t max_ch = (bt.num_regs >= 256u) ? 48u : 24u;
+                    const uint32_t max_ch = (bt.num_regs > 512u) ? 64u : ((bt.num_regs >= 256u) ? 48u : 24u);
                     if (tail_chunks < 1u) tail_chunks = 1u;
                     if (tail_chunks > max_ch) tail_chunks = max_ch;
                     status st_k = launch_lds_band(sbeg, sn, 0u, sn, tail_chunks);

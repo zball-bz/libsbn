@@ -15,7 +15,7 @@ inline constexpr uint32_t kGnfsGpuMaxTiny = 224u;
 inline constexpr uint32_t kGnfsGpuDisabledRp = 0xffffffffu;
 inline constexpr uint16_t kGnfsGpuDisabledSmallRp = 0xffffu;
 inline constexpr uint32_t kGnfsGpuRegBytes = 16384u;  // 16 KB regions -> 21.3 KB K2 LDS (3 WGs/CU on RDNA3.5, 4 CTAs/SM on Ada)!
-inline constexpr uint32_t kGnfsGpuMaxSlices = 16u;    // up to 16 * 65535 = 1.04M large primes/side (c40..RSA-150+) in 4B!
+inline constexpr uint32_t kGnfsGpuMaxSlices = 32u;    // up to 32 * 65535 = 2.09M large primes/side (c40..RSA-165+) in 4B!
 
 // Compact by-value skew-balanced FP32 polynomial descriptor (zero FP64 in K2, zero overflow to RSA-500!).
 struct gnfs_gpu_poly_desc {
