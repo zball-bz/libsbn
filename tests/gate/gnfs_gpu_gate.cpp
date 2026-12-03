@@ -283,6 +283,140 @@ void test_cpu_gpu_sieve_equivalence_i13(team_view tv) {
     expect(gpu_u.size() * 100u >= cpu_u.size() * 99u, "equiv_i13: GPU unique rel count >= 99% of CPU");
 }
 
+void test_cpu_gpu_sieve_equivalence_high_p(team_view tv) {
+    // Exercise primes p > 2^23 (8.39M..9.5M) through invmod32_dev (K1p), plattice_reduce_u32_dev,
+    // and 1-pass coalesced lds512, verifying exact CPU <-> GPU equivalence & zero bad_div_checks.
+    cxx::Integer N;
+    (void)cxx::from_string(
+        N, "1522605027922533360535618378132637429718068114961380688657908494580122963258952897654000350692006139", 10);
+    std::vector<core::limb> nv(N.limbs(), N.limbs() + N.size());
+
+    const uint32_t lim0 = 9000000u, lim1 = 9500000u;
+    const uint32_t I = 12u, W = 1u << I, J = W >> 1u;
+    size_t fb_p = 0, fb_s = 0;
+    gnfs_fb_bytes(lim0, lim1, 4u, fb_p, fb_s);
+
+    gnfs_sieve_params sp{};
+    sp.I = I;
+    sp.J = J;
+    sp.lpb0 = 25u;
+    sp.lpb1 = 25u;
+    sp.mfb0 = 50u;
+    sp.mfb1 = 50u;
+    sp.q_min = uint64_t(lim1) + 1ull;
+    sp.q_max = uint64_t(lim1) + 220ull;  // ~10-15 special-q's
+    sp.target_rels = 0u;
+
+    const size_t rel_cap = 32768u, col_cap = rel_cap * 36u;
+    const size_t pool_b = rel_cap * sizeof(gnfs_rel_rec) + col_cap * sizeof(uint64_t) + 4096u;
+    std::vector<uint8_t> ws_buf(fb_p + fb_s + pool_b * 2u + (256u << 20));
+    frame fr(ws_buf.data(), ws_buf.size());
+    exec e{fr, tv};
+
+    poly_select_params pp{};
+    pp.degree = 4u;
+    pp.ropt_effort = 1u;
+    pp.B0 = double(lim0);
+    pp.B1 = double(lim1);
+    pp.ad_min = 60u;
+    pp.ad_max = 12000u;
+    pp.ad_step = 60u;
+    gnfs_poly P{};
+    status st = gnfs_poly_select(e, nv.data(), nv.size(), pp, P);
+    expect(st.ok() && gnfs_poly_verify(P, nv.data(), nv.size(), e), "equiv_high_p: poly_select ok");
+
+    frame fb_persist = fr.sub(fb_p);
+    gnfs_fb fb{};
+    st = gnfs_fb_build(e, P, lim0, lim1, W, 1.0f, 1.0f, fb_persist, fr, fb);
+    expect(st.ok() && fb.rat_count > 550000u && fb.alg_count > 550000u, "equiv_high_p: fb_build ok (>2^23)");
+    expect(fb.rat[fb.rat_count - 1u].p > (1u << 23u) && fb.alg[fb.alg_count - 1u].p > (1u << 23u),
+           "equiv_high_p: FB spans p > 2^23 on both sides");
+
+    frame pf_cpu = fr.sub(pool_b);
+    frame pf_gpu = fr.sub(pool_b);
+    gnfs_rel_pool cpu_pool{}, gpu_pool{};
+    cpu_pool.init(pf_cpu, rel_cap, col_cap);
+    gpu_pool.init(pf_gpu, rel_cap, col_cap);
+
+    gnfs_sieve_stats cpu_st{};
+    exec e_cpu{fr, team_view{}};
+    st = gnfs_sieve_run(e_cpu, P, fb, sp, cpu_pool, fr, &cpu_st);
+    expect(st.ok() && cpu_st.special_qs_done >= 5u && cpu_pool.size() > 100u, "equiv_high_p: CPU sieve ok");
+
+    gnfs_gpu_params gp{};
+    gp.device_id = 0;
+    gp.enable_timing = true;
+    gnfs_sieve_stats gpu_st{};
+    gnfs_gpu_sieve_stats gstats{};
+    st = gnfs_gpu_sieve_run(e, P, fb, sp, gp, gpu_pool, fr, &gpu_st, &gstats);
+    expect(st.ok(), "equiv_high_p: GPU sieve ok");
+    expect(gpu_st.special_qs_done == cpu_st.special_qs_done, "equiv_high_p: special_qs_done exact match");
+    expect(gstats.compact0 && gstats.compact1, "equiv_high_p: 4B compact active on both sides");
+    expect(gstats.bad_div_checks == 0u, "equiv_high_p: GPU bad_div_checks == 0");
+    expect(gstats.bkt_overflows == 0u, "equiv_high_p: GPU bkt_overflows == 0");
+    expect(gstats.reg_surv_overflows == 0u, "equiv_high_p: GPU reg_surv_overflows == 0");
+    expect(gstats.global_surv_overflows == 0u, "equiv_high_p: GPU global_surv_overflows == 0");
+
+    // Verify p > 2^23 FB primes are actually recovered in GPU relations
+    size_t high_p_fb_cols = 0u;
+    const size_t n_cols = gpu_pool.col_count.load(std::memory_order_relaxed);
+    for (size_t i = 0u; i < n_cols; ++i) {
+        const uint64_t col = gpu_pool.col_ids[i];
+        const uint64_t kind = col >> kIdealKindShift;
+        if (kind == 0ull) {
+            const uint64_t p = col & ((1ull << kIdealKindShift) - 1ull);
+            if (p > (1ull << 23u) && p <= uint64_t(lim0)) ++high_p_fb_cols;
+        } else if (kind == 1ull) {
+            const uint64_t p = (col >> 31u) & ((1ull << 31u) - 1ull);
+            if (p > (1ull << 23u) && p <= uint64_t(lim1)) ++high_p_fb_cols;
+        }
+    }
+
+    struct ab_pair {
+        int64_t a;
+        uint64_t b;
+        bool operator<(const ab_pair &o) const noexcept { return (b != o.b) ? (b < o.b) : (a < o.a); }
+        bool operator==(const ab_pair &o) const noexcept { return a == o.a && b == o.b; }
+    };
+    auto extract_unique = [](const gnfs_rel_pool &pool) {
+        std::vector<ab_pair> v(pool.size());
+        for (size_t i = 0; i < pool.size(); ++i) v[i] = {pool.rels[i].a, pool.rels[i].b};
+        algo::sort(v.data(), v.data() + v.size());
+        size_t u = 0;
+        for (size_t i = 0; i < v.size(); ++i) {
+            if (u == 0 || !(v[i] == v[u - 1])) v[u++] = v[i];
+        }
+        v.resize(u);
+        return v;
+    };
+    auto cpu_u = extract_unique(cpu_pool);
+    auto gpu_u = extract_unique(gpu_pool);
+    size_t matched = 0, ci = 0, gi = 0;
+    while (ci < cpu_u.size() && gi < gpu_u.size()) {
+        if (cpu_u[ci] == gpu_u[gi]) {
+            ++matched;
+            ++ci;
+            ++gi;
+        } else if (cpu_u[ci] < gpu_u[gi]) {
+            ++ci;
+        } else {
+            ++gi;
+        }
+    }
+    const double overlap = cpu_u.empty() ? 0.0 : (100.0 * double(matched) / double(cpu_u.size()));
+    std::printf(
+        "  gnfs_gpu_gate equiv p>2^23: sq=%llu cpu_rels=%zu gpu_rels=%zu match=%zu (%.2f%%) hi_p_cols=%zu Q=%u/%u "
+        "bad_div=%llu ovf=%llu/%llu/%llu [K1=%.1fms K2=%.1fms wall=%.1fms]\n",
+        (unsigned long long)gpu_st.special_qs_done, cpu_pool.size(), gpu_pool.size(), matched, overlap,
+        high_p_fb_cols, gstats.q_batch_used, gstats.q_sub_used, (unsigned long long)gstats.bad_div_checks,
+        (unsigned long long)gstats.bkt_overflows, (unsigned long long)gstats.reg_surv_overflows,
+        (unsigned long long)gstats.global_surv_overflows, gstats.gpu_k1_ms, gstats.gpu_k2_ms, gstats.wall_ms);
+
+    expect(high_p_fb_cols > 0u, "equiv_high_p: recovered FB ideals with p > 2^23");
+    expect(overlap >= 99.0, "equiv_high_p: GPU vs CPU unique (a, b) overlap >= 99%");
+    expect(gpu_u.size() * 100u >= cpu_u.size() * 99u, "equiv_high_p: GPU unique rel count >= 99% of CPU");
+}
+
 void test_gpu_polyselect_exact(team_view tv) {
     struct poly_case {
         const char *name;
@@ -415,6 +549,7 @@ int main() {
     test_gpu_polyselect_exact(tv);
     test_cpu_gpu_sieve_equivalence(tv);
     test_cpu_gpu_sieve_equivalence_i13(tv);
+    test_cpu_gpu_sieve_equivalence_high_p(tv);
     test_gpu_e2e_case("c50_0", "43612437589835064856500309665699123187281031158399", 1u, tv);
     test_gpu_e2e_case("c60_0", "396605909852628619570247593203289439396487097952865309812189", 2u, tv);
     test_gpu_e2e_case("c70_0", "4108464997002776005644709838896910365099852880948222424211044785235001", 2u, tv);

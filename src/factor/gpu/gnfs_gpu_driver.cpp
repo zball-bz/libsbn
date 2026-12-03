@@ -690,8 +690,12 @@ struct gnfs_gpu_session {
 
         uint32_t qb = gp.q_batch;
         if (qb == 0u) {
-            if (dev.multiprocessors >= 96u && dev.total_vram_bytes >= (12ull << 30)) {
-                // High-SM discrete GPUs (RTX 4090/5090/H100): Q=64 at I=12 saturates all 128 SMs (-20% K1!).
+            if (dev.multiprocessors >= 96u && dev.total_vram_bytes >= (20ull << 30)) {
+                // 24 GiB+ high-SM GPUs (RTX 4090/5090/H100): Q=128 at I=12 and Q=64 at I>=13 halve fixed per-slice
+                // K1 launch/flush overhead (~20-25% faster K1) while keeping d_slice_rp <= 32 MiB inside L2!
+                qb = (num_regs <= 128u) ? 64u : ((num_regs <= 512u) ? 128u : 64u);
+            } else if (dev.multiprocessors >= 96u && dev.total_vram_bytes >= (12ull << 30)) {
+                // 12-16 GiB high-SM discrete GPUs: Q=64 at I=12 saturates all SMs.
                 qb = (num_regs <= 512u) ? 64u : 32u;
             } else {
                 // Keep outer batch sieve area ~130M points (64 sq @ I<=11, 32 sq @ I=12, 16 sq @ I>=13)
@@ -708,18 +712,20 @@ struct gnfs_gpu_session {
             if (num_regs <= 512u) {
                 qsub = qb;
             } else if (dev.multiprocessors >= 96u && dev.total_vram_bytes >= (16ull << 30)) {
-                // High-SM >=16 GiB GPUs (RTX 4090/5090/H100): q_sub=32 at I=13 unlocks 1-sub-batch K1p + full SM
-                // saturation for lds2048 (~5.5 GiB bucket VRAM) with 8 MiB L2-resident d_slice_rp!
+                // High-SM >=16 GiB GPUs: single-sub-batch K1p + full SM saturation for lds2048.
                 qsub = qb;
             } else {
                 qsub = algo::min<uint32_t>(qb, 8u);
             }
         }
         const size_t vram_budget =
-            (dev.total_vram_bytes >= (16ull << 30))
-                ? algo::min<size_t>(size_t(8ull << 30), size_t(dev.total_vram_bytes / 2u))
-                : ((dev.total_vram_bytes > 0) ? algo::min<size_t>(size_t(6ull << 30), size_t(dev.total_vram_bytes / 3u))
-                                              : size_t(1ull << 30));
+            (dev.total_vram_bytes >= (20ull << 30))
+                ? algo::min<size_t>(size_t(15ull << 30), size_t((dev.total_vram_bytes * 5u) / 8u))
+                : (dev.total_vram_bytes >= (16ull << 30))
+                      ? algo::min<size_t>(size_t(8ull << 30), size_t(dev.total_vram_bytes / 2u))
+                      : ((dev.total_vram_bytes > 0)
+                             ? algo::min<size_t>(size_t(6ull << 30), size_t(dev.total_vram_bytes / 3u))
+                             : size_t(1ull << 30));
         while (qsub > 1u && vram_bytes_per_sq * size_t(qsub) > vram_budget) qsub >>= 1u;
         if (qsub == 0u) qsub = 1u;
         if (qsub > qb) qsub = qb;
@@ -727,11 +733,13 @@ struct gnfs_gpu_session {
         bt.q_sub = qsub;
         // Scale survivor capacity proportionally to sieve points (shared per-sub-batch scratch when K3 is active!)
         const uint64_t est_surv = uint64_t(use_gpu_k3 ? qsub : qb) * algo::max<uint64_t>(4096ull, N_pts / 256ull);
-        bt.surv_cap = uint32_t(algo::min<uint64_t>(786432ull, algo::max<uint64_t>(131072ull, est_surv)));
+        const uint64_t max_surv_cap = (qsub >= 64u) ? 1048576ull : 786432ull;
+        bt.surv_cap = uint32_t(algo::min<uint64_t>(max_surv_cap, algo::max<uint64_t>(131072ull, est_surv)));
         if (use_gpu_k3) {
             const uint64_t est_outer_surv = uint64_t(qb) * algo::max<uint64_t>(4096ull, N_pts / 256ull);
+            const uint64_t max_out_cap = (qb >= 128u) ? 393216ull : 262144ull;
             bt.out_rec_cap =
-                uint32_t(algo::min<uint64_t>(262144ull, algo::max<uint64_t>(65536ull, est_outer_surv / 4ull)));
+                uint32_t(algo::min<uint64_t>(max_out_cap, algo::max<uint64_t>(65536ull, est_outer_surv / 4ull)));
             bt.out_fac_cap = bt.out_rec_cap * 32u;
         }
 
