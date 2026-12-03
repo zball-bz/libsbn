@@ -428,6 +428,169 @@ void test_gnfs_semiprimes(const sbn4::team_view &tv) {
     }
 }
 
+void test_gnfs_resume_and_merge(const sbn4::team_view &tv) {
+    gate::rng g(0x9a11f099ull);
+    const unsigned pbits = gate::asan ? 48u : 54u;
+    const Integer p = make_prime(g, pbits);
+    const Integer q = make_prime(g, pbits);
+    const Integer N = p * q;
+    const Integer N_wrong = N + Integer(2);
+    auto nv = int_to_vec(N);
+    auto nv_wrong = int_to_vec(N_wrong);
+
+    char wd_a[160]{}, wd_b[160]{}, poly_p[200]{};
+    std::snprintf(wd_a, sizeof(wd_a), "build/gnfs_gate_resA_%ld", long(::getpid()));
+    std::snprintf(wd_b, sizeof(wd_b), "build/gnfs_gate_resB_%ld", long(::getpid()));
+    std::snprintf(poly_p, sizeof(poly_p), "%s/poly.bin", wd_a);
+
+    gnfs_params base{};
+    base.degree = 3u;
+    base.lim0 = gate::asan ? 3000u : 5000u;
+    base.lim1 = gate::asan ? 3000u : 5000u;
+    base.lpb0 = gate::asan ? 13u : 14u;
+    base.lpb1 = gate::asan ? 13u : 14u;
+    base.mfb0 = gate::asan ? 26u : 28u;
+    base.mfb1 = gate::asan ? 26u : 28u;
+    base.I = 8u;
+    base.ropt_effort = 1u;
+    base.enable_kleinjung = false;
+    base.work_dir = wd_a;
+
+    const unsigned nw = tv.t ? tv.width : 1u;
+    const size_t need = gnfs_bytes(nv.data(), nv.size(), base, nw);
+    std::vector<uint8_t> buf(need + (8u << 20));
+
+    // 1. Stage-decoupled --poly-only -> persists poly.bin & verifies N-hash rejection
+    {
+        frame fr(buf.data(), buf.size());
+        exec e{fr, tv};
+        gnfs_params gp = base;
+        gp.poly_only = true;
+        std::vector<limb> fout(nv.size(), 0);
+        factor_result res{};
+        gnfs_stats gst{};
+        allocation_watch_start();
+        const auto st = gnfs_run(e, nv.data(), nv.size(), gp, fout.data(), res, &gst);
+        CHECK(allocation_watch_stop() == 0u);
+        CHECK(st.ok());
+        CHECK(!res.found);
+        CHECK(gnfs_file_exists(poly_p));
+
+        gnfs_poly bad_p{};
+        allocation_watch_start();
+        const auto st_bad = gnfs_poly_load(poly_p, nv_wrong.data(), nv_wrong.size(), e, bad_p);
+        CHECK(allocation_watch_stop() == 0u);
+        CHECK(!st_bad.ok());
+    }
+
+    // 2. Sieve shard A: q in [5001, 5600] into wd_a, then simulate a hard crash mid-flush by appending junk bytes!
+    uint64_t rels_a = 0;
+    {
+        frame fr(buf.data(), buf.size());
+        exec e{fr, tv};
+        gnfs_params gp = base;
+        gp.resume_workdir = true;
+        gp.sieve_only = true;
+        gp.q_min = gate::asan ? 3001u : 5001u;
+        gp.q_max = gate::asan ? 3500u : 5600u;
+        std::vector<limb> fout(nv.size(), 0);
+        factor_result res{};
+        gnfs_stats gst{};
+        allocation_watch_start();
+        const auto st = gnfs_run(e, nv.data(), nv.size(), gp, fout.data(), res, &gst);
+        CHECK(allocation_watch_stop() == 0u);
+        CHECK(st.ok());
+        CHECK(gst.raw_rels > 0u);
+        rels_a = gst.raw_rels;
+    }
+    auto append_junk = [](const char *dir, const char *name) {
+        char fp[256];
+        std::snprintf(fp, sizeof(fp), "%s/%s", dir, name);
+        std::FILE *f = std::fopen(fp, "ab");
+        if (f) {
+            const uint8_t junk[137]{0xAB};
+            (void)std::fwrite(junk, 1, sizeof(junk), f);
+            std::fclose(f);
+        }
+    };
+    append_junk(wd_a, "rels_meta.bin");
+    append_junk(wd_a, "rels_cols.bin");
+    append_junk(wd_a, "rels_ab.bin");
+
+    // 3. Sieve shard B: q in [5601, 6400] into wd_b reusing wd_a/poly.bin
+    uint64_t rels_b = 0;
+    {
+        frame fr(buf.data(), buf.size());
+        exec e{fr, tv};
+        gnfs_params gp = base;
+        gp.work_dir = wd_b;
+        gp.poly_file = poly_p;
+        gp.sieve_only = true;
+        gp.q_min = gate::asan ? 3501u : 5601u;
+        gp.q_max = gate::asan ? 4200u : 6400u;
+        std::vector<limb> fout(nv.size(), 0);
+        factor_result res{};
+        gnfs_stats gst{};
+        allocation_watch_start();
+        const auto st = gnfs_run(e, nv.data(), nv.size(), gp, fout.data(), res, &gst);
+        CHECK(allocation_watch_stop() == 0u);
+        CHECK(st.ok());
+        CHECK(gst.raw_rels > 0u);
+        rels_b = gst.raw_rels;
+    }
+
+    // 4. Merge shard B -> shard A (tests crash-tail ftruncate recovery + cross-shard append, zero heap!)
+    {
+        frame fr(buf.data(), buf.size());
+        exec e{fr, tv};
+        gnfs_poly loaded{};
+        CHECK(gnfs_poly_load(poly_p, nv.data(), nv.size(), e, loaded).ok());
+        size_t added = 0;
+        allocation_watch_start();
+        const auto st = gnfs_spool_merge_dirs(wd_a, wd_b, nv.data(), nv.size(), loaded, fr, &added);
+        CHECK(allocation_watch_stop() == 0u);
+        CHECK(st.ok());
+        CHECK(added == rels_b);
+    }
+
+    // 5. Resume wd_a (keeps poly.bin + merged rels, tops up any remaining waves if needed, extracts exact factor!)
+    {
+        frame fr(buf.data(), buf.size());
+        exec e{fr, tv};
+        gnfs_params gp = base;
+        gp.resume_workdir = true;
+        std::vector<limb> fout(nv.size(), 0);
+        factor_result res{};
+        gnfs_stats gst{};
+        allocation_watch_start();
+        const auto st = gnfs_run(e, nv.data(), nv.size(), gp, fout.data(), res, &gst);
+        CHECK(allocation_watch_stop() == 0u);
+        CHECK(st.ok());
+        CHECK(res.found);
+        CHECK(gst.raw_rels >= rels_a + rels_b);
+        if (res.found) {
+            const Integer f = limbs_to_int(fout.data(), res.factor_limbs);
+            CHECK(f == p || f == q);
+            CHECK(Integer(N % f).is_zero());
+        }
+        std::printf("  gnfs_gate c33_resume: shardA=%llu shardB=%llu final_raw=%llu mat=%ux%u tot=%.2fs\n",
+                    (unsigned long long)rels_a, (unsigned long long)rels_b, (unsigned long long)gst.raw_rels,
+                    gst.matrix_rows, gst.matrix_cols, gst.total_s);
+    }
+
+    // Cleanup shard B & both empty dirs
+    {
+        gnfs_rel_spool tmp{};
+        std::snprintf(tmp.dir_path, sizeof(tmp.dir_path), "%s", wd_b);
+        tmp.close_and_cleanup(true);
+        char pb[200];
+        std::snprintf(pb, sizeof(pb), "%s/poly.bin", wd_b);
+        gnfs_unlink_file(pb);
+        (void)::rmdir(wd_b);
+        (void)::rmdir(wd_a);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -462,6 +625,7 @@ int main() {
     test_bad_ideal_hensel_tree();
     test_batch_smooth();
     test_gnfs_semiprimes(tv);
+    test_gnfs_resume_and_merge(tv);
 
     return gate::finish("gnfs_gate");
 }

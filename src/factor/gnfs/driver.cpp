@@ -246,37 +246,88 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
     frame_scope top_sc(e.stack);
 
     // ------------------------------------------------------------------------
-    // Stage 1: Polynomial Selection (Base-m + Kleinjung + size-opt + ropt)
+    // Stage 1: Polynomial Selection (Load cached poly.bin OR Base-m + Kleinjung + size-opt + ropt)
     // ------------------------------------------------------------------------
-    const double t_poly0 = now_sec();
-    gnfs::poly_select_params ps_p{};
-    ps_p.degree = p.degree;
-    ps_p.ropt_effort = p.ropt_effort;
-    ps_p.enable_kleinjung = p.enable_kleinjung;
-    ps_p.B0 = double(p.lim0);
-    ps_p.B1 = double(p.lim1);
+    const bool use_spool = (p.work_dir != nullptr && p.work_dir[0] != '\0');
+    char wd_poly_path[560]{};
+    const bool has_wd_poly = use_spool && gnfs::gnfs_workdir_join(wd_poly_path, sizeof(wd_poly_path), p.work_dir, "poly.bin");
 
+    const double t_poly0 = now_sec();
     gnfs::gnfs_poly poly{};
     gnfs::poly_select_stats ps_st{};
-    bool lucky = false;
-    size_t lucky_n = 0;
-    status st = p.poly_select_cb
-                    ? p.poly_select_cb(p.poly_select_ctx, e, n, nm, ps_p, poly, &ps_st, &lucky, factor_out, &lucky_n)
-                    : gnfs::gnfs_poly_select(e, n, nm, ps_p, poly, &ps_st, &lucky, factor_out, &lucky_n);
-    if (!st.ok()) return st;
-    if (stats) {
-        stats->poly_s = now_sec() - t_poly0;
-        stats->poly_lognorm = poly.lognorm;
-        stats->poly_alpha = poly.alpha;
-        stats->poly_murphy_e = poly.murphy_e;
+    status st = ok_status();
+
+    const char *load_poly_path = nullptr;
+    if (!p.poly_only) {
+        if (p.poly_file && p.poly_file[0] != '\0') {
+            if (!gnfs::gnfs_file_exists(p.poly_file)) return status{code::io, subject::none, 0, 0, 0};
+            load_poly_path = p.poly_file;
+        } else if (has_wd_poly && (p.resume_workdir || p.skip_sieve || p.sieve_only) &&
+                   gnfs::gnfs_file_exists(wd_poly_path)) {
+            load_poly_path = wd_poly_path;
+        }
     }
-    if (lucky && lucky_n > 0) {
-        out.found = true;
-        out.factor_limbs = lucky_n;
+
+    if (load_poly_path) {
+        st = gnfs::gnfs_poly_load(load_poly_path, n, nm, e, poly);
+        if (!st.ok()) return st;
+        if (has_wd_poly && !gnfs::gnfs_file_exists(wd_poly_path)) {
+            st = gnfs::gnfs_workdir_ensure(p.work_dir);
+            if (!st.ok()) return st;
+            st = gnfs::gnfs_poly_save(wd_poly_path, poly, n, nm);
+            if (!st.ok()) return st;
+        }
+        if (stats) {
+            stats->poly_s = now_sec() - t_poly0;
+            stats->poly_lognorm = poly.lognorm;
+            stats->poly_alpha = poly.alpha;
+            stats->poly_murphy_e = poly.murphy_e;
+        }
+    } else {
+        gnfs::poly_select_params ps_p{};
+        ps_p.degree = p.degree;
+        ps_p.ad_min = p.poly_ad_min;
+        ps_p.ad_max = p.poly_ad_max;
+        ps_p.ropt_effort = p.ropt_effort;
+        ps_p.enable_kleinjung = p.enable_kleinjung;
+        ps_p.B0 = double(p.lim0);
+        ps_p.B1 = double(p.lim1);
+
+        bool lucky = false;
+        size_t lucky_n = 0;
+        st = p.poly_select_cb
+                 ? p.poly_select_cb(p.poly_select_ctx, e, n, nm, ps_p, poly, &ps_st, &lucky, factor_out, &lucky_n)
+                 : gnfs::gnfs_poly_select(e, n, nm, ps_p, poly, &ps_st, &lucky, factor_out, &lucky_n);
+        if (!st.ok()) return st;
+        if (stats) {
+            stats->poly_s = now_sec() - t_poly0;
+            stats->poly_lognorm = poly.lognorm;
+            stats->poly_alpha = poly.alpha;
+            stats->poly_murphy_e = poly.murphy_e;
+        }
+        if (lucky && lucky_n > 0) {
+            out.found = true;
+            out.factor_limbs = lucky_n;
+            if (stats) stats->total_s = now_sec() - t_total_start;
+            return ok_status();
+        }
+        SBN4_INVARIANT(gnfs::gnfs_poly_verify(poly, n, nm, e), "gnfs: selected polynomial failed verification");
+
+        if (p.poly_file && p.poly_file[0] != '\0') {
+            st = gnfs::gnfs_poly_save(p.poly_file, poly, n, nm);
+            if (!st.ok()) return st;
+        }
+        if (has_wd_poly) {
+            st = gnfs::gnfs_workdir_ensure(p.work_dir);
+            if (!st.ok()) return st;
+            st = gnfs::gnfs_poly_save(wd_poly_path, poly, n, nm);
+            if (!st.ok()) return st;
+        }
+    }
+    if (p.poly_only) {
         if (stats) stats->total_s = now_sec() - t_total_start;
         return ok_status();
     }
-    SBN4_INVARIANT(gnfs::gnfs_poly_verify(poly, n, nm, e), "gnfs: selected polynomial failed verification");
 
     // ------------------------------------------------------------------------
     // Stage 2: Factor Base + Free Relations + 40 Quadratic Characters + Bad-Ideal Trees
@@ -306,11 +357,32 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
     // ------------------------------------------------------------------------
     // Stage 3: Allocate Relation Pool (or Streaming Spool), Emit Free Relations, and Run Sieve + Filter Waves
     // ------------------------------------------------------------------------
-    const bool use_spool = (p.work_dir != nullptr && p.work_dir[0] != '\0');
+    if ((p.sieve_only || p.skip_sieve) && !use_spool) {
+        return status{code::unsupported, subject::domain, 0, 0, 1};
+    }
+
+    const uint64_t nh = gnfs::gnfs_n_hash(n, nm);
+    const uint64_t ph = gnfs::gnfs_poly_hash(poly);
+    uint64_t q_cur = p.q_min;
+
     gnfs::gnfs_rel_spool spool{};
     if (use_spool) {
-        st = spool.open_fresh(p.work_dir);
-        if (!st.ok()) return st;
+        // Never unlink spool files on error/early-exit so hours of sieving remain recoverable via --resume;
+        // clean up only after factorization succeeds (unless keep_workdir is set).
+        spool.auto_cleanup = false;
+        if (p.resume_workdir || p.skip_sieve) {
+            bool resumed = false;
+            uint64_t q_resumed = 0;
+            st = spool.open_or_resume(p.work_dir, nh, ph, resumed, q_resumed);
+            if (!st.ok()) return st;
+            if (resumed && q_resumed > q_cur) q_cur = q_resumed;
+            if (p.skip_sieve && (!resumed || spool.total_rels == 0u)) {
+                return status{code::io, subject::none, 0, 0, 0};
+            }
+        } else {
+            st = spool.open_fresh(p.work_dir, nh, ph);
+            if (!st.ok()) return st;
+        }
     }
 
     const size_t rel_cap = estimate_rel_cap(p);
@@ -325,24 +397,67 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
     pool.init(pool_frame, pool_rel_cap, pool_col_cap);
 
     // Load checkpoint if present (in-RAM mode), otherwise emit free relations
-    uint64_t q_cur = p.q_min;
     if (!use_spool && p.checkpoint_path) {
         uint64_t q_loaded = 0;
         if (gnfs::gnfs_rels_load_checkpoint(p.checkpoint_path, pool, q_loaded).ok() && q_loaded >= q_cur) {
             q_cur = q_loaded + 1ull;
         }
     }
-    if ((!use_spool && pool.size() == 0) || (use_spool && spool.total_rels == 0)) {
+    const bool skip_free_shard = p.sieve_only && (p.q_min > uint64_t(p.lim1) + 1ull);
+    if (!p.skip_sieve && !skip_free_shard && ((!use_spool && pool.size() == 0) || (use_spool && spool.total_rels == 0))) {
         const size_t n_free = gnfs::gnfs_emit_free_relations(fb, poly.deg, pool);
         if (stats) stats->free_rels = uint32_t(n_free);
         if (use_spool && pool.size() > 0) {
             st = spool.flush_pool(pool, fb.qc_count, e.stack);
+            if (!st.ok()) return st;
+            st = spool.commit_state(q_cur, false);
             if (!st.ok()) return st;
         }
     }
 
     auto cur_rels = [&]() noexcept -> size_t { return use_spool ? spool.total_rels : pool.size(); };
     auto cur_cols = [&]() noexcept -> size_t { return use_spool ? spool.total_cols : pool.total_cols(); };
+    if (stats) stats->raw_rels = cur_rels();
+
+    if (p.sieve_only) {
+        const size_t chunk_cap = algo::max<size_t>(1024u, (pool_rel_cap * 7u) / 8u);
+        while (spool.total_rels < rel_cap && (p.q_max == 0u || q_cur <= p.q_max)) {
+            const double ts0 = now_sec();
+            const size_t rem = rel_cap - spool.total_rels;
+            gnfs::gnfs_sieve_params sp{};
+            sp.I = p.I;
+            sp.J = p.J;
+            sp.lpb0 = p.lpb0;
+            sp.lpb1 = p.lpb1;
+            sp.mfb0 = p.mfb0;
+            sp.mfb1 = p.mfb1;
+            sp.fudge0 = (p.lambda0 > 0.0f) ? (p.lambda0 * float(p.lpb0)) : 0.0f;
+            sp.fudge1 = (p.lambda1 > 0.0f) ? (p.lambda1 * float(p.lpb1)) : 0.0f;
+            sp.q_min = q_cur;
+            sp.q_max = p.q_max;
+            sp.target_rels = algo::min<size_t>(rem, chunk_cap);
+            sp.use_batch_smooth = p.use_batch_smooth;
+
+            gnfs::gnfs_sieve_stats ss{};
+            st = p.sieve_cb ? p.sieve_cb(p.sieve_ctx, e, poly, fb, sp, pool, e.stack, &ss)
+                            : gnfs::gnfs_sieve_run(e, poly, fb, sp, pool, e.stack, &ss);
+            if (!st.ok()) return st;
+            if (ss.q_last >= q_cur) q_cur = ss.q_last + 1ull;
+            st = spool.flush_pool(pool, fb.qc_count, e.stack);
+            if (!st.ok()) return st;
+            st = spool.commit_state(q_cur, true);
+            if (!st.ok()) return st;
+            if (stats) {
+                stats->sieve_s += now_sec() - ts0;
+                stats->special_qs += ss.special_qs_done;
+                stats->survivors_raw += ss.survivors_raw;
+                stats->raw_rels = spool.total_rels;
+            }
+            if (ss.special_qs_done == 0 || (p.q_max > 0u && q_cur > p.q_max)) break;
+        }
+        if (stats) stats->total_s = now_sec() - t_total_start;
+        return ok_status();
+    }
 
     // Estimate initial target relation count near percolation + Cavallar excess budget so we avoid
     // running redundant filter passes and give Step 4 clique removal healthy excess to prune heavy 2LP rows!
@@ -389,7 +504,8 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
     frame filt_persist{};
     frame::mark m_before_filt = e.stack.save();
     bool got_matrix = false;
-    bool sieve_exhausted = false;
+    bool sieve_exhausted = p.skip_sieve;
+    if (p.skip_sieve) wave_target = cur_rels();
 
     for (int wave = 0; wave < 40 && !got_matrix; ++wave) {
         // Sieve until collected relations reach wave_target
@@ -406,6 +522,7 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
                 sp.fudge0 = (p.lambda0 > 0.0f) ? (p.lambda0 * float(p.lpb0)) : 0.0f;
                 sp.fudge1 = (p.lambda1 > 0.0f) ? (p.lambda1 * float(p.lpb1)) : 0.0f;
                 sp.q_min = q_cur;
+                sp.q_max = p.q_max;
                 sp.target_rels = wave_target;
                 sp.use_batch_smooth = p.use_batch_smooth;
 
@@ -424,13 +541,13 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
                     stats->raw_rels = pool.size();
                 }
                 if (p.checkpoint_path) (void)gnfs::gnfs_rels_save_checkpoint(p.checkpoint_path, pool, q_cur);
-                if (ss.special_qs_done == 0) {
+                if (ss.special_qs_done == 0 || (p.q_max > 0u && q_cur > p.q_max)) {
                     sieve_exhausted = true;
-                    break;
                 }
             } else {
                 const size_t chunk_cap = algo::max<size_t>(1024u, (pool_rel_cap * 7u) / 8u);
-                while (spool.total_rels < wave_target && spool.total_rels < rel_cap) {
+                while (spool.total_rels < wave_target && spool.total_rels < rel_cap &&
+                       (p.q_max == 0u || q_cur <= p.q_max)) {
                     const double ts0 = now_sec();
                     const size_t rem = algo::min<size_t>(wave_target, rel_cap) - spool.total_rels;
                     gnfs::gnfs_sieve_params sp{};
@@ -443,6 +560,7 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
                     sp.fudge0 = (p.lambda0 > 0.0f) ? (p.lambda0 * float(p.lpb0)) : 0.0f;
                     sp.fudge1 = (p.lambda1 > 0.0f) ? (p.lambda1 * float(p.lpb1)) : 0.0f;
                     sp.q_min = q_cur;
+                    sp.q_max = p.q_max;
                     sp.target_rels = algo::min<size_t>(rem, chunk_cap);
                     sp.use_batch_smooth = p.use_batch_smooth;
 
@@ -456,13 +574,15 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
                     if (ss.q_last >= q_cur) q_cur = ss.q_last + 1ull;
                     st = spool.flush_pool(pool, fb.qc_count, e.stack);
                     if (!st.ok()) return st;
+                    st = spool.commit_state(q_cur, true);
+                    if (!st.ok()) return st;
                     if (stats) {
                         stats->sieve_s += now_sec() - ts0;
                         stats->special_qs += ss.special_qs_done;
                         stats->survivors_raw += ss.survivors_raw;
                         stats->raw_rels = spool.total_rels;
                     }
-                    if (ss.special_qs_done == 0) {
+                    if (ss.special_qs_done == 0 || (p.q_max > 0u && q_cur > p.q_max)) {
                         sieve_exhausted = true;
                         break;
                     }
@@ -638,12 +758,16 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
             size_t loaded_n = 0;
             st = spool.load_parity_rels(rel_parity, n_rels, compact_rels, compact_parity, n_used, loaded_n, e.stack);
             if (!st.ok()) return st;
-            spool.close_and_cleanup(true);
+            spool.drop_page_cache();
             st = gnfs::gnfs_sqrt_extract(e, n, nm, poly, compact_rels, loaded_n, compact_parity, la_res.num_deps,
                                          factor_out, flimbs, found, &sq_st, tu);
         }
     }
     if (!st.ok()) return st;
+    if (use_spool && found && !p.keep_workdir) {
+        spool.close_and_cleanup(true);
+        if (has_wd_poly && !p.poly_file) gnfs::gnfs_unlink_file(wd_poly_path);
+    }
     if (stats) {
         stats->sqrt_s = now_sec() - t_sq0;
         stats->deps_tried = sq_st.deps_tried;

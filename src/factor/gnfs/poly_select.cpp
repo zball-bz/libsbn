@@ -2739,9 +2739,10 @@ status gnfs_poly_stage2_finalize(const exec &e, const core::limb *N, size_t nm, 
     }
 
     if (params.ropt_effort >= 2u && n_top > 0u) {
-        const uint32_t n_fin = algo::min<uint32_t>(n_top, params.ropt_effort >= 3u ? 32u : 16u);
-        uint32_t fin_idx[32];
-        double fin_e[32];
+        const uint32_t n_fin =
+            algo::min<uint32_t>(n_top, (params.ropt_effort >= 4u) ? 64u : ((params.ropt_effort >= 3u) ? 32u : 16u));
+        uint32_t fin_idx[64];
+        double fin_e[64];
         uint32_t nf = 0u;
         for (uint32_t i = 0u; i < n_top; ++i) {
             const double me = top[i].murphy_e;

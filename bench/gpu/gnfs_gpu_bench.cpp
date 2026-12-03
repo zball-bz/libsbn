@@ -71,6 +71,8 @@ static constexpr bench_case kSuite[] = {
     {"rsa110", 110, 364, "35794234179725868774991807832568455403003778024228226193532908190484670252364677411513516111204504060317568667"},
     {"rsa120", 120, 397, "227010481295437363334259960947493668895875336466084780038173258247009162675779735389791151574049166747880487470296548479"},
     {"rsa130", 130, 430, "1807082088687404805951656164405905566278102516769401349170127021450056662540244048387341127590812303371781887966563182013214880557"},
+    {"rsa140", 140, 463, "21290246318258757547497882016271517497806703963277216278233383215381949984056495911366573853021918316783107387995317230889569230873441936471"},
+    {"rsa150", 150, 496, "155089812478348440509606754370011861770654545830995430655466945774312632703463465954363335027577729025391453996787414027003501631772186840890795964683"},
 };
 
 bool match_case(const char *filter, const char *name) {
@@ -100,6 +102,7 @@ int main(int argc, char **argv) {
     gp.use_gpu_la = true;
     gp.enable_timing = true;
     bool quote_only = false;
+    const char *merge_spool_src = nullptr;
 
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--cases") == 0 && i + 1 < argc)
@@ -140,10 +143,32 @@ int main(int argc, char **argv) {
             ov.lambda0 = float(std::atof(argv[++i]));
         else if (std::strcmp(argv[i], "--lambda1") == 0 && i + 1 < argc)
             ov.lambda1 = float(std::atof(argv[++i]));
+        else if (std::strcmp(argv[i], "--qmin") == 0 && i + 1 < argc)
+            ov.q_min = std::strtoull(argv[++i], nullptr, 10);
+        else if (std::strcmp(argv[i], "--qmax") == 0 && i + 1 < argc)
+            ov.q_max = std::strtoull(argv[++i], nullptr, 10);
+        else if (std::strcmp(argv[i], "--ad-min") == 0 && i + 1 < argc)
+            ov.poly_ad_min = uint32_t(std::strtoul(argv[++i], nullptr, 10));
+        else if (std::strcmp(argv[i], "--ad-max") == 0 && i + 1 < argc)
+            ov.poly_ad_max = uint32_t(std::strtoul(argv[++i], nullptr, 10));
         else if (std::strcmp(argv[i], "--checkpoint") == 0 && i + 1 < argc)
             ov.checkpoint_path = argv[++i];
         else if (std::strcmp(argv[i], "--workdir") == 0 && i + 1 < argc)
             ov.work_dir = argv[++i];
+        else if (std::strcmp(argv[i], "--poly-file") == 0 && i + 1 < argc)
+            ov.poly_file = argv[++i];
+        else if (std::strcmp(argv[i], "--resume") == 0)
+            ov.resume_workdir = true;
+        else if (std::strcmp(argv[i], "--keep-workdir") == 0)
+            ov.keep_workdir = true;
+        else if (std::strcmp(argv[i], "--poly-only") == 0)
+            ov.poly_only = true;
+        else if (std::strcmp(argv[i], "--sieve-only") == 0)
+            ov.sieve_only = true;
+        else if (std::strcmp(argv[i], "--skip-sieve") == 0)
+            ov.skip_sieve = true;
+        else if (std::strcmp(argv[i], "--merge-spool") == 0 && i + 1 < argc)
+            merge_spool_src = argv[++i];
         else if (std::strcmp(argv[i], "--quote-only") == 0)
             quote_only = true;
     }
@@ -199,9 +224,41 @@ int main(int argc, char **argv) {
                         ap.I, double(need) / double(1ull << 30), double(need_wd) / double(1ull << 30));
             continue;
         }
-        mmap_arena arena(need + (32u << 20));
+        if (merge_spool_src) {
+            if (!ov.work_dir || ov.work_dir[0] == '\0') {
+                std::fprintf(stderr, "--merge-spool requires --workdir <dst_dir>\n");
+                return 1;
+            }
+            char poly_path[560]{};
+            const char *pp = ov.poly_file;
+            if (!pp || pp[0] == '\0') {
+                (void)gnfs::gnfs_workdir_join(poly_path, sizeof(poly_path), ov.work_dir, "poly.bin");
+                pp = poly_path;
+            }
+            mmap_arena marena(32u << 20);
+            frame mfr(marena.ptr, marena.len);
+            exec me{mfr, tv};
+            gnfs::gnfs_poly mp{};
+            status ms = gnfs::gnfs_poly_load(pp, nv.data(), nv.size(), me, mp);
+            if (!ms.ok()) {
+                std::fprintf(stderr, "Failed to load polynomial from %s (code=%u)\n", pp, unsigned(ms.c));
+                return 1;
+            }
+            size_t added = 0;
+            ms = gnfs::gnfs_spool_merge_dirs(ov.work_dir, merge_spool_src, nv.data(), nv.size(), mp, mfr, &added);
+            if (!ms.ok()) {
+                std::fprintf(stderr, "Failed to merge spool %s -> %s (code=%u)\n", merge_spool_src, ov.work_dir,
+                             unsigned(ms.c));
+                return 1;
+            }
+            std::printf("%-7s (%3dd,%3db) MERGED | %s -> %s (+%zu rels)\n", c.name, c.digits, c.bits, merge_spool_src,
+                        ov.work_dir, added);
+            if (!ov.resume_workdir && !ov.skip_sieve) continue;
+        }
+        const size_t alloc_need = ov.poly_only ? (128u << 20) : (need + (32u << 20));
+        mmap_arena arena(alloc_need);
         if (!arena.ptr) {
-            std::fprintf(stderr, "mmap(%zu bytes) failed for %s\n", need + (32u << 20), c.name);
+            std::fprintf(stderr, "mmap(%zu bytes) failed for %s\n", alloc_need, c.name);
             ++failures;
             continue;
         }
@@ -213,6 +270,24 @@ int main(int argc, char **argv) {
         gnfs_stats st{};
         gnfs_gpu_sieve_stats gst{};
         const status s = gnfs_gpu_run(e, nv.data(), nv.size(), ov, gp, fout.data(), res, &st, &gst);
+
+        if (ov.poly_only || ov.sieve_only) {
+            if (!s.ok()) ++failures;
+            const double rels_s = st.sieve_s > 1e-6 ? (double(st.raw_rels) / st.sieve_s) : 0.0;
+            std::printf(
+                "%-7s (%3dd,%3db) %s | d=%u lim=%u/%u lpb=%u/%u I=%u Q=%u/%u c=%d%d | alpha=%5.2f E=%.2e | "
+                "sq=%llu raw=%llu (%.0f/s) | poly=%.2fs sieve=%.2fs[K0=%.2fs K1=%.2fs K2=%.2fs K3=%.2fs cpu=%.2fs] "
+                "TOT=%.2fs | rss=%.0fMiB (bad=%llu ovf=%llu)\n",
+                c.name, c.digits, c.bits, s.ok() ? (ov.poly_only ? "POLY_OK" : "SIEVE_OK") : "FAIL", st.degree,
+                st.lim0, st.lim1, st.lpb0, st.lpb1, st.I, gst.q_batch_used, gst.q_sub_used, int(gst.compact0),
+                int(gst.compact1), st.poly_alpha, st.poly_murphy_e, (unsigned long long)st.special_qs,
+                (unsigned long long)st.raw_rels, rels_s, st.poly_s, st.sieve_s, gst.gpu_k0_ms * 1e-3,
+                gst.gpu_k1_ms * 1e-3, gst.gpu_k2_ms * 1e-3, gst.gpu_k3_ms * 1e-3, gst.cpu_drain_ms * 1e-3, st.total_s,
+                peak_rss_mib(), (unsigned long long)gst.bad_div_checks,
+                (unsigned long long)(gst.bkt_overflows + gst.reg_surv_overflows + gst.global_surv_overflows));
+            std::fflush(stdout);
+            continue;
+        }
 
         bool exact_ok = false;
         if (s.ok() && res.found && res.factor_limbs > 0) {

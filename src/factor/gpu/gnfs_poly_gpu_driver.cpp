@@ -283,9 +283,11 @@ status gnfs_poly_select_gpu(const exec &e, const core::limb *N, size_t nm, const
     }
 
     // Determine Stage-1 prime range [P_lo, P_hi] (keep P_hi <= 46340 so p^2 < 2^31 for pure 32-bit Mont32!).
-    // With GPU running 20x-50x faster than CPU, ad_step = 60 (CADO-NFS INCR = 60) searches 3.5x richer smooth ad!
+    // With GPU running 20x-50x faster than CPU, ad_step = 60 (CADO-NFS INCR = 60) searches 3.5x richer smooth ad;
+    // for RSA-145..165 (ndigits >= 142), ad_step = 420 (2^2*3*5*7) gains a guaranteed p=7 projective root and
+    // sweeps the optimal ad in [100M, 1.8B] band while P_lo = 23170 (P_hi = 46340) maximizes p1*p2 by +34%!
     const bool deep = (params.ropt_effort >= 2u);
-    const uint32_t ad_step = params.ad_step ? params.ad_step : 60u;
+    const uint32_t ad_step = params.ad_step ? params.ad_step : ((deep && ndigits >= 142.0) ? 420u : 60u);
     const uint32_t ad_lo = params.ad_min ? params.ad_min : ad_step;
 
     uint32_t P_lo = 1500u;
@@ -293,6 +295,8 @@ status gnfs_poly_select_gpu(const exec &e, const core::limb *N, size_t nm, const
         P_lo = params.kleinjung_p_max / 2u;
     } else if (!deep) {
         P_lo = (ndigits >= 90.0) ? 5000u : ((ndigits >= 75.0) ? 2500u : 1200u);
+    } else if (ndigits >= 142.0) {
+        P_lo = 23170u;
     } else if (ndigits >= 125.0) {
         P_lo = 20000u;
     } else if (ndigits >= 105.0) {
@@ -322,6 +326,21 @@ status gnfs_poly_select_gpu(const exec &e, const core::limb *N, size_t nm, const
     if (!deep) {
         mult_ad = (ndigits >= 90.0) ? 400u : ((ndigits >= 75.0) ? 160u : 64u);
         if (q_per_ad == 0u) q_per_ad = 1u;
+    } else if (ndigits >= 142.0) {
+        // Dedicated RSA-145..RSA-165 depth tier:
+        //   ropt=2: fast sanity (~15s on 4090)
+        //   ropt=3: production 150d search (ad_max=96M, q_per_ad=3, ~1.5 min on 4090)
+        //   ropt=4: deep 150d+ search (ad_max=240M, q_per_ad=3, ~3.8 min on 4090 -> E >= 1.05e-10!)
+        if (params.ropt_effort >= 4u) {
+            mult_ad = high_sm ? 4000000u : 1500000u;
+            if (q_per_ad == 0u) q_per_ad = high_sm ? 3u : 2u;
+        } else if (params.ropt_effort >= 3u) {
+            mult_ad = high_sm ? 1600000u : 600000u;
+            if (q_per_ad == 0u) q_per_ad = high_sm ? 3u : 2u;
+        } else {
+            mult_ad = high_sm ? 400000u : 250000u;
+            if (q_per_ad == 0u) q_per_ad = high_sm ? 2u : 1u;
+        }
     } else if (ndigits >= 125.0) {
         mult_ad = (params.ropt_effort >= 3u) ? (high_sm ? 400000u : 250000u) : 120000u;
         if (q_per_ad == 0u) q_per_ad = (params.ropt_effort >= 3u) ? (high_sm ? 2u : 1u) : 1u;
@@ -347,7 +366,9 @@ status gnfs_poly_select_gpu(const exec &e, const core::limb *N, size_t nm, const
     if (q_per_ad < 1u) q_per_ad = 1u;
     if (q_per_ad > 4u) q_per_ad = 4u;
 
-    const uint32_t ad_hi = params.ad_max ? params.ad_max : (ad_step * mult_ad);
+    const uint64_t ad_hi_auto = uint64_t(ad_lo) + uint64_t(ad_step) * uint64_t(mult_ad > 0u ? (mult_ad - 1u) : 0u);
+    const uint64_t ad_hi_cap = (ad_hi_auto > 3600000000ull) ? 3600000000ull : ad_hi_auto;
+    const uint32_t ad_hi = params.ad_max ? params.ad_max : uint32_t(ad_hi_cap);
     const uint32_t n_ad_total = (ad_hi >= ad_lo) ? ((ad_hi - ad_lo) / ad_step + 1u) : 0u;
     if (n_ad_total == 0u) {
         return gnfs_poly_select(e, N, nm, params, best_out, stats, found_factor, factor_out, factor_limbs);
@@ -361,7 +382,9 @@ status gnfs_poly_select_gpu(const exec &e, const core::limb *N, size_t nm, const
     uint32_t max_keep = kStackKeep;
     gnfs_poly *top = top_local;
     double *top_score = sc_local;
-    const uint32_t want_keep = (params.ropt_effort >= 3u) ? 512u : ((params.ropt_effort >= 2u) ? 256u : 32u);
+    const uint32_t want_keep = (params.ropt_effort >= 3u && ndigits >= 142.0)
+                                   ? 1024u
+                                   : ((params.ropt_effort >= 3u) ? 512u : ((params.ropt_effort >= 2u) ? 256u : 32u));
     if (want_keep > kStackKeep && e.stack.room() >= size_t(want_keep) * (sizeof(gnfs_poly) + sizeof(double)) + (4u << 20)) {
         top = e.stack.take<gnfs_poly>(want_keep);
         top_score = e.stack.take<double>(want_keep);
@@ -422,12 +445,13 @@ status gnfs_poly_select_gpu(const exec &e, const core::limb *N, size_t nm, const
     ctx.n_sq_pool = n_sq_pool;
     ctx.umax = p_tab[n_P - 1u] * p_tab[n_P - 1u];
     ctx.k_cap = (deg <= 4u) ? 3u : 4u;
-    ctx.k_prod_lim = (deg <= 4u) ? 64u : ((ndigits >= 125.0) ? 200u : 125u);
+    ctx.k_prod_lim = (deg <= 4u) ? 64u : ((ndigits >= 142.0) ? 280u : ((ndigits >= 125.0) ? 200u : 125u));
     ctx.pos_iv_only = (deg >= 4u);
     ctx.enable_q1 = (deg <= 4u && ndigits < 85.0);
     ctx.ht_bits = (ctx.pos_iv_only ? (n_P > 1100u ? 13u : 12u) : (n_P > 600u ? 13u : 12u));
     ctx.p12_est = double(P_lo) * double(P_lo) * 2.25;
-    ctx.l_max_d = (deg >= 5u) ? ((ndigits >= 125.0) ? 2.5e17 : 8.0e16) : ((ndigits >= 95.0) ? 1.0e15 : 1.0e14);
+    ctx.l_max_d = (deg >= 5u) ? ((ndigits >= 142.0) ? 6.0e17 : ((ndigits >= 125.0) ? 2.5e17 : 8.0e16))
+                              : ((ndigits >= 95.0) ? 1.0e15 : 1.0e14);
 
     // Upload static prime tables once
     s = gpu::alloc_device(reinterpret_cast<void **>(&ctx.d_primes), size_t(n_P) * sizeof(gnfs_poly_prime_meta));
@@ -477,7 +501,7 @@ status gnfs_poly_select_gpu(const exec &e, const core::limb *N, size_t nm, const
 
     // Ensure caller stack frame has enough headroom for host staging & per-worker top-K buffers.
     const unsigned nw = (e.team.t != nullptr && e.team.width > 1u) ? e.team.width : 1u;
-    const uint32_t w_keep = algo::min<uint32_t>(max_keep, 96u);
+    const uint32_t w_keep = algo::min<uint32_t>(max_keep, (params.ropt_effort >= 3u && ndigits >= 142.0) ? 192u : 96u);
     const size_t host_stage_bytes =
         size_t(4u) * size_t(ad_batch) * sizeof(sbig) +
         size_t(nw) * (size_t(w_keep) * (sizeof(gnfs_poly) + sizeof(double)) + 32u) + 65536u;

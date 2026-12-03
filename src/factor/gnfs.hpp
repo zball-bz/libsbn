@@ -50,15 +50,24 @@ struct gnfs_params {
     float lambda0 = 0.0f;          // rational sieve threshold multiplier fudge0 = lambda0 * lpb0 (0 = auto)
     float lambda1 = 0.0f;          // algebraic sieve threshold multiplier fudge1 = lambda1 * lpb1 (0 = auto)
     uint64_t q_min = 0;            // starting special-q (0 = auto)
-    uint32_t ropt_effort = 1;      // 0..3
+    uint64_t q_max = 0;            // hard cap on special-q (0 = auto; enables disjoint multi-machine slicing)
+    uint32_t poly_ad_min = 0;      // optional Stage-1 polyselect ad_min override (0 = auto)
+    uint32_t poly_ad_max = 0;      // optional Stage-1 polyselect ad_max override (0 = auto)
+    uint32_t ropt_effort = 1;      // 0..4 (4 = extra-deep RSA-150+ polyselect/ropt)
     bool enable_kleinjung = true;
     bool use_batch_smooth = false; // M2: Bernstein product/remainder-tree batch smoothness
     uint32_t target_excess = 96;
     uint32_t max_merge_deg = 12;
     uint32_t target_avg_weight = 88;
     uint64_t seed = 0x6ef50001ull;
-    const char *checkpoint_path = nullptr;  // optional binary relation checkpoint path
+    const char *checkpoint_path = nullptr;  // optional binary relation checkpoint path (in-RAM mode)
     const char *work_dir = nullptr;         // optional NVMe work directory for streaming relation spool (low RSS!)
+    const char *poly_file = nullptr;        // optional binary poly.bin path to load (or save when poly_only=true)
+    bool resume_workdir = false;            // resume work_dir (poly.bin + spool_state.bin) without truncating spool
+    bool keep_workdir = false;              // retain work_dir files even after factorization succeeds
+    bool poly_only = false;                 // select & save polynomial (poly_file or work_dir/poly.bin), then return
+    bool sieve_only = false;                // sieve into work_dir up to q_max/rel_cap & commit spool, skip filt/LA/sqrt
+    bool skip_sieve = false;                // skip sieving and run filt/LA/sqrt directly from existing work_dir spool
 
     // Optional custom special-q siever (nullptr => built-in CPU sbn4::factor::gnfs::gnfs_sieve_run)
     gnfs_sieve_fn sieve_cb = nullptr;

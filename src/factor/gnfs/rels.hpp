@@ -75,6 +75,20 @@ struct gnfs_rel_pool {
 // Emit all free relations from `fb` into `pool`. Returns number of free relations added.
 size_t gnfs_emit_free_relations(const gnfs_fb &fb, uint32_t deg, gnfs_rel_pool &pool) noexcept;
 
+// Deterministic 64-bit identity hashes for composite N and GNFS polynomial pair (f, g).
+uint64_t gnfs_n_hash(const core::limb *N, size_t nm) noexcept;
+uint64_t gnfs_poly_hash(const gnfs_poly &P) noexcept;
+
+// Small zero-heap POSIX path helpers (keeps driver.cpp free of OS headers).
+bool gnfs_workdir_join(char *out, size_t out_cap, const char *work_dir, const char *name) noexcept;
+status gnfs_workdir_ensure(const char *work_dir) noexcept;
+bool gnfs_file_exists(const char *path) noexcept;
+void gnfs_unlink_file(const char *path) noexcept;
+
+// Zero-heap atomic POSIX binary save/load of a selected GNFS polynomial pair (verifies N hash + checksum + gnfs_poly_verify).
+status gnfs_poly_save(const char *path, const gnfs_poly &P, const core::limb *N, size_t nm) noexcept;
+status gnfs_poly_load(const char *path, const core::limb *N, size_t nm, const exec &e, gnfs_poly &P_out) noexcept;
+
 // Binary checkpoint save/load (POSIX/stdio, zero heap): allows resuming RSA-150 runs or merging
 // special-q shards generated concurrently on RTX 4090 and Strix Halo.
 status gnfs_rels_save_checkpoint(const char *path, const gnfs_rel_pool &pool, uint64_t q_done_max) noexcept;
@@ -90,25 +104,40 @@ struct gnfs_spool_ab {
 };
 
 // Zero-heap POSIX NVMe streaming relation spool backed by 3 binary files inside `work_dir`:
-//   <work_dir>/rels_meta.bin  (32 B/rel: 128-bit content hash + qc_mask + col_cnt + flags)
-//   <work_dir>/rels_cols.bin  (flat packed uint64_t ideal IDs in exact relation order 0..R-1)
-//   <work_dir>/rels_ab.bin    (32 B/rel: (a, b, qc_mask, flags) read once during Stage 5 sqrt)
+//   <work_dir>/rels_meta.bin   (32 B/rel: 128-bit content hash + qc_mask + col_cnt + flags)
+//   <work_dir>/rels_cols.bin   (flat packed uint64_t ideal IDs in exact relation order 0..R-1)
+//   <work_dir>/rels_ab.bin     (32 B/rel: (a, b, qc_mask, flags) read once during Stage 5 sqrt)
+//   <work_dir>/spool_state.bin (atomic crash-safe commit header: n_hash, poly_hash, q_cur, exact byte offsets)
 struct gnfs_rel_spool {
     int fd_meta = -1;
     int fd_cols = -1;
     int fd_ab = -1;
     size_t total_rels = 0;
     size_t total_cols = 0;
+    uint64_t n_hash = 0;
+    uint64_t poly_hash = 0;
+    uint64_t committed_q = 0;
+    bool auto_cleanup = true;
     char dir_path[512]{};
 
     gnfs_rel_spool() = default;
     gnfs_rel_spool(const gnfs_rel_spool &) = delete;
     gnfs_rel_spool &operator=(const gnfs_rel_spool &) = delete;
-    ~gnfs_rel_spool() { close_and_cleanup(true); }
+    ~gnfs_rel_spool() { close_and_cleanup(auto_cleanup); }
 
-    status open_fresh(const char *work_dir) noexcept;
+    status open_fresh(const char *work_dir, uint64_t n_h = 0, uint64_t poly_h = 0) noexcept;
+    // Open an existing committed spool in `work_dir` (truncating any uncommitted crash tail to exact committed bytes),
+    // or initialize a fresh spool if `spool_state.bin` does not exist yet.
+    status open_or_resume(const char *work_dir, uint64_t expected_n_hash, uint64_t expected_poly_hash,
+                          bool &resumed_out, uint64_t &q_cur_out) noexcept;
     // Append all relations currently in `pool` sequentially to disk, then reset `pool` counters to 0.
     status flush_pool(gnfs_rel_pool &pool, uint32_t qc_mask_bits, frame &scratch) noexcept;
+    // Atomically commit current relation/column byte counts & `q_cur` to `<work_dir>/spool_state.bin`.
+    status commit_state(uint64_t q_cur, bool sync_data = true) noexcept;
+    // Stream and append all committed relations from another spool directory `src_dir` (e.g. a second machine's
+    // disjoint special-q shard) after verifying identical `n_hash` and `poly_hash`.
+    status append_from_dir(const char *src_dir, uint64_t expected_n_hash, uint64_t expected_poly_hash, frame &scratch,
+                           size_t *rels_added_out = nullptr) noexcept;
     // Advise kernel to release page cache for spool files (e.g. before LA / VRAM allocation).
     void drop_page_cache() noexcept;
     // Stream `rels_ab.bin` once, compacting only relations with `rel_parity[r] != 0` into `rels_out/parity_out`.
@@ -116,5 +145,9 @@ struct gnfs_rel_spool {
                             uint64_t *parity_out, size_t max_out, size_t &n_out, frame &scratch) const noexcept;
     void close_and_cleanup(bool remove_files = true) noexcept;
 };
+
+// Standalone helper to merge committed spool `src_work_dir` into `dst_work_dir` (resuming/creating `dst_work_dir`).
+status gnfs_spool_merge_dirs(const char *dst_work_dir, const char *src_work_dir, const core::limb *N, size_t nm,
+                             const gnfs_poly &P, frame &scratch, size_t *rels_added_out = nullptr) noexcept;
 
 }  // namespace sbn4::factor::gnfs
