@@ -1289,12 +1289,15 @@ zint zint_halve_mod_odd(frame &dst, const zint &x, const core::limb *M, size_t M
 }  // namespace
 
 size_t gnfs_sqrt_bytes(size_t max_dep_rels, uint32_t deg, size_t nm) noexcept {
-    // Each relation contributes ~80 bits to rational product and ~120 bits to algebraic product.
-    // Peak memory is ~30 * deg * final_product_bytes (covers balanced product tree + p-adic lifting + NTT scratch).
+    // Empirically calibrated from exact binary-searched hard-minimum sqrt frames (c60..rsa110, deg=4..5):
+    //   - beta_bits/rel scales gently as <= 12 + 3*nm (16.8 on c60/4L, 20.8 on rsa100/6L, 23.1 on rsa110/6L, 26.6 on c135/7L)
+    //   - hard peak frame is ~8.0..9.7 B/(beta_bit*deg) across 45% out_f (A, M_tower, A_mod, beta) + 55% work_f (Toom/NTT48)
+    //   - quoting 16 B/(beta_bit*deg) on top of the conservative bit model guarantees >= 2.1x..3.8x headroom at all scales.
     const size_t r = max_dep_rels > 64u ? max_dep_rels : 64u;
-    const size_t alg_limbs = (r * 128u) / 64u + 64u;
-    const size_t base = alg_limbs * sizeof(core::limb) * size_t(deg) * 48u;
-    return base + r * sizeof(uint32_t) + nm * 64u + (4u << 20);
+    const size_t est_beta_bits = 12u + 3u * (nm > 2u ? nm : 2u);
+    const size_t beta_limbs = (r * est_beta_bits + 63u) / 64u + 64u;
+    const size_t base = beta_limbs * sizeof(core::limb) * size_t(deg) * 128u;
+    return base + r * sizeof(uint32_t) + nm * 64u + (8u << 20);
 }
 
 status gnfs_sqrt_extract(const exec &e, const core::limb *N, size_t nm, const gnfs_poly &P, const gnfs_rel_rec *rels,

@@ -60,6 +60,7 @@ static constexpr gnfs_preset kPresets[] = {
     {110.0, 5,  1800000,  2400000, 26, 26, 52, 52, 12, 24, 174},
     {120.0, 5,  2600000,  4200000, 27, 27, 54, 81, 12, 26, 178},
     {130.0, 5,  3600000,  5600000, 28, 28, 56, 84, 12, 28, 184},
+    {135.0, 5,  5000000,  7500000, 28, 28, 56, 84, 12, 28, 184},
     {140.0, 5,  8000000, 12500000, 28, 28, 56, 84, 13, 30, 184},
     {150.0, 5, 14000000, 22000000, 29, 29, 58, 87, 13, 32, 188},
     {155.0, 5, 18000000, 28000000, 29, 29, 58, 87, 13, 32, 192},
@@ -78,7 +79,7 @@ size_t estimate_rel_cap(const gnfs_params &p) noexcept {
     const bool is_3lp = (p.mfb1 > 2u * p.lpb1);
     // With 2LP/3LP, raw relations needed before singleton pruning is roughly 7.5x..28x total FB ideals
     const double mult = is_3lp
-                            ? ((p.lpb1 >= 28u) ? 34.0 : ((p.lpb1 >= 27u) ? 28.0 : ((p.lpb1 >= 26u) ? 26.0 : 24.0)))
+                            ? ((p.lpb1 >= 28u) ? 38.0 : ((p.lpb1 >= 27u) ? 28.0 : ((p.lpb1 >= 26u) ? 26.0 : 24.0)))
                             : ((p.lpb1 >= 28u)
                                    ? 30.5
                                    : ((p.lpb1 >= 27u)
@@ -169,15 +170,25 @@ size_t gnfs_bytes(const core::limb *n, size_t nm, const gnfs_params &params_in, 
         filt_scratch += rel_cap * 18u;
     }
 
-    // LA + Sqrt peak
-    const size_t la_scratch = gf2_lanczos_bytes(uint32_t(est_mat), uint32_t(est_mat + 256u));
+    // LA + expand peak (live while filt_persist is resident) vs Sqrt peak (reuses filt_persist after rewind!)
+    const size_t la_scratch = est_mat * sizeof(uint64_t) + gf2_lanczos_bytes(uint32_t(est_mat), uint32_t(est_mat + 256u));
+    const size_t expand_scratch =
+        est_mat * sizeof(uint64_t) + rel_cap * sizeof(uint64_t) + est_surv * sizeof(uint64_t) + 65536u;
+    const size_t la_peak = algo::max(la_scratch, expand_scratch);
     const size_t sqrt_extra =
         rel_cap * sizeof(uint64_t) +
-        (use_spool ? (est_surv * (sizeof(gnfs::gnfs_rel_rec) + sizeof(uint64_t)) + (4u << 20)) : 0u);
+        (use_spool ? (est_surv * (sizeof(gnfs::gnfs_rel_rec) + sizeof(uint64_t)) + (4u << 20))
+                   : (rel_cap * sizeof(uint32_t)));
     const size_t sqrt_scratch = gnfs::gnfs_sqrt_bytes(est_surv / 2u + 1024u, p.degree, nm) + sqrt_extra;
 
-    const size_t phase_peak = algo::max({fb_scratch, sieve_scratch, filt_scratch, la_scratch, sqrt_scratch});
-    return fb_persist + pool_bytes + filt_persist + phase_peak + (8u << 20);
+    const size_t pre_sqrt_peak = algo::max({
+        fb_scratch,
+        pool_bytes + sieve_scratch,
+        pool_bytes + filt_persist + filt_scratch,
+        pool_bytes + filt_persist + la_peak,
+    });
+    const size_t sqrt_peak = pool_bytes + sqrt_scratch;
+    return fb_persist + algo::max(pre_sqrt_peak, sqrt_peak) + (8u << 20);
 }
 
 status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params &params_in, core::limb *factor_out,
@@ -376,6 +387,7 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
 
     filter_result filt{};
     frame filt_persist{};
+    frame::mark m_before_filt = e.stack.save();
     bool got_matrix = false;
     bool sieve_exhausted = false;
 
@@ -481,7 +493,7 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
             }
         }
 
-        const frame::mark m_before_filt = e.stack.save();
+        m_before_filt = e.stack.save();
         filt_persist = e.stack.sub(fp_bytes);
         {
             frame_scope fsc(e.stack);
@@ -589,8 +601,22 @@ status gnfs_run(const exec &e, const core::limb *n, size_t nm, const gnfs_params
     const size_t n_rels = cur_rels();
     uint64_t *rel_parity = e.stack.take<uint64_t>(n_rels);
     filter_expand_deps(filt, col_deps, n_rels, rel_parity, e.stack);
-    // `filt` is never referenced after `filter_expand_deps`: reclaim matrix/history pages before sqrt!
-    notify_reclaim_frame(p, filt_persist, false);
+    // `filt` and `col_deps` are dead after `filter_expand_deps`: copy `rel_parity` down to `m_before_filt`
+    // BEFORE rewinding (100% ASAN-clean since both regions are live!) so `sqrt` reuses all of `filt_persist`!
+    {
+        const size_t parity_bytes = n_rels * sizeof(uint64_t);
+        const size_t dst_off = frame::aligned(m_before_filt.offset, uintptr_t(e.stack.base()), 64u);
+        uint64_t *dst_aligned = reinterpret_cast<uint64_t *>(e.stack.base() + dst_off);
+        if (dst_aligned != rel_parity && parity_bytes > 0u) {
+            SBN4_UNPOISON(dst_aligned, parity_bytes);
+            std::memmove(dst_aligned, rel_parity, parity_bytes);
+        }
+        e.stack.rewind(m_before_filt);
+        uint64_t *rel_parity_dst = e.stack.take<uint64_t>(n_rels);
+        SBN4_INVARIANT(rel_parity_dst == dst_aligned, "gnfs: rel_parity rewind alignment mismatch");
+        rel_parity = rel_parity_dst;
+        notify_reclaim_frame(p, e.stack, true);
+    }
 
     gnfs::gnfs_sqrt_stats sq_st{};
     bool found = false;
