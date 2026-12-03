@@ -1211,6 +1211,17 @@
    "isa": "any"
   },
   {
+   "path": "src/factor/avx512/filter_avx512.cpp",
+   "language": "cxx",
+   "group": "native",
+   "layer": "plan",
+   "isa": "avx512",
+   "extra_flags": [
+    "-O3",
+    "-falign-functions=64"
+   ]
+  },
+  {
    "path": "src/factor/cofact.cpp",
    "language": "cxx",
    "group": "native",

@@ -726,15 +726,21 @@ inline double elapsed_ms(std::chrono::steady_clock::time_point t0) noexcept {
 }
 
 // Parallel builder for 16-bit cache-blocked striped CSR/CSC (pass1=64K, pass2=128K, pass4=256K).
+// Supports chunked pass-window uploads (<= 128 MiB pinned host RAM even on 4M+ RSA-150..RSA-165 matrices!).
+constexpr uint32_t kMaxStripedPasses = 64u;
+constexpr uint32_t kMaxStripedStrips = 128u;
+
 struct striped_build_ctx {
     const uint32_t *ptr = nullptr;
     const uint32_t *idx = nullptr;
     uint32_t num_rows = 0;
-    uint32_t num_passes = 0;
+    uint32_t pass_beg = 0;
+    uint32_t pass_cnt = 0;
     uint32_t pass_width = 2;
+    uint32_t base_idx_off = 0;
     uint32_t row_split[team_max_width + 1u]{};
-    uint32_t rank_pass_nnz[team_max_width][32]{};
-    uint32_t rank_pass_off[team_max_width][32]{};
+    uint32_t rank_pass_nnz[team_max_width][kMaxStripedPasses]{};
+    uint32_t rank_pass_off[team_max_width][kMaxStripedPasses]{};
     bool rank_overflow[team_max_width]{};
     uint32_t *h_p1 = nullptr;
     gf2_pass2_row *h_p2 = nullptr;
@@ -742,20 +748,59 @@ struct striped_build_ctx {
     uint16_t *h_idx = nullptr;
 };
 
+void striped_precount_worker(void *p, unsigned rank, unsigned /*width*/) {
+    auto &ctx = *static_cast<striped_build_ctx *>(p);
+    const uint32_t rlo = ctx.row_split[rank];
+    const uint32_t rhi = ctx.row_split[rank + 1u];
+    const uint32_t np = ctx.pass_cnt;
+    const uint32_t pw = ctx.pass_width;
+    const uint32_t ns = np * pw;
+    uint32_t cnt[kMaxStripedStrips];
+    bool ovf = false;
+
+    for (uint32_t pp = 0u; pp < np; ++pp) ctx.rank_pass_nnz[rank][pp] = 0u;
+    for (uint32_t r = rlo; r < rhi; ++r) {
+        for (uint32_t s = 0u; s < ns; ++s) cnt[s] = 0u;
+        for (uint32_t k = ctx.ptr[r]; k < ctx.ptr[r + 1u]; ++k) ++cnt[ctx.idx[k] >> 16u];
+        if (pw == 1u) {
+            for (uint32_t pp = 0u; pp < np; ++pp) ctx.rank_pass_nnz[rank][pp] += cnt[pp];
+        } else if (pw == 2u) {
+            for (uint32_t pp = 0u; pp < np; ++pp) {
+                const uint32_t c0 = cnt[2u * pp];
+                const uint32_t c1 = cnt[2u * pp + 1u];
+                if (c0 > 65535u || c1 > 65535u) ovf = true;
+                ctx.rank_pass_nnz[rank][pp] += c0 + c1;
+            }
+        } else {
+            for (uint32_t pp = 0u; pp < np; ++pp) {
+                const uint32_t tot = cnt[4u * pp] + cnt[4u * pp + 1u] + cnt[4u * pp + 2u] + cnt[4u * pp + 3u];
+                if (tot > 65535u) ovf = true;
+                ctx.rank_pass_nnz[rank][pp] += tot;
+            }
+        }
+    }
+    ctx.rank_overflow[rank] = ovf;
+}
+
 void striped_count_worker(void *p, unsigned rank, unsigned /*width*/) {
     auto &ctx = *static_cast<striped_build_ctx *>(p);
     const uint32_t rlo = ctx.row_split[rank];
     const uint32_t rhi = ctx.row_split[rank + 1u];
-    const uint32_t np = ctx.num_passes;
+    const uint32_t np = ctx.pass_cnt;
     const uint32_t pw = ctx.pass_width;
+    const uint32_t s_lo = ctx.pass_beg * pw;
     const uint32_t ns = np * pw;
     const size_t p1_stride = size_t(ctx.num_rows) + 1u;
-    uint32_t cnt[64];
+    uint32_t cnt[kMaxStripedStrips];
     bool ovf = false;
 
+    for (uint32_t pp = 0u; pp < np; ++pp) ctx.rank_pass_nnz[rank][pp] = 0u;
     for (uint32_t r = rlo; r < rhi; ++r) {
         for (uint32_t s = 0u; s < ns; ++s) cnt[s] = 0u;
-        for (uint32_t k = ctx.ptr[r]; k < ctx.ptr[r + 1u]; ++k) ++cnt[ctx.idx[k] >> 16u];
+        for (uint32_t k = ctx.ptr[r]; k < ctx.ptr[r + 1u]; ++k) {
+            const uint32_t s = ctx.idx[k] >> 16u;
+            if (s >= s_lo && s < s_lo + ns) ++cnt[s - s_lo];
+        }
         if (pw == 1u) {
             for (uint32_t pp = 0u; pp < np; ++pp) {
                 const uint32_t c0 = cnt[pp];
@@ -795,11 +840,14 @@ void striped_scatter_worker(void *p, unsigned rank, unsigned /*width*/) {
     auto &ctx = *static_cast<striped_build_ctx *>(p);
     const uint32_t rlo = ctx.row_split[rank];
     const uint32_t rhi = ctx.row_split[rank + 1u];
-    const uint32_t np = ctx.num_passes;
+    const uint32_t np = ctx.pass_cnt;
     const uint32_t pw = ctx.pass_width;
+    const uint32_t s_lo = ctx.pass_beg * pw;
+    const uint32_t ns = np * pw;
+    const uint32_t base_off = ctx.base_idx_off;
     const size_t p1_stride = size_t(ctx.num_rows) + 1u;
-    uint32_t cur[32];
-    uint32_t sc[64];
+    uint32_t cur[kMaxStripedPasses];
+    uint32_t sc[kMaxStripedStrips];
     for (uint32_t pp = 0u; pp < np; ++pp) cur[pp] = ctx.rank_pass_off[rank][pp];
 
     for (uint32_t r = rlo; r < rhi; ++r) {
@@ -807,14 +855,14 @@ void striped_scatter_worker(void *p, unsigned rank, unsigned /*width*/) {
             for (uint32_t pp = 0u; pp < np; ++pp) {
                 uint32_t &slot = ctx.h_p1[size_t(pp) * p1_stride + r];
                 const uint32_t deg = slot;
-                slot = cur[pp];
+                slot = base_off + cur[pp];
                 sc[pp] = cur[pp];
                 cur[pp] += deg;
             }
         } else if (pw == 2u) {
             for (uint32_t pp = 0u; pp < np; ++pp) {
                 gf2_pass2_row &hdr = ctx.h_p2[size_t(pp) * ctx.num_rows + r];
-                hdr.start = cur[pp];
+                hdr.start = base_off + cur[pp];
                 sc[2u * pp] = cur[pp];
                 sc[2u * pp + 1u] = cur[pp] + hdr.len0;
                 cur[pp] += uint32_t(hdr.len0) + uint32_t(hdr.len1);
@@ -822,7 +870,7 @@ void striped_scatter_worker(void *p, unsigned rank, unsigned /*width*/) {
         } else {
             for (uint32_t pp = 0u; pp < np; ++pp) {
                 gf2_pass4_row &hdr = ctx.h_p4[size_t(pp) * ctx.num_rows + r];
-                hdr.start = cur[pp];
+                hdr.start = base_off + cur[pp];
                 sc[4u * pp] = cur[pp];
                 sc[4u * pp + 1u] = cur[pp] + hdr.e0;
                 sc[4u * pp + 2u] = cur[pp] + hdr.e1;
@@ -832,15 +880,19 @@ void striped_scatter_worker(void *p, unsigned rank, unsigned /*width*/) {
         }
         for (uint32_t k = ctx.ptr[r]; k < ctx.ptr[r + 1u]; ++k) {
             const uint32_t c = ctx.idx[k];
-            ctx.h_idx[sc[c >> 16u]++] = uint16_t(c & 65535u);
+            const uint32_t s = c >> 16u;
+            if (s >= s_lo && s < s_lo + ns) {
+                ctx.h_idx[sc[s - s_lo]++] = uint16_t(c & 65535u);
+            }
         }
     }
     if (pw == 1u && rhi == ctx.num_rows) {
-        for (uint32_t pp = 0u; pp < np; ++pp) ctx.h_p1[size_t(pp) * p1_stride + ctx.num_rows] = cur[pp];
+        for (uint32_t pp = 0u; pp < np; ++pp) ctx.h_p1[size_t(pp) * p1_stride + ctx.num_rows] = base_off + cur[pp];
     }
 }
 
 // Build and upload 16-bit striped CSR or CSC to GPU. Returns `built=false` if overflow/unsupported (caller falls back).
+// Automatically chunks pass uploads to <= 128 MiB pinned host RAM so WSL2/Linux pinned caps never block RSA-150+!
 status build_and_upload_striped(const uint32_t *ptr, const uint32_t *idx, uint32_t num_rows, uint32_t dim_in,
                                 size_t nnz, uint32_t pass_width, uint32_t subwarp_w, const team_view &tv,
                                 gpu::stream_t stream, gf2_gpu_striped_dev &out_dev, uint32_t *&d_p1,
@@ -850,10 +902,87 @@ status build_and_upload_striped(const uint32_t *ptr, const uint32_t *idx, uint32
     if (num_rows == 0u || nnz == 0u || (pass_width != 1u && pass_width != 2u && pass_width != 4u)) return ok_status();
     const uint32_t num_strips = (dim_in + 65535u) / 65536u;
     const uint32_t num_passes = (num_strips + pass_width - 1u) / pass_width;
-    if (num_passes == 0u || num_passes > 32u || num_passes * pass_width > 64u) return ok_status();
+    if (num_passes == 0u || num_passes > kMaxStripedPasses || num_passes * pass_width > kMaxStripedStrips) {
+        return ok_status();
+    }
 
-    const size_t p1_cnt = size_t(num_passes) * (size_t(num_rows) + 1u);
-    const size_t hdr_cnt = size_t(num_passes) * size_t(num_rows);
+    const size_t p1_stride = size_t(num_rows) + 1u;
+    const size_t hdr_per_pass_bytes =
+        (pass_width == 1u) ? (p1_stride * sizeof(uint32_t))
+                           : ((pass_width == 2u) ? (size_t(num_rows) * sizeof(gf2_pass2_row))
+                                                 : (size_t(num_rows) * sizeof(gf2_pass4_row)));
+    const size_t total_hdr_bytes = size_t(num_passes) * hdr_per_pass_bytes;
+    const size_t total_idx_bytes = nnz * sizeof(uint16_t);
+    constexpr size_t kPinnedBudget = 128ull << 20;
+
+    const unsigned W = (nnz >= 131072u && tv.t && tv.width > 1u) ? tv.width : 1u;
+    striped_build_ctx ctx{};
+    ctx.ptr = ptr;
+    ctx.idx = idx;
+    ctx.num_rows = num_rows;
+    ctx.pass_width = pass_width;
+    for (unsigned k = 0u; k <= W; ++k) ctx.row_split[k] = uint32_t((uint64_t(num_rows) * k) / W);
+
+    // Determine exact pass NNZs & overflow check before pinning if chunking is needed
+    uint32_t pass_nnz[kMaxStripedPasses]{};
+    uint32_t pass_off[kMaxStripedPasses + 1u]{};
+    const bool use_chunked = (total_hdr_bytes + total_idx_bytes > kPinnedBudget) && (num_passes > 1u);
+    if (use_chunked) {
+        ctx.pass_beg = 0u;
+        ctx.pass_cnt = num_passes;
+        if (W > 1u)
+            team_run(tv, striped_precount_worker, &ctx);
+        else
+            striped_precount_worker(&ctx, 0u, 1u);
+        for (unsigned k = 0u; k < W; ++k) {
+            if (ctx.rank_overflow[k]) return ok_status();
+        }
+        uint32_t acc = 0u;
+        for (uint32_t pp = 0u; pp < num_passes; ++pp) {
+            pass_off[pp] = acc;
+            uint32_t pn = 0u;
+            for (unsigned k = 0u; k < W; ++k) pn += ctx.rank_pass_nnz[k][pp];
+            pass_nnz[pp] = pn;
+            acc += pn;
+        }
+        pass_off[num_passes] = acc;
+    }
+
+    // Plan pass chunks [chunk_beg[c], chunk_end[c]) fitting cleanly within kPinnedBudget
+    uint32_t chunk_beg[kMaxStripedPasses]{};
+    uint32_t chunk_end[kMaxStripedPasses]{};
+    uint32_t n_chunks = 0u;
+    size_t max_chunk_hdr_bytes = 0u;
+    size_t max_chunk_idx_bytes = 0u;
+    if (!use_chunked) {
+        chunk_beg[0] = 0u;
+        chunk_end[0] = num_passes;
+        n_chunks = 1u;
+        max_chunk_hdr_bytes = total_hdr_bytes;
+        max_chunk_idx_bytes = total_idx_bytes;
+    } else {
+        uint32_t pb = 0u;
+        while (pb < num_passes) {
+            uint32_t pe = pb + 1u;
+            size_t ch_hdr = hdr_per_pass_bytes;
+            size_t ch_idx = size_t(pass_nnz[pb]) * sizeof(uint16_t);
+            while (pe < num_passes) {
+                const size_t nh = ch_hdr + hdr_per_pass_bytes;
+                const size_t ni = ch_idx + size_t(pass_nnz[pe]) * sizeof(uint16_t);
+                if (nh + ni > kPinnedBudget) break;
+                ch_hdr = nh;
+                ch_idx = ni;
+                ++pe;
+            }
+            chunk_beg[n_chunks] = pb;
+            chunk_end[n_chunks] = pe;
+            ++n_chunks;
+            if (ch_hdr > max_chunk_hdr_bytes) max_chunk_hdr_bytes = ch_hdr;
+            if (ch_idx > max_chunk_idx_bytes) max_chunk_idx_bytes = ch_idx;
+            pb = pe;
+        }
+    }
+
     uint32_t *h_p1 = nullptr;
     gf2_pass2_row *h_p2 = nullptr;
     gf2_pass4_row *h_p4 = nullptr;
@@ -868,73 +997,94 @@ status build_and_upload_striped(const uint32_t *ptr, const uint32_t *idx, uint32
 
     status st = ok_status();
     if (pass_width == 1u) {
-        st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&h_p1), p1_cnt * sizeof(uint32_t));
+        st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&h_p1), max_chunk_hdr_bytes);
     } else if (pass_width == 2u) {
-        st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&h_p2), hdr_cnt * sizeof(gf2_pass2_row));
+        st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&h_p2), max_chunk_hdr_bytes);
     } else {
-        st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&h_p4), hdr_cnt * sizeof(gf2_pass4_row));
+        st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&h_p4), max_chunk_hdr_bytes);
     }
-    if (st.ok()) st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&h_idx), nnz * sizeof(uint16_t));
+    const size_t h_idx_alloc = max_chunk_idx_bytes > 0u ? max_chunk_idx_bytes : 64u;
+    if (st.ok()) st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&h_idx), h_idx_alloc);
     if (!st.ok()) {
         free_host();
         return st;
     }
 
-    const unsigned W = (nnz >= 131072u && tv.t && tv.width > 1u) ? tv.width : 1u;
-    striped_build_ctx ctx{};
-    ctx.ptr = ptr;
-    ctx.idx = idx;
-    ctx.num_rows = num_rows;
-    ctx.num_passes = num_passes;
-    ctx.pass_width = pass_width;
+    // Allocate device destination arrays once
+    if (pass_width == 1u) {
+        st = gpu::alloc_device(reinterpret_cast<void **>(&d_p1), total_hdr_bytes);
+    } else if (pass_width == 2u) {
+        st = gpu::alloc_device(reinterpret_cast<void **>(&d_p2), total_hdr_bytes);
+    } else {
+        st = gpu::alloc_device(reinterpret_cast<void **>(&d_p4), total_hdr_bytes);
+    }
+    if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&d_idx), total_idx_bytes);
+    if (!st.ok()) {
+        free_host();
+        return st;
+    }
+
     ctx.h_p1 = h_p1;
     ctx.h_p2 = h_p2;
     ctx.h_p4 = h_p4;
     ctx.h_idx = h_idx;
-    for (unsigned k = 0u; k <= W; ++k) ctx.row_split[k] = uint32_t((uint64_t(num_rows) * k) / W);
 
-    if (W > 1u) {
-        team_run(tv, striped_count_worker, &ctx);
-    } else {
-        striped_count_worker(&ctx, 0u, 1u);
-    }
+    for (uint32_t ci = 0u; ci < n_chunks; ++ci) {
+        const uint32_t pb = chunk_beg[ci];
+        const uint32_t pe = chunk_end[ci];
+        const uint32_t pc = pe - pb;
+        ctx.pass_beg = pb;
+        ctx.pass_cnt = pc;
+        ctx.base_idx_off = use_chunked ? pass_off[pb] : 0u;
 
-    for (unsigned k = 0u; k < W; ++k) {
-        if (ctx.rank_overflow[k]) {
-            free_host();
-            return ok_status();
-        }
-    }
+        if (W > 1u)
+            team_run(tv, striped_count_worker, &ctx);
+        else
+            striped_count_worker(&ctx, 0u, 1u);
 
-    uint32_t running = 0u;
-    for (uint32_t pp = 0u; pp < num_passes; ++pp) {
         for (unsigned k = 0u; k < W; ++k) {
-            ctx.rank_pass_off[k][pp] = running;
-            running += ctx.rank_pass_nnz[k][pp];
+            if (ctx.rank_overflow[k]) {
+                free_host();
+                gpu::free_device(d_p1); d_p1 = nullptr;
+                gpu::free_device(d_p2); d_p2 = nullptr;
+                gpu::free_device(d_p4); d_p4 = nullptr;
+                gpu::free_device(d_idx); d_idx = nullptr;
+                return ok_status();
+            }
+        }
+
+        uint32_t running = 0u;
+        for (uint32_t pp = 0u; pp < pc; ++pp) {
+            for (unsigned k = 0u; k < W; ++k) {
+                ctx.rank_pass_off[k][pp] = running;
+                running += ctx.rank_pass_nnz[k][pp];
+            }
+        }
+
+        if (W > 1u)
+            team_run(tv, striped_scatter_worker, &ctx);
+        else
+            striped_scatter_worker(&ctx, 0u, 1u);
+
+        const size_t ch_hdr_bytes = size_t(pc) * hdr_per_pass_bytes;
+        const size_t ch_idx_bytes = size_t(running) * sizeof(uint16_t);
+        if (pass_width == 1u) {
+            st = gpu::memcpy_h2d(d_p1 + size_t(pb) * p1_stride, h_p1, ch_hdr_bytes, stream);
+        } else if (pass_width == 2u) {
+            st = gpu::memcpy_h2d(d_p2 + size_t(pb) * size_t(num_rows), h_p2, ch_hdr_bytes, stream);
+        } else {
+            st = gpu::memcpy_h2d(d_p4 + size_t(pb) * size_t(num_rows), h_p4, ch_hdr_bytes, stream);
+        }
+        if (st.ok() && ch_idx_bytes > 0u) {
+            st = gpu::memcpy_h2d(d_idx + ctx.base_idx_off, h_idx, ch_idx_bytes, stream);
+        }
+        if (st.ok()) st = gpu::stream_sync(stream);
+        if (!st.ok()) {
+            free_host();
+            return st;
         }
     }
-
-    if (W > 1u) {
-        team_run(tv, striped_scatter_worker, &ctx);
-    } else {
-        striped_scatter_worker(&ctx, 0u, 1u);
-    }
-
-    if (pass_width == 1u) {
-        st = gpu::alloc_device(reinterpret_cast<void **>(&d_p1), p1_cnt * sizeof(uint32_t));
-        if (st.ok()) st = gpu::memcpy_h2d(d_p1, h_p1, p1_cnt * sizeof(uint32_t), stream);
-    } else if (pass_width == 2u) {
-        st = gpu::alloc_device(reinterpret_cast<void **>(&d_p2), hdr_cnt * sizeof(gf2_pass2_row));
-        if (st.ok()) st = gpu::memcpy_h2d(d_p2, h_p2, hdr_cnt * sizeof(gf2_pass2_row), stream);
-    } else {
-        st = gpu::alloc_device(reinterpret_cast<void **>(&d_p4), hdr_cnt * sizeof(gf2_pass4_row));
-        if (st.ok()) st = gpu::memcpy_h2d(d_p4, h_p4, hdr_cnt * sizeof(gf2_pass4_row), stream);
-    }
-    if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&d_idx), nnz * sizeof(uint16_t));
-    if (st.ok()) st = gpu::memcpy_h2d(d_idx, h_idx, nnz * sizeof(uint16_t), stream);
-    if (st.ok()) st = gpu::stream_sync(stream);
     free_host();
-    if (!st.ok()) return st;
 
     out_dev.num_rows = num_rows;
     out_dev.num_passes = num_passes;
@@ -1383,10 +1533,10 @@ status gf2_block_lanczos_gpu(const gf2_matrix &M, const exec &e, uint64_t *deps,
     if (mode == gf2_spmv_mode::auto_select) {
         if (n < 16384u) {
             mode = gf2_spmv_mode::flat32;
-        } else if (!use_b256 && info.l2_cache_bytes >= (48u << 20) && n > 262144u) {
-            mode = gf2_spmv_mode::strip256k;  // 4 MB uint4 v_base fits easily in >=48 MB L2 (e.g. RTX 4090)
+        } else if (info.l2_cache_bytes >= (48u << 20) && n > (use_b256 ? 524288u : 262144u)) {
+            mode = gf2_spmv_mode::strip256k;  // 4 MB (b128) or 8 MB (b256) v_base fits easily in >=48 MB L2 (RTX 4090)
         } else {
-            mode = gf2_spmv_mode::strip128k;  // 2 MB (b128) or 4 MB (b256) v_base = 2x2 MB sub-loops optimal on L2/MALL
+            mode = gf2_spmv_mode::strip128k;  // 2 MB (b128) or 4 MB (b256) v_base optimal on 32 MB MALL (gfx1151)
         }
     }
     uint32_t pass_w = 0u;
@@ -1559,54 +1709,101 @@ status gf2_block_lanczos_gpu(const gf2_matrix &M, const exec &e, uint64_t *deps,
             acc_chk += strip_chunks[s];
         }
 
+        // Upload heavy chunks & cols16 in strip-windowed pinned batches (<= 128 MiB pinned even at RSA-165!)
+        if (st.ok()) {
+            st = gpu::alloc_device(reinterpret_cast<void **>(&d_heavy_chunks),
+                                   size_t(heavy_num_chunks) * sizeof(gf2_heavy_chunk));
+        }
+        if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&d_heavy_cols16), heavy_nnz * sizeof(uint16_t));
+
+        constexpr size_t kHeavyPinBudget = 128ull << 20;
+        uint32_t s_beg[kMaxHeavyStrips]{}, s_end[kMaxHeavyStrips]{};
+        uint32_t n_hbatches = 0u;
+        size_t max_hb_chk = 0u, max_hb_nnz = 0u;
+        for (uint32_t sb = 0u; sb < num_strips;) {
+            uint32_t se = sb + 1u;
+            size_t bc = strip_chunks[sb];
+            size_t bn = strip_nnz[sb];
+            while (se < num_strips) {
+                const size_t nc2 = bc + strip_chunks[se];
+                const size_t nn2 = bn + strip_nnz[se];
+                if (nc2 * sizeof(gf2_heavy_chunk) + nn2 * sizeof(uint16_t) > kHeavyPinBudget) break;
+                bc = nc2;
+                bn = nn2;
+                ++se;
+            }
+            s_beg[n_hbatches] = sb;
+            s_end[n_hbatches] = se;
+            ++n_hbatches;
+            if (bc > max_hb_chk) max_hb_chk = bc;
+            if (bn > max_hb_nnz) max_hb_nnz = bn;
+            sb = se;
+        }
+
         gf2_heavy_chunk *h_chunks = nullptr;
         uint16_t *h_cols16 = nullptr;
         if (st.ok()) {
             st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&h_chunks),
-                                        size_t(heavy_num_chunks) * sizeof(gf2_heavy_chunk));
+                                        (max_hb_chk > 0u ? max_hb_chk : 1u) * sizeof(gf2_heavy_chunk));
         }
         if (st.ok()) {
-            st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&h_cols16), heavy_nnz * sizeof(uint16_t));
+            st = gpu::alloc_host_pinned(reinterpret_cast<void **>(&h_cols16),
+                                        (max_hb_nnz > 0u ? max_hb_nnz : 32u) * sizeof(uint16_t));
         }
-        if (st.ok()) {
+        for (uint32_t bi = 0u; st.ok() && bi < n_hbatches; ++bi) {
+            const uint32_t sb = s_beg[bi];
+            const uint32_t se = s_end[bi];
+            const uint32_t base_nnz = cur_nnz[sb];
+            const uint32_t base_chk = cur_chk[sb];
+            uint32_t loc_nnz[kMaxHeavyStrips];
+            uint32_t loc_chk[kMaxHeavyStrips];
+            uint32_t b_nnz = 0u, b_chk = 0u;
+            for (uint32_t s = sb; s < se; ++s) {
+                loc_nnz[s] = b_nnz;
+                loc_chk[s] = b_chk;
+                b_nnz += strip_nnz[s];
+                b_chk += strip_chunks[s];
+            }
+            if (b_nnz == 0u || b_chk == 0u) continue;
             uint32_t row_s_beg[kMaxHeavyStrips];
             uint32_t row_s_cur[kMaxHeavyStrips];
             for (uint32_t hr = 0u; hr < heavy_rows; ++hr) {
-                for (uint32_t s = 0u; s < num_strips; ++s) scnt[s] = 0u;
-                for (uint32_t k = M.row_ptr[hr]; k < M.row_ptr[hr + 1u]; ++k) ++scnt[M.row_cols[k] >> 16u];
-                uint32_t row_chunks = 0u;
-                for (uint32_t s = 0u; s < num_strips; ++s) {
-                    row_s_beg[s] = cur_nnz[s];
-                    row_s_cur[s] = cur_nnz[s];
+                for (uint32_t s = sb; s < se; ++s) scnt[s] = 0u;
+                for (uint32_t k = M.row_ptr[hr]; k < M.row_ptr[hr + 1u]; ++k) {
+                    const uint32_t s = M.row_cols[k] >> 16u;
+                    if (s >= sb && s < se) ++scnt[s];
+                }
+                bool any_in = false;
+                for (uint32_t s = sb; s < se; ++s) {
+                    row_s_beg[s] = loc_nnz[s];
+                    row_s_cur[s] = loc_nnz[s];
                     if (scnt[s] > 0u) {
-                        cur_nnz[s] += scnt[s];
-                        row_chunks += (scnt[s] + kHeavyChunkNnz - 1u) / kHeavyChunkNnz;
+                        loc_nnz[s] += scnt[s];
+                        any_in = true;
                     }
                 }
+                if (!any_in) continue;
                 for (uint32_t k = M.row_ptr[hr]; k < M.row_ptr[hr + 1u]; ++k) {
                     const uint32_t c = M.row_cols[k];
-                    h_cols16[row_s_cur[c >> 16u]++] = uint16_t(c & 65535u);
+                    const uint32_t s = c >> 16u;
+                    if (s >= sb && s < se) h_cols16[row_s_cur[s]++] = uint16_t(c & 65535u);
                 }
-                const uint32_t multi_flag = (row_chunks > 1u) ? (1u << 31u) : 0u;
-                for (uint32_t s = 0u; s < num_strips; ++s) {
+                const uint32_t multi_flag = (hr < heavy_multi_rows) ? (1u << 31u) : 0u;
+                for (uint32_t s = sb; s < se; ++s) {
                     if (scnt[s] == 0u) continue;
-                    const uint32_t sbeg = row_s_beg[s];
-                    const uint32_t send = sbeg + scnt[s];
+                    const uint32_t gbeg = base_nnz + row_s_beg[s];
+                    const uint32_t gend = gbeg + scnt[s];
                     const uint32_t sflags = s | multi_flag;
-                    for (uint32_t p = sbeg; p < send; p += kHeavyChunkNnz) {
-                        const uint32_t pe = (p + kHeavyChunkNnz < send) ? (p + kHeavyChunkNnz) : send;
-                        h_chunks[cur_chk[s]++] = {hr, p, pe, sflags};
+                    for (uint32_t p = gbeg; p < gend; p += kHeavyChunkNnz) {
+                        const uint32_t pe = (p + kHeavyChunkNnz < gend) ? (p + kHeavyChunkNnz) : gend;
+                        h_chunks[loc_chk[s]++] = {hr, p, pe, sflags};
                     }
                 }
             }
-            st = gpu::alloc_device(reinterpret_cast<void **>(&d_heavy_chunks),
-                                   size_t(heavy_num_chunks) * sizeof(gf2_heavy_chunk));
+            st = gpu::memcpy_h2d(d_heavy_chunks + base_chk, h_chunks, size_t(b_chk) * sizeof(gf2_heavy_chunk), stream);
             if (st.ok()) {
-                st = gpu::memcpy_h2d(d_heavy_chunks, h_chunks, size_t(heavy_num_chunks) * sizeof(gf2_heavy_chunk),
-                                     stream);
+                st = gpu::memcpy_h2d(d_heavy_cols16 + base_nnz, h_cols16, size_t(b_nnz) * sizeof(uint16_t), stream);
             }
-            if (st.ok()) st = gpu::alloc_device(reinterpret_cast<void **>(&d_heavy_cols16), heavy_nnz * sizeof(uint16_t));
-            if (st.ok()) st = gpu::memcpy_h2d(d_heavy_cols16, h_cols16, heavy_nnz * sizeof(uint16_t), stream);
             if (st.ok()) st = gpu::stream_sync(stream);
         }
         gpu::free_host_pinned(h_chunks);
