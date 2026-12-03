@@ -1994,7 +1994,11 @@ SBN4_GPU_GLOBAL __launch_bounds__(256) void k_bl256_gram1_kernel(const u256 *__r
 // Uses a bank-conflict-free 32 KB static LDS table `uint64_t s_tab[64][4][16]`:
 // each 16-entry row is 128 B = 32 distinct banks (0% bank conflicts on both sm_89 and gfx1151!).
 SBN4_GPU_DEV void build_m4r_256_lds(const gf2_b256 *__restrict__ mat256, uint64_t tab[64][4][16]) noexcept {
+#if SBN4_GPU_HIP
+#pragma clang loop unroll(disable)
+#else
 #pragma unroll
+#endif
     for (uint32_t pass = 0u; pass < 4u; ++pass) {
         const uint32_t id = threadIdx.x + pass * 256u;
         const uint32_t nib = id >> 4u;
@@ -2035,7 +2039,11 @@ SBN4_GPU_DEV void build_m4r_256_lds(const gf2_b256 *__restrict__ mat256, uint64_
 template <uint32_t kBaseNib>
 SBN4_GPU_DEV void eval_m4r_256_word(const uint64_t tab[64][4][16], uint32_t word, uint64_t &a0, uint64_t &a1,
                                     uint64_t &a2, uint64_t &a3) noexcept {
+#if SBN4_GPU_HIP
+#pragma clang loop unroll(disable)
+#else
 #pragma unroll
+#endif
     for (uint32_t n = 0u; n < 8u; ++n) {
         const uint32_t v = (word >> (n * 4u)) & 15u;
         a0 ^= tab[kBaseNib + n][0][v];
@@ -2382,7 +2390,7 @@ status op_update_256(const gf2_b256 *d_v0, const gf2_b256 *d_v1, const gf2_b256 
     auto *ydz = reinterpret_cast<u256 *>(d_y_dense_zero);
     auto *gz = reinterpret_cast<u256 *>(d_gram_zero);
 
-    // Use kElems=2 (~76 REG -> 3 blocks/SM on sm_89 & 2 blocks/CU on gfx1151; kElems=4 hits 138 REG = 1 block/SM).
+    // Use kElems=2 (~76 REG -> 3 blocks/SM on sm_89 & 2 blocks/CU on gfx1151, 0 spills on both HIP & CUDA).
     const dim3 grid((ncols + 511u) / 512u);
     if (has_f) {
         SBN4_GPU_LAUNCH_T2(k_bl256_update_kernel, 2u, true, grid, block, 0, stream, v0, v1, v2, vn, xv, d_params,

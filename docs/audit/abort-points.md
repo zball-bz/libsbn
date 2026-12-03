@@ -4,7 +4,7 @@
 构建里查；release 里违反是未定义行为，契约 01、03）、trap（汇编的 ud2、__builtin_trap、std::abort，旁边的注释写明）。
 按文件列出名字和次数，不带行号。
 
-合计：invariant 366，precondition 377，trap 10，146 个文件。
+合计：invariant 367，precondition 377，trap 10，146 个文件。
 
 ## src/api/fp.hpp
 
@@ -390,6 +390,7 @@
 
 ## src/factor/gnfs/driver.cpp
 
+- invariant: gnfs: rel_parity rewind alignment mismatch
 - invariant: gnfs: selected polynomial failed verification
 
 ## src/factor/gnfs/fb.cpp
