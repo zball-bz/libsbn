@@ -382,9 +382,12 @@ status gnfs_poly_select_gpu(const exec &e, const core::limb *N, size_t nm, const
     uint32_t max_keep = kStackKeep;
     gnfs_poly *top = top_local;
     double *top_score = sc_local;
-    const uint32_t want_keep = (params.ropt_effort >= 3u && ndigits >= 142.0)
-                                   ? 1024u
-                                   : ((params.ropt_effort >= 3u) ? 512u : ((params.ropt_effort >= 2u) ? 256u : 32u));
+    const uint32_t want_keep =
+        (params.ropt_effort >= 4u && ndigits >= 142.0)
+            ? 1536u
+            : ((params.ropt_effort >= 3u && ndigits >= 142.0)
+                   ? 1024u
+                   : ((params.ropt_effort >= 3u) ? 512u : ((params.ropt_effort >= 2u) ? 256u : 32u)));
     if (want_keep > kStackKeep && e.stack.room() >= size_t(want_keep) * (sizeof(gnfs_poly) + sizeof(double)) + (4u << 20)) {
         top = e.stack.take<gnfs_poly>(want_keep);
         top_score = e.stack.take<double>(want_keep);
